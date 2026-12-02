@@ -8,22 +8,20 @@ import (
 	"testing"
 )
 
-// anthropicHeaders 把 importAndKey 给的 Gemini 头换成 Claude Code 的写法（x-api-key 加 anthropic-version）。
+// anthropicHeaders 导入账号、建 Key，返回 Claude Code 的请求头写法（x-api-key 加 anthropic-version）。
 func anthropicHeaders(t *testing.T, srv *httptest.Server) map[string]string {
 	h := importAndKey(t, srv)
-	return map[string]string{"x-api-key": h["x-goog-api-key"], "anthropic-version": "2023-06-01"}
+	return map[string]string{"x-api-key": h["x-api-key"], "anthropic-version": "2023-06-01"}
 }
 
 func TestMessagesNonStream(t *testing.T) {
 	svc, _ := newTestService(t)
-	svc.clientSystemAsUser.Store(false) // 只测转换，不动 system
-	svc.relay.SetSystemPrompt("", "")   // 关掉默认开启的提示词注入，隔离转换逻辑
 	srv := httptest.NewServer(svc.Router())
 	defer srv.Close()
 	h := anthropicHeaders(t, srv)
 
 	resp := doReq(t, srv, http.MethodPost, "/v1/messages", h,
-		`{"model":"gemini-3-flash","max_tokens":100,"system":"be brief","messages":[{"role":"user","content":"hello there"}]}`)
+		`{"model":"claude-sonnet-4-5","max_tokens":100,"system":"be brief","messages":[{"role":"user","content":"hello there"}]}`)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status %d: %s", resp.StatusCode, readBody(resp))
 	}
@@ -41,13 +39,13 @@ func TestMessagesNonStream(t *testing.T) {
 		} `json:"usage"`
 	}
 	decode(t, resp, &msg)
-	if msg.Type != "message" || msg.Model != "gemini-3-flash" || msg.StopReason != "end_turn" {
+	if msg.Type != "message" || msg.Model != "claude-sonnet-4-5" || msg.StopReason != "end_turn" {
 		t.Fatalf("message = %+v", msg)
 	}
-	if len(msg.Content) != 1 || msg.Content[0].Type != "text" || msg.Content[0].Text != "echo: hello there" {
+	if len(msg.Content) != 1 || msg.Content[0].Type != "text" || msg.Content[0].Text != "Hello from "+testKiroKey+" (claude-sonnet-4.5)." {
 		t.Fatalf("content = %+v", msg.Content)
 	}
-	if msg.Usage.InputTokens != 2 || msg.Usage.OutputTokens != 3 {
+	if msg.Usage.InputTokens <= 0 || msg.Usage.OutputTokens <= 0 {
 		t.Fatalf("usage = %+v", msg.Usage)
 	}
 }
@@ -59,7 +57,7 @@ func TestMessagesStream(t *testing.T) {
 	h := anthropicHeaders(t, srv)
 
 	resp := doReq(t, srv, http.MethodPost, "/v1/messages", h,
-		`{"model":"gemini-3-flash","max_tokens":100,"stream":true,"messages":[{"role":"user","content":[{"type":"text","text":"stream me"}]}]}`)
+		`{"model":"claude-sonnet-4.5","max_tokens":100,"stream":true,"messages":[{"role":"user","content":[{"type":"text","text":"stream me"}]}]}`)
 	if resp.StatusCode != http.StatusOK || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
 		t.Fatalf("status %d %s: %s", resp.StatusCode, resp.Header.Get("Content-Type"), readBody(resp))
 	}
@@ -84,7 +82,7 @@ func TestMessagesStream(t *testing.T) {
 	if got := strings.Join(names, " "); got != want {
 		t.Fatalf("events = %s\nbody:\n%s", got, body)
 	}
-	if text.String() != "echo: stream me" {
+	if text.String() != "Hello from "+testKiroKey+" (claude-sonnet-4.5)." {
 		t.Fatalf("text = %q", text.String())
 	}
 }
@@ -96,37 +94,37 @@ func TestMessagesCountTokensAndModels(t *testing.T) {
 	h := anthropicHeaders(t, srv)
 
 	resp := doReq(t, srv, http.MethodPost, "/v1/messages/count_tokens", h,
-		`{"model":"gemini-3-flash","messages":[{"role":"user","content":"one two three"}]}`)
+		`{"model":"claude-sonnet-4.5","messages":[{"role":"user","content":"one two three four five six seven eight"}]}`)
 	var counted struct {
 		InputTokens int `json:"input_tokens"`
 	}
 	decode(t, resp, &counted)
-	if counted.InputTokens != 3 {
+	if counted.InputTokens <= 0 {
 		t.Fatalf("input_tokens = %d", counted.InputTokens)
 	}
 
-	// 带 anthropic-version 的 /v1/models 返回 Anthropic 格式，带 x-goog-api-key 的是 Gemini 格式（其余是 OpenAI 格式，见 openai_test.go）。
 	var list struct {
 		Data []struct {
-			Type string `json:"type"`
-			ID   string `json:"id"`
+			Type        string `json:"type"`
+			ID          string `json:"id"`
+			DisplayName string `json:"display_name"`
 		} `json:"data"`
 		HasMore bool `json:"has_more"`
 	}
 	decode(t, doReq(t, srv, http.MethodGet, "/v1/models", h, ""), &list)
-	if len(list.Data) != 2 || list.Data[0].ID != "gemini-3-flash-high" || list.Data[1].ID != "gemini-3-pro" || list.Data[0].Type != "model" || list.HasMore {
-		t.Fatalf("anthropic models = %+v", list)
+	if len(list.Data) != 4 || list.Data[0].ID != "claude-haiku-4.5" || list.Data[0].Type != "model" || list.HasMore {
+		t.Fatalf("models = %+v", list)
 	}
-	var gemini struct {
-		Models []map[string]any `json:"models"`
+	var one struct {
+		ID string `json:"id"`
 	}
-	decode(t, doReq(t, srv, http.MethodGet, "/v1/models", map[string]string{"x-goog-api-key": h["x-api-key"]}, ""), &gemini)
-	if len(gemini.Models) != 2 {
-		t.Fatalf("gemini models = %+v", gemini)
+	decode(t, doReq(t, srv, http.MethodGet, "/v1/models/claude-opus-5-5", h, ""), &one)
+	if one.ID != "claude-opus-5-5" {
+		t.Fatalf("model = %+v", one)
 	}
 }
 
-// 错误都是 Messages 的格式：没带 Key 401、请求不合法 400、模型不存在 404；Gemini 接口的错误格式不变。
+// 错误都是 Messages 的格式：没带 Key 401、请求不合法 400、模型不存在 404。
 func TestMessagesErrors(t *testing.T) {
 	svc, _ := newTestService(t)
 	srv := httptest.NewServer(svc.Router())
@@ -146,20 +144,17 @@ func TestMessagesErrors(t *testing.T) {
 			t.Fatalf("status %d body %+v，应为 %d %s", resp.StatusCode, body, status, errType)
 		}
 	}
-	msg := `{"model":"gemini-3-flash","max_tokens":10,"messages":[{"role":"user","content":"x"}]}`
+	msg := `{"model":"claude-sonnet-4.5","max_tokens":10,"messages":[{"role":"user","content":"x"}]}`
 	check(doReq(t, srv, http.MethodPost, "/v1/messages", nil, msg), http.StatusUnauthorized, "authentication_error")
-	check(doReq(t, srv, http.MethodPost, "/v1/messages", h, `{"model":"gemini-3-flash","messages":[{"role":"user","content":"x"}]}`),
+	check(doReq(t, srv, http.MethodPost, "/v1/messages", h, `{"model":"claude-sonnet-4.5","messages":[]}`),
 		http.StatusBadRequest, "invalid_request_error")
-	check(doReq(t, srv, http.MethodPost, "/v1/messages", h, strings.Replace(msg, "gemini-3-flash", "no-such-model", 1)),
+	check(doReq(t, srv, http.MethodPost, "/v1/messages", h, `{"messages":[{"role":"user","content":"x"}]}`),
+		http.StatusBadRequest, "invalid_request_error")
+	check(doReq(t, srv, http.MethodPost, "/v1/messages", h, strings.Replace(msg, "claude-sonnet-4.5", "no-such-model", 1)),
 		http.StatusNotFound, "not_found_error")
-
-	resp := doReq(t, srv, http.MethodPost, "/v1beta/models/gemini-3-flash:generateContent", nil, `{}`)
-	if body := readBody(resp); resp.StatusCode != http.StatusUnauthorized || !strings.Contains(body, `"status":"UNAUTHENTICATED"`) {
-		t.Fatalf("gemini error = %d %s", resp.StatusCode, body)
-	}
 }
 
-// 别名：自定义规则把 Claude Code 的 Haiku 名字映射到号池里的模型；用量记客户端原名和 anthropic 接口。
+// 别名：自定义规则把目录里没有的名字映射到号池里的模型；响应和用量记客户端原名，用量记实际发出的模型。
 func TestMessagesModelAlias(t *testing.T) {
 	svc, _ := newTestService(t)
 	srv := httptest.NewServer(svc.Router())
@@ -167,12 +162,12 @@ func TestMessagesModelAlias(t *testing.T) {
 	h := anthropicHeaders(t, srv)
 
 	resp := doReq(t, srv, http.MethodPut, "/api/admin/settings/model-aliases", nil,
-		`{"use_presets":true,"rules":"# Haiku 用 Flash\nclaude-*haiku* => gemini-3-flash"}`)
+		`{"use_presets":true,"rules":"# 旧 Haiku 用 Sonnet\nclaude-3*haiku* => claude-sonnet-4.5"}`)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("save aliases: %d %s", resp.StatusCode, readBody(resp))
 	}
 	resp = doReq(t, srv, http.MethodPost, "/v1/messages", h,
-		`{"model":"claude-haiku-5-5-20261001","max_tokens":10,"messages":[{"role":"user","content":"hi"}]}`)
+		`{"model":"claude-3-5-haiku-20241022","max_tokens":10,"messages":[{"role":"user","content":"hi"}]}`)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("aliased request: %d %s", resp.StatusCode, readBody(resp))
 	}
@@ -180,7 +175,7 @@ func TestMessagesModelAlias(t *testing.T) {
 		Model string `json:"model"`
 	}
 	decode(t, resp, &msg)
-	if msg.Model != "claude-haiku-5-5-20261001" {
+	if msg.Model != "claude-3-5-haiku-20241022" {
 		t.Fatalf("响应里的 model 应原样回传：%q", msg.Model)
 	}
 
@@ -189,8 +184,8 @@ func TestMessagesModelAlias(t *testing.T) {
 		Rule     *aliasRule `json:"rule"`
 		Resolved string     `json:"resolved"`
 	}
-	decode(t, doReq(t, srv, http.MethodPost, "/api/admin/settings/model-aliases/test", nil, `{"model":"Claude-Haiku-5-5[1m]"}`), &test)
-	if test.Target != "gemini-3-flash" || test.Rule == nil || test.Rule.Pattern != "claude-*haiku*" || test.Resolved != "gemini-3-flash-high" {
+	decode(t, doReq(t, srv, http.MethodPost, "/api/admin/settings/model-aliases/test", nil, `{"model":"Claude-3-5-Haiku[1m]"}`), &test)
+	if test.Target != "claude-sonnet-4.5" || test.Rule == nil || test.Rule.Pattern != "claude-3*haiku*" || test.Resolved != "claude-sonnet-4.5" {
 		t.Fatalf("test = %+v", test)
 	}
 
@@ -207,48 +202,8 @@ func TestMessagesModelAlias(t *testing.T) {
 		} `json:"records"`
 	}
 	decode(t, doReq(t, srv, http.MethodGet, "/api/admin/usage/logs?protocol=anthropic", nil, ""), &logs)
-	if len(logs.Records) != 1 || logs.Records[0].RequestModel != "claude-haiku-5-5-20261001" ||
-		logs.Records[0].ResolvedModel != "gemini-3-flash-high" || logs.Records[0].Protocol != "anthropic" {
+	if len(logs.Records) != 1 || logs.Records[0].RequestModel != "claude-3-5-haiku-20241022" ||
+		logs.Records[0].ResolvedModel != "claude-sonnet-4.5" || logs.Records[0].Protocol != "anthropic" {
 		t.Fatalf("usage = %+v", logs.Records)
-	}
-}
-
-// Anthropic 兼容默认开：客户端 system 被降为开头的用户消息（上游只剩这条，mock 回显它）。
-// 关掉后 system 回到 systemInstruction，mock 回显真正的用户消息。
-func TestMessagesSystemAsUser(t *testing.T) {
-	svc, _ := newTestService(t)
-	svc.relay.SetSystemPrompt("", "") // 关掉默认开启的提示词注入，只测"客户端兼容"的 system 降级
-	srv := httptest.NewServer(svc.Router())
-	defer srv.Close()
-	h := anthropicHeaders(t, srv)
-
-	read := func() string {
-		resp := doReq(t, srv, http.MethodPost, "/v1/messages", h,
-			`{"model":"gemini-3-flash","max_tokens":50,"system":"You are Claude Code.","messages":[{"role":"user","content":"hello there"}]}`)
-		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("status %d: %s", resp.StatusCode, readBody(resp))
-		}
-		var msg struct {
-			Content []struct {
-				Text string `json:"text"`
-			} `json:"content"`
-		}
-		decode(t, resp, &msg)
-		if len(msg.Content) != 1 {
-			t.Fatalf("content = %+v", msg.Content)
-		}
-		return msg.Content[0].Text
-	}
-
-	// 默认开：mock 回显第一条用户文本，即被移到前面的说明。
-	if got := read(); !strings.Contains(got, "client application's own system instructions") {
-		t.Fatalf("兼容默认开时 system 应降为开头用户消息，mock 回显 = %q", got)
-	}
-	// 关掉：system 回到 systemInstruction，回显真正的用户消息。
-	if resp := doReq(t, srv, http.MethodPut, "/api/admin/settings/anthropic-compat", nil, `{"system_as_user":false}`); resp.StatusCode != http.StatusOK {
-		t.Fatalf("save compat: %d %s", resp.StatusCode, readBody(resp))
-	}
-	if got := read(); got != "echo: hello there" {
-		t.Fatalf("兼容关闭时应回显真正的用户消息，实际 %q", got)
 	}
 }

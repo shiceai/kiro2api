@@ -101,8 +101,8 @@ func TestAdminAllowlist(t *testing.T) {
 		{"/api/admin/session", from("203.0.113.7"), http.StatusForbidden},
 		{"/api/admin/session", nil, http.StatusForbidden}, // 本机直连，不在白名单里
 		{"/", from("203.0.113.7"), http.StatusForbidden},
-		{"/v1beta/models", from("203.0.113.7"), http.StatusUnauthorized}, // 网关接口照常走 API Key 鉴权
-		{"/v1beta/nope", from("203.0.113.7"), http.StatusNotFound},
+		{"/v1/models", from("203.0.113.7"), http.StatusUnauthorized}, // 网关接口照常走 API Key 鉴权
+		{"/v1/nope", from("203.0.113.7"), http.StatusNotFound},
 		{"/healthz", from("203.0.113.7"), http.StatusOK},
 	}
 	for _, tc := range cases {

@@ -8,18 +8,19 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/antigravity"
+	"github.com/shiceai/kiro2api/internal/kiro"
 	"github.com/shiceai/kiro2api/internal/logx"
+	"github.com/shiceai/kiro2api/internal/mockupstream"
 )
 
 // 没拿到上游响应的失败也记一条用量：状态码是返回给客户端的，账号是最后尝试的那个，详情里有原因。
 func TestNoResponseFailuresRecorded(t *testing.T) {
 	e := newEnv(t, "a")
 	e.setCatalog("a", "m1")
-	body := map[string]any{"contents": []any{map[string]any{"role": "user", "parts": []any{map[string]any{"text": "hi"}}}}}
+	e.up.SetCatalog("a", "m1")
 	gen := func(ctx context.Context, id, model string) {
 		t.Helper()
-		req := Request{Model: model, Body: body, APIKeyID: 7, ClientIP: "10.0.0.1", UserAgent: "cli"}
+		req := Request{Messages: messages(model), APIKeyID: 7, ClientIP: "10.0.0.1", UserAgent: "cli"}
 		if _, err := e.relay.Generate(logx.WithRequestID(ctx, id), req); err == nil {
 			t.Fatalf("%s: want error", id)
 		}
@@ -32,7 +33,7 @@ func TestNoResponseFailuresRecorded(t *testing.T) {
 	cancel()
 	gen(canceled, "r-canceled", "m1")
 	// 唯一的账号连不上上游
-	e.up.script["a"] = []int{dropConn}
+	e.up.Script("a", mockupstream.DropConn)
 	gen(context.Background(), "r-transport", "m1")
 	// 唯一的账号在冷却：没有可用账号
 	e.relay.pool.Cooldown(context.Background(), e.ids["a"], time.Now().Add(time.Minute), "rate_limit", "m1")
@@ -62,20 +63,19 @@ func TestNoResponseFailuresRecorded(t *testing.T) {
 	}
 }
 
-// 客户端在上游调用途中断开：不换号（也不替别的账号刷新令牌），不暂停账号，只记一次尝试，用量记 499。
+// 客户端在上游调用途中断开：不换号，不暂停账号，只记一次尝试，用量记 499。
 func TestClientCancelMidCallStopsRetry(t *testing.T) {
 	e := newEnv(t, "a", "b", "c")
-	e.up.script["a"] = []int{stallStream} // 发一帧后挂住，非流式读响应体会一直等到请求取消
+	e.up.Script("a", mockupstream.StallStream) // 发一帧后挂住，非流式读响应体会一直等到请求取消
 	ctx, cancel := context.WithCancel(logx.WithRequestID(context.Background(), "r-cancel-mid"))
 	time.AfterFunc(200*time.Millisecond, cancel)
-	body := map[string]any{"contents": []any{map[string]any{"role": "user", "parts": []any{map[string]any{"text": "hi"}}}}}
-	_, err := e.relay.Generate(ctx, Request{Model: "gemini-2.5-flash", Body: body})
+	_, err := e.relay.Generate(ctx, Request{Messages: messages(sonnet)})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("应返回取消错误，实际 %v", err)
 	}
-	for _, rt := range []string{"b", "c"} {
-		if token, gen := e.up.calls(rt); token != 0 || gen != 0 {
-			t.Fatalf("取消后不应再用账号 %s：令牌 %d 次、生成 %d 次", rt, token, gen)
+	for _, k := range []string{"b", "c"} {
+		if gen := e.gen(k); gen != 0 {
+			t.Fatalf("取消后不应再用账号 %s：生成 %d 次", k, gen)
 		}
 	}
 	if paused := e.relay.Paused(); len(paused) != 0 {
@@ -90,43 +90,14 @@ func TestClientCancelMidCallStopsRetry(t *testing.T) {
 	}
 }
 
-// 上游非流式响应超过大小上限：生成已经完成，不换号、不冷却账号，返回 502 提示改用流式，用量记 response_too_large。
-func TestResponseTooLargeNotRetried(t *testing.T) {
-	e := newEnv(t, "a", "b")
-	e.up.script["a"] = []int{hugeBody}
-	ctx := logx.WithRequestID(context.Background(), "r-too-large")
-	body := map[string]any{"contents": []any{map[string]any{"role": "user", "parts": []any{map[string]any{"text": "hi"}}}}}
-	_, err := e.relay.Generate(ctx, Request{Model: "gemini-2.5-flash", Body: body})
-	var re *Error
-	if !errors.As(err, &re) || re.Status != http.StatusBadGateway || !errors.Is(err, antigravity.ErrResponseTooLarge) {
-		t.Fatalf("应返回 502 响应过大，实际 %v", err)
-	}
-	if _, gen := e.up.calls("b"); gen != 0 {
-		t.Fatalf("响应过大不应换号，账号 b 被调用 %d 次", gen)
-	}
-	if cds := e.relay.Cooldowns(); len(cds) != 0 {
-		t.Fatalf("响应过大不应冷却账号：%v", cds)
-	}
-	rec, d := e.usageByRequest("r-too-large")
-	if rec.StatusCode != http.StatusBadGateway || d.Error == nil || d.Error.Kind != KindResponseTooLarge || rec.AccountID != e.ids["a"] {
-		t.Fatalf("用量应记 502 响应过大、账号 a：status %d account %d error %+v", rec.StatusCode, rec.AccountID, d.Error)
-	}
-	if len(d.Attempts) != 1 || d.Attempts[0].Status != http.StatusOK || d.Attempts[0].Result != KindResponseTooLarge {
-		t.Fatalf("应只有一次尝试，上游 200、结果为响应过大：%+v", d.Attempts)
-	}
-}
-
 // 每个失败分类都有来源（新加分类时要在 failureSources 里归类），上游错误和本地错误不重叠。
 func TestFailureSources(t *testing.T) {
 	kinds := []string{
-		string(antigravity.KindUnauthorized), string(antigravity.KindTOSViolation), string(antigravity.KindValidationRequired),
-		string(antigravity.KindModelForbidden), string(antigravity.KindForbidden), string(antigravity.KindLocationUnsupported),
-		string(antigravity.KindQuotaExhausted),
-		string(antigravity.KindRateLimit), string(antigravity.KindModelCapacity), string(antigravity.KindServerError),
-		string(antigravity.KindNotFound), string(antigravity.KindClientError),
+		string(kiro.KindUnauthorized), string(kiro.KindTOSViolation), string(kiro.KindVersionUnsupported),
+		string(kiro.KindForbidden), string(kiro.KindQuotaExhausted),
+		string(kiro.KindRateLimit), string(kiro.KindModelCapacity), string(kiro.KindServerError), string(kiro.KindClientError),
 		KindNoAccount, KindModelNotFound, KindCanceled, KindTransport, KindProxy, KindKeyQuota, KindModelNotAllowed,
-		KindClientFiltered, KindRemoteImage, KindResponseTooLarge, KindRequestRejected, KindPoolPaused, KindContextRejected,
-		KindStreamIdle,
+		KindInvalidRequest, KindPoolPaused, KindStreamIdle,
 	}
 	for _, k := range kinds {
 		if FailureSource(k) == "" {

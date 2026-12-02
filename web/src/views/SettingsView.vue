@@ -2,15 +2,11 @@
 import { computed, nextTick, onMounted, useTemplateRef, watch } from 'vue'
 import { RouterLink, onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import TierSettings from '@/components/settings/TierSettings.vue'
 import ModelAliasSettings from '@/components/settings/ModelAliasSettings.vue'
 import SchedulingSettings from '@/components/settings/SchedulingSettings.vue'
 import WarmupSettings from '@/components/settings/WarmupSettings.vue'
 import PriceSettings from '@/components/settings/PriceSettings.vue'
 import DataSettings from '@/components/settings/DataSettings.vue'
-import ClientFilterSettings from '@/components/settings/ClientFilterSettings.vue'
-import SystemPromptSettings from '@/components/settings/SystemPromptSettings.vue'
-import RequestHandlingSettings from '@/components/settings/RequestHandlingSettings.vue'
 import NotifySettings from '@/components/settings/NotifySettings.vue'
 import { appName } from '@/lib/brand'
 import { useLeaveConfirm } from '@/lib/unsaved'
@@ -19,10 +15,10 @@ import { openVersionDialog, useVersion } from '@/lib/version'
 // 当前标签记在地址的 tab 参数里，刷新、分享链接都停在同一个标签。
 const route = useRoute()
 const router = useRouter()
-const tabs = ['tiers', 'aliases', 'scheduling', 'warmup', 'client-filter', 'system-prompt', 'request', 'prices', 'data', 'notify']
+const tabs = ['aliases', 'scheduling', 'warmup', 'prices', 'data', 'notify']
 const tab = computed({
-  get: () => (tabs.includes(String(route.query.tab)) ? String(route.query.tab) : 'tiers'),
-  set: (v: string | number) => router.replace({ query: v === 'tiers' ? {} : { tab: String(v) } }),
+  get: () => (tabs.includes(String(route.query.tab)) ? String(route.query.tab) : 'aliases'),
+  set: (v: string | number) => router.replace({ query: v === 'aliases' ? {} : { tab: String(v) } }),
 })
 
 // 当前标签有未保存的修改时（各标签页的修改栏登记，见 lib/unsaved.ts）：切换标签（含浏览器前进后退，都是改地址里的
@@ -50,25 +46,17 @@ const version = useVersion()
     <!-- 标签在手机上放不下：标签栏自己横向滑动（贴到屏幕边缘、不显示滚动条），不把整页撑宽 -->
     <div ref="tabBar" class="-mx-4 scroll-px-4 overflow-x-auto px-4 [scrollbar-width:none] lg:mx-0 lg:px-0 [&::-webkit-scrollbar]:hidden">
       <TabsList>
-        <TabsTrigger value="tiers">思考档位</TabsTrigger>
         <TabsTrigger value="aliases">模型</TabsTrigger>
         <TabsTrigger value="scheduling">账号调度</TabsTrigger>
         <TabsTrigger value="warmup">预热节奏</TabsTrigger>
-        <TabsTrigger value="client-filter">客户端过滤</TabsTrigger>
-        <TabsTrigger value="system-prompt">系统提示词</TabsTrigger>
-        <TabsTrigger value="request">请求处理</TabsTrigger>
         <TabsTrigger value="prices">价格</TabsTrigger>
         <TabsTrigger value="data">数据</TabsTrigger>
         <TabsTrigger value="notify">通知</TabsTrigger>
       </TabsList>
     </div>
-    <TabsContent value="tiers"><TierSettings /></TabsContent>
     <TabsContent value="aliases"><ModelAliasSettings /></TabsContent>
     <TabsContent value="scheduling"><SchedulingSettings /></TabsContent>
     <TabsContent value="warmup"><WarmupSettings /></TabsContent>
-    <TabsContent value="client-filter"><ClientFilterSettings /></TabsContent>
-    <TabsContent value="system-prompt"><SystemPromptSettings /></TabsContent>
-    <TabsContent value="request"><RequestHandlingSettings /></TabsContent>
     <TabsContent value="prices"><PriceSettings /></TabsContent>
     <TabsContent value="data"><DataSettings /></TabsContent>
     <TabsContent value="notify"><NotifySettings /></TabsContent>

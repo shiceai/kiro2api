@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/antigravity"
+	"github.com/shiceai/kiro2api/internal/kiro"
 	"github.com/shiceai/kiro2api/internal/pool"
 )
 
@@ -17,16 +17,13 @@ func TestClientMessagesHideAccounts(t *testing.T) {
 	r.pause.Store(&PoolPause{Since: time.Now(), Until: time.Now().Add(time.Hour), AccountID: 1})
 	cause := errors.New("cause")
 	cases := map[string]*Error{
-		"request rejected": errRequestRejected(2, 10*time.Second, cause),
-		"pool paused":      r.pausedError(),
-		"rate limited":     errRateLimited(time.Second, cause),
-		"busy":             exhaustedError(&pool.UnavailableError{Busy: true}, nil, 0),
-		"no web search":    errNoWebSearchModel(),
-		"model not found":  errModelNotFound("m"),
-		"unavailable":      errUnavailable(cause),
-		"too large":        errResponseTooLarge(cause),
-		"mid-stream 429":   errMidStream(antigravity.UpstreamError{Status: http.StatusTooManyRequests, Kind: antigravity.KindRateLimit}),
-		"upstream 403":     errFromUpstream(antigravity.UpstreamError{Status: http.StatusForbidden, Message: "account suspended"}),
+		"pool paused":     r.pausedError(),
+		"rate limited":    errRateLimited(time.Second, cause),
+		"busy":            exhaustedError(&pool.UnavailableError{Busy: true}, nil, 0),
+		"model not found": errModelNotFound("m"),
+		"unavailable":     errUnavailable(cause),
+		"mid-stream 429":  errMidStream(kiro.UpstreamError{Status: http.StatusTooManyRequests, Kind: kiro.KindRateLimit}),
+		"upstream 403":    errFromUpstream(kiro.UpstreamError{Status: http.StatusForbidden, Message: "account suspended"}),
 	}
 	for name, e := range cases {
 		msg := strings.ToLower(e.Message)
@@ -35,9 +32,5 @@ func TestClientMessagesHideAccounts(t *testing.T) {
 				t.Errorf("%s: client message %q mentions %q", name, e.Message, word)
 			}
 		}
-	}
-	// 试了几个账号仍留在内部原因里（日志用）。
-	if e := errRequestRejected(2, time.Second, cause); !strings.Contains(e.Err.Error(), "2 accounts") || !errors.Is(e, cause) {
-		t.Fatalf("internal cause = %v", e.Err)
 	}
 }

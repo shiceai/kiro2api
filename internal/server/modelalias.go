@@ -10,10 +10,10 @@ import (
 	"sync"
 )
 
-// 模型别名：客户端用的模型名（官方名、带日期的快照名等）不在号池目录里时，按规则换成号池里的模型。
-// Gemini、Anthropic 两个入站接口都先过这一步，再按家族、档位解析（见 relay.LookupModel）。
+// 模型别名：客户端用的模型名不在号池目录里时，按规则换成号池里的模型。入站请求先过这一步，再交给执行层
+// （执行层把 Anthropic 风格的 Claude 名字规范成 Kiro 的模型 ID，见 kiro.NormalizeModel）。
 //
-// 解析顺序：原名在目录里（精确 ID 或家族名）就用原名；否则去掉末尾的 [...]（如 Claude Code 的 [1m]）和
+// 解析顺序：原名（规范化后）在目录里就用原名；否则去掉末尾的 [...]（如 Claude Code 的 [1m]）和
 // -YYYYMMDD 日期后再看一次；还不在就按规则（自定义在前、预置在后）找第一条匹配的，用它的目标；都不匹配时
 // 用规范化后的名字（之后由执行层报模型不存在）。
 
@@ -25,19 +25,14 @@ type modelAliasView struct {
 	Rules string `json:"rules"`
 }
 
-// aliasRule 是一条别名规则。Pattern 是小写的通配模式，Target 是目标模型（精确 ID 或家族名）。
+// aliasRule 是一条别名规则。Pattern 是小写的通配模式，Target 是目标模型。
 type aliasRule struct {
 	Pattern string `json:"pattern"`
 	Target  string `json:"target"`
 }
 
-// presetAliases 是预置规则：Claude Code 等客户端发官方模型名，号池里的 Claude 是 claude-opus-5-5、
-// claude-sonnet-5-5 两个家族；Haiku（后台小任务用）没有，用 Sonnet 的最低档。
-var presetAliases = []aliasRule{
-	{Pattern: "claude-*opus*", Target: "claude-opus-5-5"},
-	{Pattern: "claude-*sonnet*", Target: "claude-sonnet-5-5"},
-	{Pattern: "claude-*haiku*", Target: "claude-sonnet-5-5-low"},
-}
+// presetAliases 是预置规则。Kiro 的目录里直接是 Claude 模型，客户端的官方写法规范化后就能对上，暂时没有要预置的。
+var presetAliases = []aliasRule{}
 
 // modelAliasSetting 存在 settings 的 model_aliases 键，默认启用预置规则、没有自定义规则。
 var modelAliasSetting = jsonSetting[modelAliasView]{

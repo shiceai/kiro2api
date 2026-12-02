@@ -7,7 +7,7 @@ type Cooldown struct {
 	AccountID int64
 	Model     string // 解析后实际发给上游的模型 ID
 	Until     int64  // Unix 毫秒
-	Reason    string // 分类，如 rate_limit、quota_exhausted、validation_required
+	Reason    string // 分类，如 rate_limit、quota_exhausted
 }
 
 // SetCooldowns 在一个事务里写入若干条冷却（额度耗尽时同一额度窗口的模型一起写）。已有记录时只延长不缩短：

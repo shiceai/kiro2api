@@ -2,8 +2,6 @@ package pricing
 
 import (
 	"strings"
-
-	"github.com/shiceai/kiro2api/internal/antigravity"
 )
 
 // 价格来源和官方来源的厂商。
@@ -33,11 +31,8 @@ type Skip struct {
 	Reason string `json:"reason"`
 }
 
-// aliases 是号池里的家族名与官方型号 ID 不一致的对应（依据：同一个模型在官方价格页上的 ID）。
-var aliases = map[string]string{
-	"gemini-3-flash":            "gemini-3-flash-preview",
-	"gemini-2.5-flash-thinking": "gemini-2.5-flash",
-}
+// aliases 是号池里的模型 ID 与官方型号 ID 不一致、又不能按规则换算的对应（依据：同一个模型在官方价格页上的 ID）。
+var aliases = map[string]string{}
 
 // Book 是某一时刻的价格表快照，只读，可并发使用。
 type Book struct {
@@ -58,15 +53,8 @@ func NewBook(entries []Entry) *Book {
 	return b
 }
 
-// Family 返回模型 ID 去掉档位后缀（-low、-medium、-high、-xhigh）后的家族名；没有档位时原样返回。
-func Family(model string) string {
-	if t := antigravity.TierOf(model); t != "" {
-		return strings.TrimSuffix(model, "-"+t)
-	}
-	return model
-}
-
-// Candidates 返回查价时依次尝试的名字：模型 ID 本身、去掉档位的家族名，以及它们在别名表里对应的官方型号。
+// Candidates 返回查价时依次尝试的名字：模型 ID 本身、换成官方写法的 ID（Kiro 的 claude-sonnet-4.5 在价格页上是
+// claude-sonnet-4-5），以及它们在别名表里对应的官方型号。
 func Candidates(model string) []string {
 	var out []string
 	add := func(name string) {
@@ -77,7 +65,7 @@ func Candidates(model string) []string {
 		}
 		out = append(out, name)
 	}
-	for _, name := range []string{model, Family(model)} {
+	for _, name := range []string{model, strings.ReplaceAll(model, ".", "-")} {
 		add(name)
 		if a, ok := aliases[name]; ok {
 			add(a)
@@ -86,7 +74,7 @@ func Candidates(model string) []string {
 	return out
 }
 
-// Find 返回模型（号池里的模型 ID，可带档位后缀）的价格：按 Candidates 的顺序，同一个名字手动价优先于官方价。
+// Find 返回模型（号池里的模型 ID）的价格：按 Candidates 的顺序，同一个名字手动价优先于官方价。
 func (b *Book) Find(model string) (Entry, bool) {
 	if b == nil || model == "" {
 		return Entry{}, false

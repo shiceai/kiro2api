@@ -16,7 +16,7 @@ import {
   type TierConcurrency,
   type WarmupState,
 } from '@/api/client'
-import { tierDefault } from '@/lib/plan'
+import { accountLabel, tierDefault } from '@/lib/plan'
 import { fmtAgo } from '@/lib/utils'
 import { allTags, fetchGroups, hasTag } from '@/lib/groups'
 import { modelCount, modelOptions, resolvable } from '@/lib/models'
@@ -41,7 +41,7 @@ import StatusBadge from '@/components/StatusBadge.vue'
 import WarmupBadge from '@/components/WarmupBadge.vue'
 import IconAction from '@/components/IconAction.vue'
 import PlanBadge from '@/components/PlanBadge.vue'
-import QuotaSummary from '@/components/QuotaSummary.vue'
+import CreditSummary from '@/components/CreditSummary.vue'
 import AddAccountDialog from '@/components/accounts/AddAccountDialog.vue'
 import AccountSheet from '@/components/accounts/AccountSheet.vue'
 import AccountModelsDialog from '@/components/accounts/AccountModelsDialog.vue'
@@ -61,29 +61,23 @@ const router = useRouter()
 const route = useRoute()
 const confirm = useConfirm()
 
-// 从 UA（antigravity/hub/<版本> (...)）里取出客户端版本号，取不到时原样显示。
-function hubVersion(ua: string): string {
-  return /antigravity\/hub\/(\S+)/.exec(ua ?? '')?.[1] ?? (ua || '—')
-}
 const accounts = ref<Account[]>([])
 // 宽屏表格的可选列：显示哪些、什么顺序在"显示列"里设置，存在浏览器本地。勾选框、账号和操作列固定。
-// 账号列：邮箱后面是套餐胶囊，下面是标签（标签多少、长短不定，放在会伸缩的账号列里；行本来就因为额度占两行）。
-// 名称（详情顶部有）、项目、客户端、模型数（详情里有）默认隐藏，常见宽度下表格放得下。
-// 短值的列（分组、状态、额度、并发、代理、最近同步、模型数）居中；名称、项目、客户端这类长文字靠左。
+// 账号列：邮箱（没有时是打码的 Key）后面是套餐胶囊，下面是标签（标签多少、长短不定，放在会伸缩的账号列里）。
+// 名称（详情顶部有）默认隐藏，常见宽度下表格放得下。
+// 短值的列（分组、状态、额度、并发、代理、最近同步、模型数）居中；名称这类长文字靠左。
 // 本地存储的键带版本：改默认的列和顺序时升级，让新默认生效（自己调过的要重新调一次）。
 const columnDefs: ColumnDef[] = [
   { key: 'name', label: '名称', defaultVisible: false },
   { key: 'group', label: '分组', defaultVisible: true },
   { key: 'status', label: '状态', defaultVisible: true },
   { key: 'quota', label: '额度', defaultVisible: true },
-  { key: 'project', label: '项目', defaultVisible: false },
-  { key: 'client', label: '客户端', defaultVisible: false },
   { key: 'models', label: '模型', defaultVisible: true },
   { key: 'concurrency', label: '并发', defaultVisible: true },
   { key: 'proxy', label: '代理', defaultVisible: true },
   { key: 'synced', label: '最近同步', defaultVisible: true },
 ]
-const columns = useColumnPrefs('kiro2api_accounts_columns_v4', columnDefs)
+const columns = useColumnPrefs('kiro2api_accounts_columns_v5', columnDefs)
 // 实时并发：轮询 /api/admin/live，账号列显示"当前 / 上限"。离开页面自动停。
 const live = useLive()
 // 账号此刻进行中的生成请求数：/live 取到后以它为准（没有的账号就是 0），还没取到时用列表里带的快照。
@@ -105,7 +99,6 @@ function limitOf(a: Account): number {
 const lowQuota = ref(0)
 // 后台刷新额度的间隔（秒），用来提示额度可能已过期；每周额度的全局开关，账号跟随全局时显示。
 const quotaRefresh = ref(0)
-const weeklyQuota = ref(false)
 // 列表加载失败的原因，显示在内容区顶部；操作结果用 Toast。
 const loadError = ref('')
 const busy = ref<number | null>(null)
@@ -207,16 +200,10 @@ function onTagChanged(from: string, to: string) {
   if (tagFilter.value.toLowerCase() === from.toLowerCase()) setFilter('tag', to)
   load()
 }
-const addTab = ref<'google' | 'import'>('google')
-// refresh token 已失效的账号重新走一遍 Google 登录：邮箱相同会换上新凭据，并重新启用。
-function reauthorize() {
-  addTab.value = 'google'
-  showAdd.value = true
-}
-// 同步时 refresh token 已失效（账号已被停用），提示里给"重新授权"按钮，多停留一会儿。
+// 同步时 Key 已失效或账号被上游停用（账号已被停用），提示多停留一会儿。
 function reauthAction(e: unknown): ExternalToast {
-  if (!(e instanceof ApiError) || e.code !== 'invalid_grant') return {}
-  return { action: { label: '重新授权', onClick: reauthorize }, duration: 15000 }
+  if (!(e instanceof ApiError) || (e.code !== 'invalid_key' && e.code !== 'suspended')) return {}
+  return { duration: 15000 }
 }
 // 详情面板里的账号；列表刷新后换成新数据，账号被删除时关闭。点邮箱打开，邮箱悬停出下划线。
 const detail = ref<Account | null>(null)
@@ -249,7 +236,6 @@ async function load() {
     concurrencyDefaults.value = res.concurrency_defaults
     lowQuota.value = res.low_quota ?? 0
     quotaRefresh.value = res.quota_refresh ?? 0
-    weeklyQuota.value = !!res.weekly_quota
     loadError.value = ''
     // 已经不存在的账号（被删除）从勾选里去掉。
     const ids = new Set(accounts.value.map((a) => a.id))
@@ -263,13 +249,13 @@ async function load() {
 onMounted(load)
 
 // act 执行单个账号的操作：失败时 Toast 提示（标题带上账号），成功的启停、删除看列表变化即可。
-// 失败后也刷新列表：同步遇到 refresh token 失效时后端已停用账号。
+// 失败后也刷新列表：同步遇到 Key 失效、账号被上游停用时后端已停用账号。
 async function act(a: Account, what: string, fn: () => Promise<unknown>) {
   busy.value = a.id
   try {
     await fn()
   } catch (e) {
-    toastError(`${what}失败：${a.email}`, e, reauthAction(e))
+    toastError(`${what}失败：${accountLabel(a)}`, e, reauthAction(e))
   } finally {
     busy.value = null
   }
@@ -278,7 +264,6 @@ async function act(a: Account, what: string, fn: () => Promise<unknown>) {
 
 interface SyncResult {
   account: Account
-  warning?: string
 }
 // 同步成功也提示一下：同步不一定改变列表上看得见的内容。
 async function sync(id: number) {
@@ -286,8 +271,7 @@ async function sync(id: number) {
   if (!a) return
   await act(a, '同步', async () => {
     const res = await api.post<SyncResult>(`/api/admin/accounts/${id}/sync`)
-    if (res.warning) toast.warning(`已同步 ${a.email}，但模型目录没取到`, { description: res.warning, duration: 8000 })
-    else toast.success(`已同步 ${a.email}`, { description: `${modelCount(res.account.models)} 个模型` })
+    toast.success(`已同步 ${accountLabel(res.account)}`, { description: `${modelCount(res.account.models)} 个模型` })
   })
 }
 const toggle = (a: Account) =>
@@ -296,7 +280,7 @@ const toggle = (a: Account) =>
   )
 async function remove(a: Account) {
   const ok = await confirm({
-    title: `删除账号 ${a.email}？`,
+    title: `删除账号 ${accountLabel(a)}？`,
     description: '删除后号池不再使用它，调用记录保留。要恢复需要重新添加。',
     confirmText: '删除',
     destructive: true,
@@ -372,7 +356,7 @@ async function batchSync() {
         await api.post(`/api/admin/accounts/${a.id}/sync`)
       } catch (e) {
         if (isUnauthorized(e)) return
-        failed.push({ email: a.email, error: e })
+        failed.push({ email: accountLabel(a), error: e })
       }
     }
   } finally {
@@ -391,7 +375,7 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
   }
   const lines = failed.slice(0, 5).map((f) => `${f.email}：${(f.error as Error).message}`)
   if (failed.length > 5) lines.push(`另有 ${failed.length - 5} 个失败`)
-  const revoked = failed.find((f) => f.error instanceof ApiError && f.error.code === 'invalid_grant')
+  const revoked = failed.find((f) => f.error instanceof ApiError && (f.error.code === 'invalid_key' || f.error.code === 'suspended'))
   const options: ExternalToast = {
     description: lines.join('\n'),
     duration: 12000,
@@ -476,13 +460,13 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
       <div v-for="a in pageItems" :key="a.id" :class="['flex items-start gap-3 p-4', selected.has(a.id) && 'bg-muted/50']">
         <Checkbox
           :model-value="selected.has(a.id)"
-          :aria-label="`选择 ${a.email}`"
+          :aria-label="`选择 ${accountLabel(a)}`"
           class="mt-0.5"
           @update:model-value="(v) => check(a.id, v)"
         />
         <div class="min-w-0 flex-1 space-y-1.5">
           <div class="flex min-w-0 items-center gap-2">
-            <button type="button" :class="['min-w-0 truncate text-left text-sm', emailLink]" @click="detail = a">{{ a.email }}</button>
+            <button type="button" :class="['min-w-0 truncate text-left text-sm', emailLink]" @click="detail = a">{{ accountLabel(a) }}</button>
             <PlanBadge :subscription="a.subscription" compact />
           </div>
           <AccountTagsPicker :account="a" :suggestions="tags" @changed="load" />
@@ -511,12 +495,9 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
             <span>{{ a.synced_at ? `同步于 ${fmtAgo(a.synced_at)}` : '未同步' }}</span>
             <span class="inline-flex min-w-0 items-center gap-0.5"><span class="shrink-0">代理</span><AccountProxyPicker :account="a" :proxies="proxies" @changed="load" /></span>
           </div>
-          <QuotaSummary :account="a" :low-quota="lowQuota" :quota-refresh="quotaRefresh" row @models="modelsOf = a" />
+          <CreditSummary :account="a" :low-quota="lowQuota" :quota-refresh="quotaRefresh" row />
           <!-- 手机上没有悬停，停用原因直接显示 -->
           <div v-if="a.status !== 'enabled' && a.disabled_reason" class="text-xs text-muted-foreground">停用原因：{{ a.disabled_reason }}</div>
-          <div class="truncate text-xs text-muted-foreground" :title="a.user_agent">
-            {{ a.project_id || '—' }} · hub {{ hubVersion(a.user_agent) }}
-          </div>
         </div>
         <div class="-mr-1 flex shrink-0">
           <IconAction label="详情" @click="detail = a"><FileText /></IconAction>
@@ -557,8 +538,6 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
               <TableHead v-if="key === 'name'">名称</TableHead>
               <TableHead v-else-if="key === 'group'" class="text-center">分组</TableHead>
               <TableHead v-else-if="key === 'quota'" class="text-center">额度</TableHead>
-              <TableHead v-else-if="key === 'project'">项目</TableHead>
-              <TableHead v-else-if="key === 'client'">客户端</TableHead>
               <TableHead v-else-if="key === 'models'" class="text-center">模型</TableHead>
               <TableHead v-else-if="key === 'concurrency'" class="text-center">并发</TableHead>
               <TableHead v-else-if="key === 'status'" class="text-center">状态</TableHead>
@@ -571,12 +550,12 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
         <TableBody>
           <TableRow v-for="a in pageItems" :key="a.id" class="group" :data-state="selected.has(a.id) ? 'selected' : undefined">
             <TableCell class="pr-0 pl-4">
-              <Checkbox :model-value="selected.has(a.id)" :aria-label="`选择 ${a.email}`" @update:model-value="(v) => check(a.id, v)" />
+              <Checkbox :model-value="selected.has(a.id)" :aria-label="`选择 ${accountLabel(a)}`" @update:model-value="(v) => check(a.id, v)" />
             </TableCell>
             <!-- 账号：邮箱和套餐胶囊，下面是标签（点击修改） -->
             <TableCell class="py-1.5">
               <div class="flex items-center gap-2">
-                <button type="button" :class="['text-left', emailLink]" @click="detail = a">{{ a.email }}</button>
+                <button type="button" :class="['text-left', emailLink]" @click="detail = a">{{ accountLabel(a) }}</button>
                 <PlanBadge :subscription="a.subscription" compact />
               </div>
               <AccountTagsPicker :account="a" :suggestions="tags" class="mt-1" @changed="load" />
@@ -588,10 +567,8 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
                 <AccountGroupPicker :account="a" :groups="groups" @changed="load" />
               </TableCell>
               <TableCell v-else-if="key === 'quota'" class="py-1.5">
-                <div class="flex justify-center"><QuotaSummary :account="a" :low-quota="lowQuota" :quota-refresh="quotaRefresh" @models="modelsOf = a" /></div>
+                <div class="flex justify-center"><CreditSummary :account="a" :low-quota="lowQuota" :quota-refresh="quotaRefresh" /></div>
               </TableCell>
-              <TableCell v-else-if="key === 'project'" class="text-muted-foreground">{{ a.project_id || '—' }}</TableCell>
-              <TableCell v-else-if="key === 'client'" class="text-muted-foreground" :title="a.user_agent">hub {{ hubVersion(a.user_agent) }}</TableCell>
               <!-- 模型：点数字打开模型弹窗；没有模型目录（没同步过）时不能点 -->
               <TableCell v-else-if="key === 'models'" class="text-center tabular-nums">
                 <button v-if="a.models?.length" type="button" :class="emailLink" title="查看能用的模型" @click="modelsOf = a">{{ modelCount(a.models) }}</button>
@@ -689,7 +666,7 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
       </Button>
     </SelectionBar>
 
-    <AddAccountDialog v-model:open="showAdd" v-model:tab="addTab" :proxies="proxies" @added="load" />
+    <AddAccountDialog v-model:open="showAdd" :proxies="proxies" @added="load" />
     <AssignProxyDialog v-model:open="showAssign" :ids="[...selected]" :proxies="proxies" @done="load" />
     <ProbeDialog v-if="probeAccount" v-model:open="probeOpen" :account="probeAccount" @changed="load" />
     <GroupsDialog v-model:open="showGroups" :groups="groups" @changed="load" />
@@ -706,7 +683,6 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
       v-model:account="detail"
       :low-quota="lowQuota"
       :quota-refresh="quotaRefresh"
-      :weekly-quota="weeklyQuota"
       :default-concurrency="detail ? defaultFor(detail) : 0"
       :in-flight="detail ? inFlightOf(detail) : 0"
       :warmup="detail ? warmupOf(detail) : undefined"

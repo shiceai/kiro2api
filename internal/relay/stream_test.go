@@ -9,8 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/antigravity"
+	"github.com/shiceai/kiro2api/internal/kiro"
 	"github.com/shiceai/kiro2api/internal/logx"
+	"github.com/shiceai/kiro2api/internal/mockupstream"
 )
 
 // 流式中途上游不再发数据：超过空闲超时就断开，读响应体得到 ErrStreamIdle，已收到的内容保留；
@@ -21,11 +22,10 @@ func TestStreamIdleTimeout(t *testing.T) {
 	p := e.relay.Policy()
 	p.StreamIdleTimeout = 200 * time.Millisecond
 	e.relay.SetPolicy(p)
-	e.up.script["a"] = []int{stallStream}
+	e.up.Script("a", mockupstream.StallStream)
 
-	body := map[string]any{"contents": []any{map[string]any{"role": "user", "parts": []any{map[string]any{"text": "hi"}}}}}
 	start := time.Now()
-	resp, err := e.relay.Generate(logx.WithRequestID(context.Background(), "r-idle"), Request{Model: "m1", Body: body, Stream: true})
+	resp, err := e.relay.Generate(logx.WithRequestID(context.Background(), "r-idle"), Request{Messages: messages("m1"), Stream: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +35,7 @@ func TestStreamIdleTimeout(t *testing.T) {
 	if !errors.Is(err, ErrStreamIdle) {
 		t.Fatalf("want ErrStreamIdle, got %v", err)
 	}
-	if !strings.Contains(string(got), "from a") {
+	if !strings.Contains(string(got), "from a (") {
 		t.Fatalf("frame before stall lost: %q", got)
 	}
 	if elapsed < 200*time.Millisecond || elapsed > 3*time.Second {
@@ -56,10 +56,9 @@ func TestStreamUsesConfigSnapshot(t *testing.T) {
 	p := e.relay.Policy()
 	p.StreamIdleTimeout = 200 * time.Millisecond
 	e.relay.SetPolicy(p)
-	e.up.script["a"] = []int{stallStream}
+	e.up.Script("a", mockupstream.StallStream)
 
-	body := map[string]any{"contents": []any{map[string]any{"role": "user", "parts": []any{map[string]any{"text": "hi"}}}}}
-	resp, err := e.relay.Generate(logx.WithRequestID(context.Background(), "r-snapshot"), Request{Model: "m1", Body: body, Stream: true})
+	resp, err := e.relay.Generate(logx.WithRequestID(context.Background(), "r-snapshot"), Request{Messages: messages("m1"), Stream: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,18 +83,17 @@ func TestStreamIdleDisabled(t *testing.T) {
 	p.StreamIdleTimeout = 0
 	e.relay.SetPolicy(p)
 	status, body, _, err := e.generate("m1", true)
-	if err != nil || status != http.StatusOK || !strings.Contains(body, "from a") {
+	if err != nil || status != http.StatusOK || !strings.Contains(body, "from a (") {
 		t.Fatalf("stream: %d %q %v", status, body, err)
 	}
 }
 
-// 上游在流式中途推来错误帧：之前的内容照常给客户端，错误帧不转发，读响应体得到它，改写成 429 错误事件；
-// 账号和非 2xx 一样冷却（额度耗尽按上游给的 90 秒），用量记成失败（429、quota_exhausted），下一个请求换号。
+// 上游在流式中途推来限流异常帧：之前的内容照常给客户端，异常帧不转发，读响应体得到它，改写成 429 错误事件；
+// 账号和非 2xx 一样冷却（限流从 RateLimitBase 起），用量记成失败（429、rate_limit），下一个请求换号。
 func TestMidStreamErrorFrame(t *testing.T) {
 	e := newEnv(t, "a", "b")
-	e.up.script["a"] = []int{midStream429}
-	body := map[string]any{"contents": []any{map[string]any{"role": "user", "parts": []any{map[string]any{"text": "hi"}}}}}
-	resp, err := e.relay.Generate(logx.WithRequestID(context.Background(), "r-mid"), Request{Model: "m1", Body: body, Stream: true})
+	e.up.Script("a", mockupstream.MidStreamError)
+	resp, err := e.relay.Generate(logx.WithRequestID(context.Background(), "r-mid"), Request{Messages: messages("m1"), Stream: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,23 +102,23 @@ func TestMidStreamErrorFrame(t *testing.T) {
 	}
 	got, err := io.ReadAll(resp.Body)
 	resp.Close()
-	if !strings.Contains(string(got), "from a") || strings.Contains(string(got), "RESOURCE_EXHAUSTED") {
+	if !strings.Contains(string(got), "from a (") || strings.Contains(string(got), "Too many requests") {
 		t.Fatalf("错误帧之前的内容应照常输出、错误帧不转发：%q", got)
 	}
 	if re := StreamFailure(err); re == nil || re.Status != http.StatusTooManyRequests || re.Code != "RESOURCE_EXHAUSTED" {
 		t.Fatalf("错误帧应改写成 429 错误事件，实际 %v → %+v", err, re)
 	}
 	cds := e.relay.Cooldowns()[e.ids["a"]]
-	if len(cds) != 1 || cds[0].Model != "m1" || time.Until(cds[0].Until) < 80*time.Second {
-		t.Fatalf("a 的 m1 应按上游时间冷却约 90 秒，实际 %+v", cds)
+	if len(cds) != 1 || cds[0].Model != "m1" || time.Until(cds[0].Until) < 50*time.Second {
+		t.Fatalf("a 的 m1 应冷却约 60 秒，实际 %+v", cds)
 	}
 	if _, _, rt, err := e.generate("m1", true); err != nil || rt != "b" {
 		t.Fatalf("a 冷却中，下一个请求应换到 b，实际 %s %v", rt, err)
 	}
 
 	rec, d := e.usageByRequest("r-mid")
-	if rec.StatusCode != http.StatusTooManyRequests || d.Error == nil || d.Error.Kind != "quota_exhausted" ||
-		len(d.Attempts) != 1 || d.Attempts[0].Status != http.StatusTooManyRequests || d.Attempts[0].CooldownMs < 80_000 {
+	if rec.StatusCode != http.StatusTooManyRequests || d.Error == nil || d.Error.Kind != "rate_limit" ||
+		len(d.Attempts) != 1 || d.Attempts[0].Status != http.StatusTooManyRequests || d.Attempts[0].CooldownMs < 50_000 {
 		t.Fatalf("用量应记成 429 失败并带冷却：status %d detail %+v", rec.StatusCode, d)
 	}
 }
@@ -132,9 +130,9 @@ func TestStreamFailure(t *testing.T) {
 		status int
 	}{
 		{ErrStreamIdle, http.StatusGatewayTimeout},
-		{&antigravity.StreamError{UpstreamError: antigravity.UpstreamError{Status: 429, Kind: antigravity.KindRateLimit}}, http.StatusTooManyRequests},
-		{&antigravity.StreamError{UpstreamError: antigravity.UpstreamError{Status: 500, Kind: antigravity.KindServerError, Message: "internal detail"}}, http.StatusServiceUnavailable},
-		{&antigravity.StreamError{UpstreamError: antigravity.UpstreamError{Status: 400, Kind: antigravity.KindClientError, Message: "bad part"}}, http.StatusBadRequest},
+		{&kiro.StreamError{UpstreamError: kiro.UpstreamError{Status: 429, Kind: kiro.KindRateLimit}}, http.StatusTooManyRequests},
+		{&kiro.StreamError{UpstreamError: kiro.UpstreamError{Status: 500, Kind: kiro.KindServerError, Message: "internal detail"}}, http.StatusServiceUnavailable},
+		{&kiro.StreamError{UpstreamError: kiro.UpstreamError{Status: 400, Kind: kiro.KindClientError, Message: "bad part"}}, http.StatusBadRequest},
 		{io.EOF, 0},
 		{context.Canceled, 0},
 	}
@@ -158,26 +156,26 @@ func TestStreamRetriesBeforeFirstFrame(t *testing.T) {
 		result   string
 		cooldown bool
 	}{
-		{"错误帧", inBand503, string(antigravity.KindServerError), true},
-		{"连接断开", dropBeforeFrame, KindTransport, false},
-		{"空闲超时", stallBeforeFrame, KindStreamIdle, false},
+		{"错误帧", mockupstream.FirstFrameError, string(kiro.KindRateLimit), true},
+		{"连接断开", mockupstream.DropBeforeFrame, KindTransport, false},
+		{"空闲超时", mockupstream.StallBeforeFrame, KindStreamIdle, false},
 	}
-	body := map[string]any{"contents": []any{map[string]any{"role": "user", "parts": []any{map[string]any{"text": "hi"}}}}}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t, "a", "b")
 			p := e.relay.Policy()
 			p.StreamIdleTimeout = 200 * time.Millisecond
+			p.RateLimitRetryDelay = 0
 			e.relay.SetPolicy(p)
-			e.up.script["a"] = []int{tc.script}
+			e.up.Script("a", tc.script)
 
-			resp, err := e.relay.Generate(logx.WithRequestID(context.Background(), "r-first"), Request{Model: "m1", Body: body, Stream: true})
+			resp, err := e.relay.Generate(logx.WithRequestID(context.Background(), "r-first"), Request{Messages: messages("m1"), Stream: true})
 			if err != nil {
 				t.Fatal(err)
 			}
 			got, err := io.ReadAll(resp.Body)
 			resp.Close()
-			if served := e.account(resp.call.lease.Account.ID); err != nil || served != "b" || !strings.Contains(string(got), "from b") || strings.Contains(string(got), "error") {
+			if served := e.account(resp.call.lease.Account.ID); err != nil || served != "b" || !strings.Contains(string(got), "from b (") || strings.Contains(string(got), "error") {
 				t.Fatalf("应透明地换到 b 并拿到完整结果，实际 %s %v %q", served, err, got)
 			}
 			if cds := e.relay.Cooldowns()[e.ids["a"]]; (len(cds) > 0) != tc.cooldown {
@@ -191,18 +189,17 @@ func TestStreamRetriesBeforeFirstFrame(t *testing.T) {
 	}
 }
 
-// 只有一个账号、第一帧就是错误帧：换号次数用完，客户端直接收到错误（503），而不是 200 加错误事件；
-// 用量记错误帧的状态码（上游 HTTP 状态是 200）。
+// 只有一个账号、第一帧就是限流异常帧：没有别的账号，客户端直接收到错误（429），而不是 200 加错误事件；
+// 用量记异常帧的状态码（上游 HTTP 状态是 200）。
 func TestStreamErrorFrameFirstExhausted(t *testing.T) {
 	e := newEnv(t, "a")
-	e.up.script["a"] = []int{inBand503}
-	body := map[string]any{"contents": []any{map[string]any{"role": "user", "parts": []any{map[string]any{"text": "hi"}}}}}
-	_, err := e.relay.Generate(logx.WithRequestID(context.Background(), "r-only"), Request{Model: "m1", Body: body, Stream: true})
-	if re := relayError(t, err); re.Status != http.StatusServiceUnavailable {
-		t.Fatalf("应直接返回 503，实际 %d %v", re.Status, err)
+	e.up.Script("a", mockupstream.FirstFrameError)
+	_, err := e.relay.Generate(logx.WithRequestID(context.Background(), "r-only"), Request{Messages: messages("m1"), Stream: true})
+	if re := relayError(t, err); re.Status != http.StatusTooManyRequests {
+		t.Fatalf("应直接返回 429，实际 %d %v", re.Status, err)
 	}
 	rec, d := e.usageByRequest("r-only")
-	if rec.StatusCode != http.StatusServiceUnavailable || d.Error == nil || d.Error.Kind != string(antigravity.KindServerError) {
-		t.Fatalf("用量应记 503 server_error：status %d detail %+v", rec.StatusCode, d)
+	if rec.StatusCode != http.StatusTooManyRequests || d.Error == nil || d.Error.Kind != string(kiro.KindRateLimit) {
+		t.Fatalf("用量应记 429 rate_limit：status %d detail %+v", rec.StatusCode, d)
 	}
 }

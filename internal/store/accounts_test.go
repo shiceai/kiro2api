@@ -18,8 +18,8 @@ func (fakeEncryptor) Decrypt(s string) (string, error) {
 	return strings.TrimPrefix(s, "enc:"), nil
 }
 
-// 令牌轮换回写只改凭据列，不覆盖同一时刻同步写入的身份、项目、模型目录。
-func TestUpdateAccountCredentialsOnlyTouchesCredentials(t *testing.T) {
+// Key 加密存储；同一个 Key（machine_id）重复导入返回 ErrConflict；同步只改邮箱、区域、目录和订阅。
+func TestAccountKeyAndSync(t *testing.T) {
 	s, err := Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -28,34 +28,29 @@ func TestUpdateAccountCredentialsOnlyTouchesCredentials(t *testing.T) {
 	ctx := context.Background()
 	enc := fakeEncryptor{}
 
-	a := &Account{Email: "a@example.com", ProjectID: "p-old", RefreshToken: "rt-1", ClientID: "cid-1", ClientSecret: "cs-1"}
+	a := &Account{APIKey: "ksk_1", MachineID: "m1", Name: "n"}
 	if err := s.CreateAccount(ctx, enc, a); err != nil {
 		t.Fatal(err)
 	}
-	// 管理端同步改了项目和模型目录。
-	a.ProjectID, a.ModelsJSON = "p-new", `[{"id":"gemini-2.5-flash"}]`
-	if err := s.UpdateAccountSync(ctx, enc, a); err != nil {
+	if n := countRows(t, s, `SELECT count(*) FROM accounts WHERE api_key_enc='enc:ksk_1'`); n != 1 {
+		t.Fatalf("Key 应加密存储")
+	}
+	if err := s.CreateAccount(ctx, enc, &Account{APIKey: "ksk_1", MachineID: "m1"}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("同一个 Key 重复导入应返回 ErrConflict，实际 %v", err)
+	}
+	a.Email, a.Region, a.ModelsJSON, a.SubscriptionJSON, a.SyncedAt = "a@example.com", "eu-central-1", `[{"modelId":"claude-sonnet-4.5"}]`, `{"x":1}`, 42
+	if err := s.UpdateAccountSync(ctx, a); err != nil {
 		t.Fatal(err)
 	}
-
-	if err := s.UpdateAccountCredentials(ctx, enc, a.ID, "rt-2", "cid-2", "cs-2"); err != nil {
-		t.Fatal(err)
-	}
-	got, err := s.GetAccount(ctx, enc, a.ID)
+	got, err := s.GetAccountByMachineID(ctx, enc, "m1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.RefreshToken != "rt-2" || got.ClientID != "cid-2" || got.ClientSecret != "cs-2" {
-		t.Fatalf("凭据应已更新，实际 %q %q %q", got.RefreshToken, got.ClientID, got.ClientSecret)
+	if got.APIKey != "ksk_1" || got.Email != "a@example.com" || got.Region != "eu-central-1" || got.ModelsJSON != a.ModelsJSON ||
+		got.SubscriptionJSON != a.SubscriptionJSON || got.SyncedAt != 42 || got.ModelsRefreshedAt != 42 || got.Name != "n" {
+		t.Fatalf("同步结果：%+v", got)
 	}
-	if got.ProjectID != "p-new" || got.ModelsJSON != a.ModelsJSON || got.Email != "a@example.com" {
-		t.Fatalf("非凭据列不应被改动，实际 project=%q models=%q email=%q", got.ProjectID, got.ModelsJSON, got.Email)
-	}
-	if n := countRows(t, s, `SELECT count(*) FROM accounts WHERE refresh_token_enc='enc:rt-2'`); n != 1 {
-		t.Fatalf("refresh token 应加密存储")
-	}
-
-	if err := s.UpdateAccountCredentials(ctx, enc, 999, "rt", "cid", "cs"); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("账号不存在时应返回 ErrNotFound，实际 %v", err)
+	if _, err := s.GetAccountByMachineID(ctx, enc, "none"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("不存在时应返回 ErrNotFound，实际 %v", err)
 	}
 }

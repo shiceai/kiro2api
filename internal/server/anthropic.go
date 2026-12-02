@@ -1,47 +1,43 @@
 package server
 
 import (
-	"bufio"
-	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
+	"github.com/go-chi/chi/v5"
+
 	"github.com/shiceai/kiro2api/internal/anthropic"
-	"github.com/shiceai/kiro2api/internal/antigravity"
+	"github.com/shiceai/kiro2api/internal/kiro"
 	"github.com/shiceai/kiro2api/internal/relay"
 )
 
-// Anthropic Messages 入站：/v1/messages、/v1/messages/count_tokens，以及带 anthropic-version 头的 /v1/models。
-// 请求转成 Gemini 格式交给执行层（选号、换号、会话粘性、用量记录等都复用），响应再转回 Messages 格式
-// （转换见 internal/anthropic）。
+// Anthropic Messages 入站：/v1/messages、/v1/messages/count_tokens、/v1/models。请求交给执行层（选号、换号、
+// 会话粘性、用量记录），执行层返回的已经是 Messages 格式（转换见 internal/kiro），原样转发。
 
-// readAnthropicRequest 读取并转换 Messages 请求体，失败时已写回 413 或 400。
-// 开启客户端兼容（默认）时把客户端 system 降为开头的用户消息（见 anthropic_compat.go）。
-func (s *Service) readAnthropicRequest(w http.ResponseWriter, r *http.Request, countOnly bool) (*anthropic.Request, bool) {
+// readMessagesRequest 读取并解析 Messages 请求体，失败时已写回 413 或 400。
+func readMessagesRequest(w http.ResponseWriter, r *http.Request) (*kiro.MessagesRequest, bool) {
 	body, err := readRequestBody(w, r, inboundBodyLimit)
 	switch {
 	case errors.Is(err, errBodyTooLarge):
-		writeJSON(w, http.StatusRequestEntityTooLarge, anthropic.ErrorBody(http.StatusRequestEntityTooLarge, "request body exceeds 16 MiB"))
+		inboundError(w, http.StatusRequestEntityTooLarge, "request body exceeds 16 MiB")
 		return nil, false
 	case err != nil:
-		writeJSON(w, http.StatusBadRequest, anthropic.ErrorBody(http.StatusBadRequest, "read body: "+err.Error()))
+		inboundError(w, http.StatusBadRequest, "read body: "+err.Error())
 		return nil, false
 	}
-	req, err := anthropic.ParseRequest(body, countOnly)
+	req, err := kiro.ParseMessagesRequest(body)
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, anthropic.ErrorBody(http.StatusBadRequest, err.Error()))
+		inboundError(w, http.StatusBadRequest, err.Error())
 		return nil, false
 	}
-	if len(req.Dropped) > 0 {
-		// Claude Code 每个请求都带 web_search 等服务端工具，记 debug，不刷屏。
-		slog.DebugContext(r.Context(), "Messages 请求里有上游不支持的内容，已去掉", "dropped", req.Dropped)
-	}
-	if s.clientSystemAsUser.Load() {
-		antigravity.MoveSystemToUser(req.Body)
+	if strings.TrimSpace(req.Model) == "" {
+		inboundError(w, http.StatusBadRequest, "model: field required")
+		return nil, false
 	}
 	return req, true
 }
@@ -49,27 +45,23 @@ func (s *Service) readAnthropicRequest(w http.ResponseWriter, r *http.Request, c
 // handleMessages 处理 POST /v1/messages。
 func (s *Service) handleMessages(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
-	in, ok := s.readAnthropicRequest(w, r, false)
+	in, ok := readMessagesRequest(w, r)
 	if !ok {
 		return
 	}
-	model := s.resolveModel(in.Model)
-	req := inboundRequest(r, model, in.Model, in.Stream)
-	search := in.WebSearch != nil && s.webSearch.Load()
-	if search {
-		webSearchRequest(&req, in)
-	}
+	requested := in.Model
+	model := s.resolveModel(requested)
+	in.Model = model
+	req := inboundRequest(r, requested, in.Stream)
+	req.Messages = in
 	if !keyAllowsModel(apiKeyFromContext(r.Context()), model) {
 		s.relay.RecordRejected(r.Context(), req, start, http.StatusForbidden,
 			relay.KindModelNotAllowed, "model "+model+" is not allowed for this API key")
-		modelNotAllowed(w, r, model)
+		modelNotAllowed(w, model)
 		return
 	}
 	if s.quotaExceeded(w, r, req, start) {
 		return
-	}
-	if !search {
-		req.Body = in.Body
 	}
 	resp, err := s.relay.Generate(r.Context(), req)
 	if err != nil {
@@ -78,85 +70,85 @@ func (s *Service) handleMessages(w http.ResponseWriter, r *http.Request) {
 	}
 	defer resp.Close()
 
-	if search {
-		writeWebSearch(w, r, resp, in)
-		return
-	}
 	if !in.Stream {
-		raw, err := io.ReadAll(resp.Body)
-		if err != nil {
-			writeJSON(w, http.StatusBadGateway, anthropic.ErrorBody(http.StatusBadGateway, "read upstream response: "+err.Error()))
-			return
-		}
-		out, err := anthropic.ConvertResponse(raw, in.Model)
-		if err != nil {
-			writeJSON(w, http.StatusBadGateway, anthropic.ErrorBody(http.StatusBadGateway, "invalid upstream response"))
-			return
-		}
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(out)
+		_, _ = io.Copy(w, resp.Body)
 		return
 	}
+	streamMessages(w, resp.Body)
+}
 
+// streamMessages 把执行层的 SSE 逐块转发给客户端，每块立即 flush；上游中途出错（太久没数据被断开、推来错误帧）时
+// 状态码已经发出去了，补一个 Messages 的 error 事件。
+func streamMessages(w http.ResponseWriter, body io.Reader) {
 	startSSE(w)
-	convertStream(resp.Body, anthropic.NewStreamer(w, func() { flush(w) }, in.Model))
-}
-
-// streamConverter 把执行层的 Gemini 流式响应转成别的协议的流（anthropic.Streamer、openai.Streamer）。
-type streamConverter interface {
-	Chunk(data []byte)
-	Finish()
-	Error(status int, message string)
-	Err() error
-}
-
-// convertStream 逐行读执行层的流式响应（每块一行 "data: {...}"，见 antigravity.sseUnwrapper）交给转换器，
-// 正常结束时收尾，上游中途出错时在流里发错误；客户端断开时提前返回。
-func convertStream(body io.Reader, st streamConverter) {
-	br := bufio.NewReaderSize(body, 64<<10)
+	buf := make([]byte, 16<<10)
 	for {
-		line, err := br.ReadBytes('\n')
-		if data, ok := bytes.CutPrefix(bytes.TrimRight(line, "\r\n"), []byte("data: ")); ok {
-			st.Chunk(data)
+		n, err := body.Read(buf)
+		if n > 0 {
+			if _, werr := w.Write(buf[:n]); werr != nil {
+				return
+			}
+			flush(w)
 		}
-		if st.Err() != nil {
-			return // 客户端断开了
+		if err != nil {
+			if re := relay.StreamFailure(err); re != nil {
+				raw, _ := json.Marshal(anthropic.ErrorBody(re.Status, re.Message))
+				_, _ = fmt.Fprintf(w, "event: error\ndata: %s\n\n", raw)
+				flush(w)
+			}
+			return
 		}
-		if err == nil {
-			continue
-		}
-		if errors.Is(err, io.EOF) {
-			st.Finish()
-		} else if re := relay.StreamFailure(err); re != nil {
-			st.Error(re.Status, re.Message)
-		}
-		return
 	}
 }
 
-// handleMessagesCountTokens 处理 POST /v1/messages/count_tokens：优先问上游，失败时本地估算（同 Gemini 的 countTokens）。
+// handleMessagesCountTokens 处理 POST /v1/messages/count_tokens：本地估算（上游没有计数接口），按发给上游的转换规则数文字。
 func (s *Service) handleMessagesCountTokens(w http.ResponseWriter, r *http.Request) {
-	in, ok := s.readAnthropicRequest(w, r, true)
+	in, ok := readMessagesRequest(w, r)
 	if !ok {
 		return
 	}
 	model := s.resolveModel(in.Model)
+	in.Model = model
 	if !keyAllowsModel(apiKeyFromContext(r.Context()), model) {
-		modelNotAllowed(w, r, model)
+		modelNotAllowed(w, model)
 		return
 	}
-	out, err := s.relay.CountTokens(r.Context(), keyScope(r.Context()), model, in.Body)
-	if errors.Is(err, relay.ErrModelNotFound) {
-		writeJSON(w, http.StatusNotFound, anthropic.ErrorBody(http.StatusNotFound, "model not found: "+in.Model))
+	n, err := kiro.CountTokens(in)
+	if err != nil {
+		inboundError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	var counted struct {
-		TotalTokens int64 `json:"totalTokens"`
+	writeJSON(w, http.StatusOK, map[string]any{"input_tokens": n})
+}
+
+// listModels 返回对外列出的模型（Anthropic 格式）：Key 限定了分组时只列这些分组的账号支持的，Key 限制了模型时只列
+// 允许的；设置里隐藏的模型不列（见 modellist.go，按名字照样能调用）。
+func (s *Service) listModels(w http.ResponseWriter, r *http.Request) {
+	key := apiKeyFromContext(r.Context())
+	listed := s.relay.Models(keyScope(r.Context()))
+	models := make([]map[string]any, 0, len(listed))
+	for _, m := range listed {
+		if s.hidden.hides(m.ID) || !keyAllowsModel(key, m.ID) {
+			continue
+		}
+		models = append(models, anthropic.ModelRecord(m.ID, m.Name))
 	}
-	if err != nil || json.Unmarshal(out, &counted) != nil {
-		slog.WarnContext(r.Context(), "count_tokens 上游不可用，改用本地估算", "model", model, "err", err)
-		counted.TotalTokens = int64(antigravity.LocalTokenEstimate(in.Body))
+	writeJSON(w, http.StatusOK, anthropic.ModelList(models))
+}
+
+// getModel 返回单个模型记录（模型名按别名和 Kiro 的写法解析）。
+func (s *Service) getModel(w http.ResponseWriter, r *http.Request) {
+	name := chi.URLParam(r, "*")
+	model := s.resolveModel(name)
+	if !keyAllowsModel(apiKeyFromContext(r.Context()), model) {
+		modelNotAllowed(w, name)
+		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"input_tokens": counted.TotalTokens})
+	if m, ok := s.relay.LookupModel(r.Context(), keyScope(r.Context()), model); ok {
+		writeJSON(w, http.StatusOK, anthropic.ModelRecord(name, m.Name))
+		return
+	}
+	inboundError(w, http.StatusNotFound, "model not found: "+name)
 }

@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { isPlaceholder } from '@/lib/quota'
 import { computed, ref, watch } from 'vue'
 import { CircleAlert, CircleCheck, LoaderCircle } from '@lucide/vue'
 import { api, type Account, type ProbeResult } from '@/api/client'
@@ -23,13 +22,12 @@ const emit = defineEmits<{ changed: [] }>()
 const models = computed(() =>
   (props.account.models ?? [])
     .map((m) => m.id)
-    .filter((id) => !id.startsWith('tab_') && !isPlaceholder(id))
     .sort(),
 )
 function defaultModel(): string {
   const list = models.value
-  if (list.includes('gemini-3-flash')) return 'gemini-3-flash'
-  return list.find((id) => id.startsWith('gemini') && id.includes('flash')) ?? list[0] ?? ''
+  // 默认用便宜的 Haiku（credit 倍率低），没有时用第一个。
+  return list.find((id) => id.startsWith('claude-haiku')) ?? list[0] ?? ''
 }
 
 const model = ref('')

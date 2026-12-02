@@ -13,8 +13,12 @@ import (
 // 各平台的版本号相同；win32 的路径在 CDN 上返回 403，所以用 linux-x64 的。
 const VersionMetadataURL = "https://prod.download.desktop.kiro.dev/stable/metadata-linux-x64-stable.json"
 
-// FetchLatestVersion 读官方最新的 Kiro 版本号，url 为空时用 VersionMetadataURL。直连，不经账号代理。
+// FetchLatestVersion 读官方最新的 Kiro 版本号，url 为空时用 Options.VersionURL，再空用 VersionMetadataURL。
+// 直连，不经账号代理。
 func (c *Client) FetchLatestVersion(ctx context.Context, url string) (string, error) {
+	if url == "" {
+		url = c.versionURL
+	}
 	if url == "" {
 		url = VersionMetadataURL
 	}

@@ -63,9 +63,9 @@ func run(cfg config.Config) (restart bool) {
 	// 开发联调：在同进程内另起一个模拟上游，并把令牌/上游地址指向它。
 	if cfg.EmbedMock {
 		base := startMockUpstream(cfg.MockAddr)
-		cfg.TokenURL = base + "/token"
-		cfg.UserInfoURL = base + "/oauth2/v2/userinfo"
-		cfg.UpstreamBases = []string{base}
+		cfg.RuntimeBase = base
+		cfg.ManagementBase = base
+		cfg.VersionURL = base + "/metadata"
 		slog.Info("模拟上游已启动", "base", base)
 	}
 

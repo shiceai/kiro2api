@@ -49,8 +49,8 @@ func TestRequestIDAndNoSecretsInLogs(t *testing.T) {
 	srv := httptest.NewServer(svc.Router())
 	defer srv.Close()
 
-	const refreshToken = "mock-refresh-token"
-	resp := doReq(t, srv, http.MethodPost, "/api/admin/accounts/import", nil, `{"refresh_token":"`+refreshToken+`"}`)
+	const kiroKey = "ksk_logtest_0123456789_secret"
+	resp := doReq(t, srv, http.MethodPost, "/api/admin/accounts/import", nil, `{"api_key":"`+kiroKey+`"}`)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("import account: status %d body %s", resp.StatusCode, readBody(resp))
 	}
@@ -59,23 +59,23 @@ func TestRequestIDAndNoSecretsInLogs(t *testing.T) {
 		Secret string `json:"secret"`
 	}
 	decode(t, resp, &keyResp)
-	auth := map[string]string{"x-goog-api-key": keyResp.Secret}
+	auth := map[string]string{"x-api-key": keyResp.Secret}
 
-	genBody := `{"contents":[{"role":"user","parts":[{"text":"hello"}]}]}`
-	resp = doReq(t, srv, http.MethodPost, "/v1beta/models/gemini-3-pro-high:generateContent", auth, genBody)
+	genBody := messagesBody("hello")
+	resp = doReq(t, srv, http.MethodPost, "/v1/messages", auth, genBody)
 	genID := resp.Header.Get("X-Request-Id")
 	readBody(resp)
 	if len(genID) != 16 {
 		t.Fatalf("响应头应带 16 位 X-Request-Id，实际 %q", genID)
 	}
-	resp = doReq(t, srv, http.MethodPost, "/v1beta/models/gemini-3-pro-high:streamGenerateContent?alt=sse", auth, genBody)
+	resp = doReq(t, srv, http.MethodPost, "/v1/messages", auth, strings.Replace(genBody, `"max_tokens"`, `"stream":true,"max_tokens"`, 1))
 	streamID := resp.Header.Get("X-Request-Id")
 	readBody(resp)
 	if streamID == "" || streamID == genID {
 		t.Fatalf("每个请求应有独立的请求 ID：%q %q", genID, streamID)
 	}
-	// 查询串里的密钥不能进访问日志。
-	resp = doReq(t, srv, http.MethodGet, "/v1beta/models?key="+keyResp.Secret, auth, "")
+	// 查询串不进访问日志（里面可能有密钥）。
+	resp = doReq(t, srv, http.MethodGet, "/v1/models?key="+keyResp.Secret, auth, "")
 	readBody(resp)
 
 	// 用量记录带上对应的请求 ID（异步写入，稍等）。
@@ -110,9 +110,8 @@ func TestRequestIDAndNoSecretsInLogs(t *testing.T) {
 		t.Errorf("管理端日志应带 request_id")
 	}
 	secrets := map[string]string{
-		"API Key":       keyResp.Secret,
-		"refresh token": refreshToken,
-		"access token":  "mock-access-", // mock 签发的 access token 前缀
+		"API Key":      keyResp.Secret,
+		"Kiro API Key": kiroKey,
 	}
 	for name, secret := range secrets {
 		if strings.Contains(out, secret) {

@@ -7,94 +7,66 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode"
 
-	"github.com/shiceai/kiro2api/internal/antigravity"
+	"github.com/shiceai/kiro2api/internal/kiro"
 	"github.com/shiceai/kiro2api/internal/relay"
 	"github.com/shiceai/kiro2api/internal/store"
 )
 
-// importTimeout 是一次导入（确认身份、取项目、取模型目录）的上限。
+// importTimeout 是一次导入（查额度、取模型目录）的上限。
 const importTimeout = 60 * time.Second
 
-// importResult 是一次导入（粘贴凭据或 Google 登录）的结果。
+// apiKeyMaxLen 是 API Key 的最大长度，防止把整段文本当成 Key。
+const apiKeyMaxLen = 512
+
+// importResult 是一次导入的结果。
 type importResult struct {
 	Account accountView `json:"account"`
-	// Created 为 false 表示邮箱已存在，换上了新凭据并重新同步。
+	// Created 为 false 表示这个 Key 已经导入过，重新同步了。
 	Created bool `json:"created"`
-	// Reenabled 表示账号之前因 refresh token 失效被自动停用，换上新凭据后重新启用了。
-	Reenabled bool   `json:"reenabled"`
-	Warning   string `json:"warning,omitempty"`
+	// Reenabled 表示账号之前因 Key 无效被自动停用，这次查额度成功、重新启用了。
+	Reenabled bool `json:"reenabled"`
 }
 
-// importCredential 用一份凭据添加账号：先确认身份拿到邮箱，新邮箱建账号；已有邮箱换上新凭据并重新同步，
-// 沿用保存的设备画像（Cloud Code 请求的 User-Agent）、用户项目和绑定的代理。因 refresh token 失效被自动停用的账号
-// 同时重新启用；手动停用、条款封禁的保持停用。
-// proxy 是新账号要绑定的代理（nil 为直连），确认身份就经它出网；已有账号确认身份后改用原来绑定的代理。
-func (s *Service) importCredential(ctx context.Context, cred antigravity.Credential, proxy *store.Proxy) (importResult, error) {
-	var proxyID int64
-	if proxy != nil {
-		proxyID, cred.Proxy = proxy.ID, proxy.URL
-	}
-	if err := s.client.Identify(ctx, &cred); err != nil {
-		return importResult{}, err
-	}
-	existing, err := s.store.GetAccountByEmail(ctx, s.enc, cred.Email)
+// importKey 用一个 Kiro API Key 添加账号：先查额度和模型目录确认能用（确认区域、拿到邮箱和订阅），
+// 新 Key 建账号；已导入过的（同一个 machineId）重新同步，沿用绑定的代理，因 Key 无效被自动停用的同时重新启用，
+// 手动停用、被上游停用的保持停用。proxy 是新账号要绑定的代理（nil 为直连），查额度就经它出网。
+func (s *Service) importKey(ctx context.Context, key string, proxy *store.Proxy) (importResult, error) {
+	a := &store.Account{APIKey: key, MachineID: kiro.MachineID(key), Status: store.StatusEnabled}
+	existing, err := s.store.GetAccountByMachineID(ctx, s.enc, a.MachineID)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return importResult{}, err
 	}
 	if existing != nil {
-		cred.UserAgent = existing.UserAgent
-		if cred.UserProjectID == "" {
-			cred.UserProjectID = existing.UserProjectID
-		}
-		cred.Proxy = existing.ProxyURL
+		a = existing
+	} else if proxy != nil {
+		a.ProxyID, a.ProxyURL = proxy.ID, proxy.URL
 	}
-	res, err := s.client.SyncProject(ctx, cred)
-	if err != nil {
+	if err := s.fetchAccountInfo(ctx, a); err != nil {
 		return importResult{}, err
 	}
-	c := res.Credential
-	acc := &store.Account{
-		Email:            c.Email,
-		Name:             c.Name,
-		ProjectID:        c.ProjectID,
-		UserProjectID:    c.UserProjectID,
-		RefreshToken:     c.RefreshToken,
-		ClientID:         c.ClientID,
-		ClientSecret:     c.ClientSecret,
-		Scope:            c.Scope,
-		UserAgent:        c.UserAgent,
-		Status:           store.StatusEnabled,
-		ModelsJSON:       antigravity.MarshalModels(res.Models),
-		SyncedAt:         time.Now().UnixMilli(),
-		SubscriptionJSON: antigravity.MarshalSubscription(res.Subscription),
-		ProxyID:          proxyID,
-	}
-	out := importResult{Warning: res.Warning}
+	out := importResult{}
 	if existing == nil {
-		if err := s.store.CreateAccount(ctx, s.enc, acc); err != nil {
+		if err := s.store.CreateAccount(ctx, s.enc, a); err != nil {
 			return importResult{}, err
 		}
 		out.Created = true
-		slog.InfoContext(ctx, "已导入账号", "account_id", acc.ID, "email", acc.Email, "models", len(res.Models), "warning", res.Warning)
+		slog.InfoContext(ctx, "已导入账号", "account_id", a.ID, "key", kiro.MaskKey(key), "region", a.Region)
 	} else {
-		acc.ID = existing.ID
-		if err := s.store.UpdateAccountSync(ctx, s.enc, acc); err != nil {
+		if err := s.store.UpdateAccountSync(ctx, a); err != nil {
 			return importResult{}, err
 		}
-		if existing.Status == store.StatusDisabled && existing.DisabledReason == relay.ReasonInvalidGrant {
-			if err := s.store.SetAccountStatus(ctx, acc.ID, store.StatusEnabled, ""); err != nil {
+		if a.Status == store.StatusDisabled && a.DisabledReason == relay.ReasonInvalidKey {
+			if err := s.store.SetAccountStatus(ctx, a.ID, store.StatusEnabled, ""); err != nil {
 				return importResult{}, err
 			}
 			out.Reenabled = true
 		}
-		// 缓存的 access token 属于旧凭据，下次请求用新凭据刷新。
-		s.relay.InvalidateToken(acc.ID)
-		slog.InfoContext(ctx, "已更新账号凭据", "account_id", acc.ID, "email", acc.Email, "models", len(res.Models),
-			"reenabled", out.Reenabled, "warning", res.Warning)
+		slog.InfoContext(ctx, "账号已导入过，重新同步", "account_id", a.ID, "key", kiro.MaskKey(key), "reenabled", out.Reenabled)
 	}
 	s.reloadAccounts(ctx)
-	saved, err := s.store.GetAccount(ctx, s.enc, acc.ID)
+	saved, err := s.store.GetAccount(ctx, s.enc, a.ID)
 	if err != nil {
 		return importResult{}, err
 	}
@@ -104,44 +76,53 @@ func (s *Service) importCredential(ctx context.Context, cred antigravity.Credent
 
 // importError 把导入失败写成管理端能直接显示的中文说明。
 func importError(w http.ResponseWriter, err error) {
+	var ue *kiro.UpstreamError
 	switch {
-	case antigravity.IsInvalidGrant(err):
-		adminError(w, http.StatusBadRequest, "refresh token 无效或已失效（invalid_grant）")
+	case errors.As(err, &ue) && ue.Kind == kiro.KindUnauthorized:
+		adminError(w, http.StatusBadRequest, "API Key 无效或已失效")
+	case errors.As(err, &ue) && ue.Kind == kiro.KindTOSViolation:
+		adminError(w, http.StatusBadRequest, "账号已被上游停用")
 	case errors.Is(err, store.ErrConflict):
-		adminError(w, http.StatusConflict, "同一个账号正在导入，请稍后再试")
-	case antigravity.IsProxyError(err):
+		adminError(w, http.StatusConflict, "同一个 Key 正在导入，请稍后再试")
+	case kiro.IsProxyError(err):
 		adminError(w, http.StatusBadGateway, proxyFailure(err))
+	case errors.Is(err, context.DeadlineExceeded):
+		adminError(w, http.StatusGatewayTimeout, "上游没有及时响应，稍后再试")
+	case errors.As(err, &ue):
+		msg := ue.Message
+		if msg == "" {
+			msg = http.StatusText(ue.Status)
+		}
+		adminError(w, http.StatusBadGateway, "上游返回错误："+msg)
 	default:
-		adminError(w, http.StatusBadGateway, "同步失败："+err.Error())
+		adminError(w, http.StatusBadGateway, "请求上游出错："+err.Error())
 	}
 }
 
 type importAccountRequest struct {
-	RefreshToken  string `json:"refresh_token"`
-	ClientID      string `json:"client_id"`
-	ClientSecret  string `json:"client_secret"`
-	UserProjectID string `json:"user_project_id"`
-	// 兼容导出格式的字段名。
-	ProjectID string `json:"project_id"`
+	// APIKey 是 Kiro API Key（ksk_ 开头）。
+	APIKey string `json:"api_key"`
 	// Proxy 是新账号要绑定的代理，不传为直连。
 	Proxy *proxyChoice `json:"proxy"`
 }
 
-// adminImportAccount 用粘贴的 refresh token（或导出的凭据 JSON）添加账号，邮箱已存在时更新凭据。
+// validAPIKey 粗查 Key 的形态：非空、不太长、不含空白和控制字符（多行粘贴由管理端拆开逐个导入）。
+func validAPIKey(key string) bool {
+	if key == "" || len(key) > apiKeyMaxLen {
+		return false
+	}
+	return strings.IndexFunc(key, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) < 0
+}
+
+// adminImportAccount 用一个 Kiro API Key 添加账号，Key 已导入过时重新同步。
 func (s *Service) adminImportAccount(w http.ResponseWriter, r *http.Request) {
 	var req importAccountRequest
-	if !decodeAdminJSON(w, r, 1<<20, &req) {
+	if !decodeAdminJSON(w, r, 1<<12, &req) {
 		return
 	}
-	cred := antigravity.Credential{
-		RefreshToken:  strings.TrimSpace(req.RefreshToken),
-		ClientID:      strings.TrimSpace(req.ClientID),
-		ClientSecret:  strings.TrimSpace(req.ClientSecret),
-		UserProjectID: strings.TrimSpace(req.UserProjectID),
-		ProjectID:     strings.TrimSpace(req.ProjectID),
-	}
-	if cred.RefreshToken == "" {
-		adminError(w, http.StatusBadRequest, "缺少 refresh token")
+	key := strings.TrimSpace(req.APIKey)
+	if !validAPIKey(key) {
+		adminError(w, http.StatusBadRequest, "API Key 格式不对")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), importTimeout)
@@ -151,9 +132,9 @@ func (s *Service) adminImportAccount(w http.ResponseWriter, r *http.Request) {
 		adminError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	res, err := s.importCredential(ctx, cred, proxy)
+	res, err := s.importKey(ctx, key, proxy)
 	if err != nil {
-		slog.WarnContext(ctx, "导入账号失败", "err", err)
+		slog.WarnContext(ctx, "导入账号失败", "key", kiro.MaskKey(key), "err", err)
 		importError(w, err)
 		return
 	}

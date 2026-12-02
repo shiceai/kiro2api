@@ -88,9 +88,9 @@ func (s *Service) adminUsageLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch f.Protocol {
-	case "", store.ProtocolGemini, store.ProtocolAnthropic, store.ProtocolOpenAI, store.ProtocolOpenAIResponses:
+	case "", store.ProtocolAnthropic:
 	default:
-		adminError(w, http.StatusBadRequest, "protocol must be gemini, anthropic, openai or openai_responses")
+		adminError(w, http.StatusBadRequest, "protocol must be anthropic")
 		return
 	}
 	if f.Stream != "" && f.Stream != "stream" && f.Stream != "sync" {

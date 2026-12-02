@@ -9,35 +9,29 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/antigravity"
 	"github.com/shiceai/kiro2api/internal/pool"
 	"github.com/shiceai/kiro2api/internal/relay"
 )
 
 // schedulingView 是调度与容错设置的读写形态，时长都以秒为单位，LowQuota 是百分比。
 type schedulingView struct {
-	TokenRefreshEarly   bool `json:"token_refresh_early"`
-	TokenRefreshMinLead int  `json:"token_refresh_min_lead"`
-	TokenRefreshMaxLead int  `json:"token_refresh_max_lead"`
 	// ConcurrencyFree、ConcurrencyPro、ConcurrencyUltra 是按套餐档次的默认并发上限（见 pool.TierConcurrency）。
 	// Concurrency 是升级前统一的上限：读到只有它的设置时三档都用它（见 UnmarshalJSON），保存时写成 Pro 档，
 	// 撤销在线升级后的旧版本照样能读。
-	ConcurrencyFree        int  `json:"concurrency_free"`
-	ConcurrencyPro         int  `json:"concurrency_pro"`
-	ConcurrencyUltra       int  `json:"concurrency_ultra"`
-	Concurrency            int  `json:"concurrency"`
-	SlotWait               int  `json:"slot_wait"`
-	MaxAttempts            int  `json:"max_attempts"`
-	CooldownWait           int  `json:"cooldown_wait"`
-	RateLimitBase          int  `json:"rate_limit_base"`
-	RateLimitMax           int  `json:"rate_limit_max"`
-	ServerErrorCooldown    int  `json:"server_error_cooldown"`
-	ValidationCooldown     int  `json:"validation_cooldown"`
-	ModelForbiddenCooldown int  `json:"model_forbidden_cooldown"`
-	QuotaRefresh           int  `json:"quota_refresh"`
-	LowQuota               int  `json:"low_quota"`
-	StreamIdle             int  `json:"stream_idle"`
-	RequireProxy           bool `json:"require_proxy"`
+	ConcurrencyFree     int  `json:"concurrency_free"`
+	ConcurrencyPro      int  `json:"concurrency_pro"`
+	ConcurrencyUltra    int  `json:"concurrency_ultra"`
+	Concurrency         int  `json:"concurrency"`
+	SlotWait            int  `json:"slot_wait"`
+	MaxAttempts         int  `json:"max_attempts"`
+	CooldownWait        int  `json:"cooldown_wait"`
+	RateLimitBase       int  `json:"rate_limit_base"`
+	RateLimitMax        int  `json:"rate_limit_max"`
+	ServerErrorCooldown int  `json:"server_error_cooldown"`
+	QuotaRefresh        int  `json:"quota_refresh"`
+	LowQuota            int  `json:"low_quota"`
+	StreamIdle          int  `json:"stream_idle"`
+	RequireProxy        bool `json:"require_proxy"`
 	// Strategy 是选号方式（pool.Strategy*）。
 	Strategy string `json:"strategy"`
 	// Sticky 是旧的会话粘性开关，保留给撤销在线升级后的旧版本读：StickyMode 不是关闭时为 true。
@@ -45,8 +39,6 @@ type schedulingView struct {
 	Sticky     bool   `json:"sticky"`
 	StickyMode string `json:"sticky_mode"`
 	StickyTTL  int    `json:"sticky_ttl"`
-	// WeeklyQuota 是每周额度的全局开关（账号可单独开关），见 relay.Policy.WeeklyQuota。
-	WeeklyQuota bool `json:"weekly_quota"`
 	// TOSPause、TOSPauseHours 是封禁后全池暂停的开关和时长（小时），见 relay.Policy.TOSPause。
 	TOSPause      bool `json:"tos_pause"`
 	TOSPauseHours int  `json:"tos_pause_hours"`
@@ -67,42 +59,31 @@ func dur(s int) time.Duration { return time.Duration(s) * time.Second }
 
 func schedulingFromPolicy(p relay.Policy) schedulingView {
 	return schedulingView{
-		TokenRefreshEarly:      p.TokenRefresh.Early,
-		TokenRefreshMinLead:    secs(p.TokenRefresh.MinLead),
-		TokenRefreshMaxLead:    secs(p.TokenRefresh.MaxLead),
-		ConcurrencyFree:        p.Concurrency.Free,
-		ConcurrencyPro:         p.Concurrency.Pro,
-		ConcurrencyUltra:       p.Concurrency.Ultra,
-		Concurrency:            p.Concurrency.Pro,
-		SlotWait:               secs(p.SlotWait),
-		MaxAttempts:            p.MaxAttempts,
-		CooldownWait:           secs(p.CooldownWait),
-		RateLimitBase:          secs(p.RateLimitBase),
-		RateLimitMax:           secs(p.RateLimitMax),
-		ServerErrorCooldown:    secs(p.ServerErrorCooldown),
-		ValidationCooldown:     secs(p.ValidationCooldown),
-		ModelForbiddenCooldown: secs(p.ModelForbiddenCooldown),
-		QuotaRefresh:           secs(p.QuotaRefresh),
-		LowQuota:               int(math.Round(p.LowQuota * 100)),
-		StreamIdle:             secs(p.StreamIdleTimeout),
-		RequireProxy:           p.RequireProxy,
-		Strategy:               p.Strategy,
-		Sticky:                 p.Sticky != relay.StickyOff,
-		StickyMode:             p.Sticky,
-		StickyTTL:              secs(p.StickyTTL),
-		WeeklyQuota:            p.WeeklyQuota,
-		TOSPause:               p.TOSPause,
-		TOSPauseHours:          int(p.TOSPauseWindow / time.Hour),
+		ConcurrencyFree:     p.Concurrency.Free,
+		ConcurrencyPro:      p.Concurrency.Pro,
+		ConcurrencyUltra:    p.Concurrency.Ultra,
+		Concurrency:         p.Concurrency.Pro,
+		SlotWait:            secs(p.SlotWait),
+		MaxAttempts:         p.MaxAttempts,
+		CooldownWait:        secs(p.CooldownWait),
+		RateLimitBase:       secs(p.RateLimitBase),
+		RateLimitMax:        secs(p.RateLimitMax),
+		ServerErrorCooldown: secs(p.ServerErrorCooldown),
+		QuotaRefresh:        secs(p.QuotaRefresh),
+		LowQuota:            int(math.Round(p.LowQuota * 100)),
+		StreamIdle:          secs(p.StreamIdleTimeout),
+		RequireProxy:        p.RequireProxy,
+		Strategy:            p.Strategy,
+		Sticky:              p.Sticky != relay.StickyOff,
+		StickyMode:          p.Sticky,
+		StickyTTL:           secs(p.StickyTTL),
+		TOSPause:            p.TOSPause,
+		TOSPauseHours:       int(p.TOSPauseWindow / time.Hour),
 	}
 }
 
 func (v schedulingView) policy() relay.Policy {
 	return relay.Policy{
-		TokenRefresh: antigravity.RefreshPolicy{
-			Early:   v.TokenRefreshEarly,
-			MinLead: dur(v.TokenRefreshMinLead),
-			MaxLead: dur(v.TokenRefreshMaxLead),
-		},
 		Concurrency:   pool.TierConcurrency{Free: v.ConcurrencyFree, Pro: v.ConcurrencyPro, Ultra: v.ConcurrencyUltra},
 		SlotWait:      dur(v.SlotWait),
 		MaxAttempts:   v.MaxAttempts,
@@ -110,20 +91,17 @@ func (v schedulingView) policy() relay.Policy {
 		RateLimitBase: dur(v.RateLimitBase),
 		RateLimitMax:  dur(v.RateLimitMax),
 		// 亚秒级的瞬时 429 重试间隔不在秒制设置项里暴露，用默认值。
-		RateLimitRetryDelay:    relay.DefaultPolicy().RateLimitRetryDelay,
-		ServerErrorCooldown:    dur(v.ServerErrorCooldown),
-		ValidationCooldown:     dur(v.ValidationCooldown),
-		ModelForbiddenCooldown: dur(v.ModelForbiddenCooldown),
-		QuotaRefresh:           dur(v.QuotaRefresh),
-		LowQuota:               float64(v.LowQuota) / 100,
-		StreamIdleTimeout:      dur(v.StreamIdle),
-		RequireProxy:           v.RequireProxy,
-		Strategy:               v.Strategy,
-		Sticky:                 v.StickyMode,
-		StickyTTL:              dur(v.StickyTTL),
-		WeeklyQuota:            v.WeeklyQuota,
-		TOSPause:               v.TOSPause,
-		TOSPauseWindow:         time.Duration(v.TOSPauseHours) * time.Hour,
+		RateLimitRetryDelay: relay.DefaultPolicy().RateLimitRetryDelay,
+		ServerErrorCooldown: dur(v.ServerErrorCooldown),
+		QuotaRefresh:        dur(v.QuotaRefresh),
+		LowQuota:            float64(v.LowQuota) / 100,
+		StreamIdleTimeout:   dur(v.StreamIdle),
+		RequireProxy:        v.RequireProxy,
+		Strategy:            v.Strategy,
+		Sticky:              v.StickyMode,
+		StickyTTL:           dur(v.StickyTTL),
+		TOSPause:            v.TOSPause,
+		TOSPauseWindow:      time.Duration(v.TOSPauseHours) * time.Hour,
 	}
 }
 
@@ -161,7 +139,7 @@ func (v *schedulingView) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-// validate 检查取值范围。access token 有效期 1 小时，提前量最多 50 分钟。额度刷新间隔 0 表示关闭，
+// validate 检查取值范围。额度刷新间隔 0 表示关闭，
 // 开启时 5 分钟到 2 小时：太频繁会给上游添无谓的请求。流式空闲超时 0 表示不断开，开启时 30 秒到 10 分钟：
 // 太短会误断正常的长思考。会话粘性的闲置失效 5 分钟到 24 小时。
 func (v schedulingView) validate() error {
@@ -170,8 +148,6 @@ func (v schedulingView) validate() error {
 		val      int
 		min, max int
 	}{
-		{"token_refresh_min_lead", v.TokenRefreshMinLead, 60, 1800},
-		{"token_refresh_max_lead", v.TokenRefreshMaxLead, v.TokenRefreshMinLead, 3000},
 		{"concurrency_free", v.ConcurrencyFree, 1, 64},
 		{"concurrency_pro", v.ConcurrencyPro, 1, 64},
 		{"concurrency_ultra", v.ConcurrencyUltra, 1, 64},
@@ -181,8 +157,6 @@ func (v schedulingView) validate() error {
 		{"rate_limit_base", v.RateLimitBase, 1, 3600},
 		{"rate_limit_max", v.RateLimitMax, v.RateLimitBase, 86400},
 		{"server_error_cooldown", v.ServerErrorCooldown, 0, 3600},
-		{"validation_cooldown", v.ValidationCooldown, 0, 86400},
-		{"model_forbidden_cooldown", v.ModelForbiddenCooldown, 0, 86400},
 		{"low_quota", v.LowQuota, 0, 50},
 		{"sticky_ttl", v.StickyTTL, 300, 86400},
 		{"tos_pause_hours", v.TOSPauseHours, 1, 72},

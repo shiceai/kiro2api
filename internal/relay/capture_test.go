@@ -10,42 +10,38 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shiceai/kiro2api/internal/kiro"
 	"github.com/shiceai/kiro2api/internal/logx"
+	"github.com/shiceai/kiro2api/internal/mockupstream"
 	"github.com/shiceai/kiro2api/internal/store"
 )
 
-// captureBody 是带各种 part 的请求体：两轮对话（含一张内联图片、一个文件引用、函数调用和结果）、系统提示、工具、生成参数。
-func captureBody() map[string]any {
-	return map[string]any{
-		"systemInstruction": map[string]any{"parts": []any{map[string]any{"text": "你是助手"}}},
-		"contents": []any{
-			map[string]any{"role": "user", "parts": []any{
-				map[string]any{"text": "看看这张图"},
-				map[string]any{"inlineData": map[string]any{"mimeType": "image/png", "data": "AAAAAAAA"}},
-				map[string]any{"fileData": map[string]any{"mimeType": "application/pdf", "fileUri": "gs://x"}},
-			}},
-			map[string]any{"role": "model", "parts": []any{
-				map[string]any{"text": "好的"},
-				map[string]any{"functionCall": map[string]any{"name": "f"}},
-			}},
-			map[string]any{"role": "user", "parts": []any{map[string]any{"functionResponse": map[string]any{"name": "f"}}}},
-		},
-		"tools": []any{
-			map[string]any{"functionDeclarations": []any{map[string]any{"name": "f"}, map[string]any{"name": "g"}}},
-			map[string]any{"googleSearch": map[string]any{}},
-		},
-		"generationConfig": map[string]any{"maxOutputTokens": 1024, "thinkingConfig": map[string]any{"thinkingLevel": "low"},
-			"responseJsonSchema": map[string]any{"type": "object"}},
-		"safetySettings": []any{map[string]any{"category": "HARM_CATEGORY_HARASSMENT", "threshold": "BLOCK_NONE"}},
+// captureBody 是带各种内容块的请求：两轮对话（含一张 base64 图片、一个 URL 文档、工具调用和结果）、系统提示、
+// 工具（一个服务端工具）、生成参数。
+func captureBody() *kiro.MessagesRequest {
+	raw := `{"model":"claude-sonnet-4.5","max_tokens":1024,"system":"你是助手",
+		"thinking":{"type":"enabled","budget_tokens":2048},
+		"messages":[
+			{"role":"user","content":[{"type":"text","text":"看看这张图"},
+				{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAAAAAAA"}},
+				{"type":"document","source":{"type":"url","url":"https://example.com/a.pdf"}}]},
+			{"role":"assistant","content":[{"type":"text","text":"好的"},{"type":"tool_use","id":"t1","name":"f","input":{}}]},
+			{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}],
+		"tools":[{"name":"f","input_schema":{"type":"object"}},{"name":"g","input_schema":{"type":"object"}},
+			{"type":"web_search_20250305","name":"web_search"}]}`
+	req, err := kiro.ParseMessagesRequest([]byte(raw))
+	if err != nil {
+		panic(err)
 	}
+	return req
 }
 
 // 上游返回错误：用量详情里有请求的结构摘要（不含文字）和上游错误原文；没开保存正文时不存、不标。
 func TestFailureRecordsRequestSummary(t *testing.T) {
 	e := newEnv(t, "a")
-	e.up.script["a"] = []int{400}
+	e.up.Script("a", mockupstream.BadRequest)
 	ctx := logx.WithRequestID(context.Background(), "req-summary")
-	if _, err := e.relay.Generate(ctx, Request{Model: "gemini-2.5-flash", Body: captureBody()}); err == nil {
+	if _, err := e.relay.Generate(ctx, Request{Messages: captureBody()}); err == nil {
 		t.Fatal("应失败")
 	}
 	_, d := e.usageByRequest("req-summary")
@@ -53,21 +49,18 @@ func TestFailureRecordsRequestSummary(t *testing.T) {
 	if s == nil {
 		t.Fatal("失败的请求应有结构摘要")
 	}
-	if s.Bytes <= 0 || s.Turns != 3 || s.Roles["user"] != 2 || s.Roles["model"] != 1 || s.TextChars != 7 || s.SystemChars != 4 ||
-		s.FunctionCalls != 1 || s.FunctionResponses != 1 || s.Tools != 2 || len(s.OtherTools) != 1 || s.OtherTools[0] != "googleSearch" {
+	if s.Bytes <= 0 || s.Turns != 3 || s.Roles["user"] != 2 || s.Roles["assistant"] != 1 || s.TextChars != 7 || s.SystemChars != 4 ||
+		s.FunctionCalls != 1 || s.FunctionResponses != 1 || s.Tools != 2 || len(s.OtherTools) != 1 || s.OtherTools[0] != "web_search_20250305" {
 		t.Fatalf("摘要的计数不对：%+v", s)
 	}
-	if len(s.Media) != 2 || s.Media[0].MimeType != "application/pdf" || s.Media[0].Files != 1 ||
-		s.Media[1].MimeType != "image/png" || s.Media[1].Count != 1 || s.Media[1].Bytes != 6 {
+	if len(s.Media) != 2 || s.Media[0].MimeType != "image/png" || s.Media[0].Count != 1 || s.Media[0].Bytes != 6 ||
+		s.Media[1].MimeType != "unknown" || s.Media[1].Files != 1 {
 		t.Fatalf("媒体按类型汇总不对：%+v", s.Media)
 	}
-	if s.Generation["maxOutputTokens"] == nil || s.Generation["thinkingConfig"] == nil || s.Generation["responseJsonSchema"] != true {
-		t.Fatalf("生成参数应保留关键字段，结构化输出只记有没有：%+v", s.Generation)
+	if s.Generation["max_tokens"] != float64(1024) || s.Generation["thinking"] == nil {
+		t.Fatalf("生成参数应保留关键字段：%+v", s.Generation)
 	}
-	if len(s.Safety) != 1 || s.Safety[0] != "HARM_CATEGORY_HARASSMENT=BLOCK_NONE" {
-		t.Fatalf("安全设置：%+v", s.Safety)
-	}
-	if d.Error == nil || !strings.Contains(d.Error.Raw, `"scripted"`) {
+	if d.Error == nil || !strings.Contains(d.Error.Raw, "Improperly formed request") {
 		t.Fatalf("应记上游错误原文：%+v", d.Error)
 	}
 	if d.RequestBody != "" {
@@ -82,12 +75,12 @@ func TestFailureRecordsRequestSummary(t *testing.T) {
 func TestRequestCaptureSavesFailedBody(t *testing.T) {
 	e := newEnv(t, "a")
 	e.relay.SetRequestCapture(true)
-	e.up.script["a"] = []int{400}
+	e.up.Script("a", mockupstream.BadRequest)
 	ctx := logx.WithRequestID(context.Background(), "req-capture")
-	if _, err := e.relay.Generate(ctx, Request{Model: "gemini-2.5-flash", Body: captureBody()}); err == nil {
+	if _, err := e.relay.Generate(ctx, Request{Messages: captureBody()}); err == nil {
 		t.Fatal("应失败")
 	}
-	resp, err := e.relay.Generate(logx.WithRequestID(context.Background(), "req-ok"), Request{Model: "gemini-2.5-flash", Body: captureBody()})
+	resp, err := e.relay.Generate(logx.WithRequestID(context.Background(), "req-ok"), Request{Messages: captureBody()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,8 +101,8 @@ func TestRequestCaptureSavesFailedBody(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw, _ := io.ReadAll(zr)
-	if int64(len(raw)) != size || !strings.Contains(string(raw), `"request"`) || !strings.Contains(string(raw), "看看这张图") {
-		t.Fatalf("存的应是发给上游的完整请求体（含信封）：%d/%d %.200s", len(raw), size, raw)
+	if int64(len(raw)) != size || !strings.Contains(string(raw), `"conversationState"`) || !strings.Contains(string(raw), "看看这张图") {
+		t.Fatalf("存的应是发给上游的完整请求体：%d/%d %.200s", len(raw), size, raw)
 	}
 
 	_, d = e.usageByRequest("req-ok")

@@ -15,17 +15,6 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-// geminiError 以 Gemini/Google 风格返回错误体。
-func geminiError(w http.ResponseWriter, status int, statusText, message string) {
-	writeJSON(w, status, map[string]any{
-		"error": map[string]any{
-			"code":    status,
-			"message": message,
-			"status":  statusText,
-		},
-	})
-}
-
 // adminError 以简单结构返回管理端错误。
 func adminError(w http.ResponseWriter, status int, message string) {
 	writeJSON(w, status, map[string]any{"error": message})

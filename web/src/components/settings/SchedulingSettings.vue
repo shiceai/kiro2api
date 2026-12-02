@@ -12,12 +12,9 @@ import UnsavedBar from './UnsavedBar.vue'
 import { toastError } from '@/lib/toast'
 import { Button } from '@/components/ui/button'
 
-// 表单按界面上的单位存：提前量、两种 403 冷却和额度刷新间隔以分钟显示，其余以秒；接口统一用秒。
+// 表单按界面上的单位存：额度刷新间隔、会话粘性的闲置失效以分钟显示，其余以秒；接口统一用秒。
 // 额度刷新间隔 0 表示关闭，表单拆成开关和分钟数，关闭时分钟数保留默认的 15。
 interface Form {
-  early: boolean
-  minLead: number
-  maxLead: number
   concFree: number
   concPro: number
   concUltra: number
@@ -27,12 +24,9 @@ interface Form {
   rlBase: number
   rlMax: number
   serverError: number
-  validation: number
-  modelForbidden: number
   quotaOn: boolean
   quotaEvery: number
   lowQuota: number
-  weekly: boolean
   idleOn: boolean
   idleSecs: number
   requireProxy: boolean
@@ -70,9 +64,6 @@ const stickyHints: Record<StickyMode, string> = {
 
 function toForm(s: Scheduling): Form {
   return {
-    early: s.token_refresh_early,
-    minLead: s.token_refresh_min_lead / MIN,
-    maxLead: s.token_refresh_max_lead / MIN,
     concFree: s.concurrency_free,
     concPro: s.concurrency_pro,
     concUltra: s.concurrency_ultra,
@@ -82,12 +73,9 @@ function toForm(s: Scheduling): Form {
     rlBase: s.rate_limit_base,
     rlMax: s.rate_limit_max,
     serverError: s.server_error_cooldown,
-    validation: s.validation_cooldown / MIN,
-    modelForbidden: s.model_forbidden_cooldown / MIN,
     quotaOn: s.quota_refresh > 0,
     quotaEvery: s.quota_refresh > 0 ? s.quota_refresh / MIN : QUOTA_DEFAULT_MIN,
     lowQuota: s.low_quota,
-    weekly: s.weekly_quota,
     idleOn: s.stream_idle > 0,
     idleSecs: s.stream_idle > 0 ? s.stream_idle : IDLE_DEFAULT_SECS,
     requireProxy: s.require_proxy,
@@ -101,9 +89,6 @@ function toForm(s: Scheduling): Form {
 function toApi(f: Form): Scheduling {
   const r = Math.round
   return {
-    token_refresh_early: f.early,
-    token_refresh_min_lead: r(f.minLead * MIN),
-    token_refresh_max_lead: r(f.maxLead * MIN),
     concurrency_free: r(f.concFree),
     concurrency_pro: r(f.concPro),
     concurrency_ultra: r(f.concUltra),
@@ -114,8 +99,6 @@ function toApi(f: Form): Scheduling {
     rate_limit_base: r(f.rlBase),
     rate_limit_max: r(f.rlMax),
     server_error_cooldown: r(f.serverError),
-    validation_cooldown: r(f.validation * MIN),
-    model_forbidden_cooldown: r(f.modelForbidden * MIN),
     quota_refresh: f.quotaOn ? r(f.quotaEvery * MIN) : 0,
     low_quota: r(f.lowQuota),
     stream_idle: f.idleOn ? r(f.idleSecs) : 0,
@@ -124,7 +107,6 @@ function toApi(f: Form): Scheduling {
     sticky: f.stickyMode !== 'off',
     sticky_mode: f.stickyMode,
     sticky_ttl: r(f.stickyMin * MIN),
-    weekly_quota: f.weekly,
     tos_pause: f.tosPause,
     tos_pause_hours: r(f.tosHours),
   }
@@ -148,8 +130,6 @@ const problem = computed(() => {
   const f = form.value
   if (!f) return ''
   const checks: [boolean, string][] = [
-    [inRange(f.minLead, 1, 30), '提前量的下限应在 1～30 分钟'],
-    [inRange(f.maxLead, f.minLead, 50), '提前量的上限不能小于下限，最多 50 分钟'],
     [inRange(f.concFree, 1, 64) && inRange(f.concPro, 1, 64) && inRange(f.concUltra, 1, 64), '并发上限应在 1～64'],
     [inRange(f.slotWait, 0, 120), '等待时间应在 0～120 秒'],
     [!f.idleOn || inRange(f.idleSecs, 30, 600), '流式空闲超时应在 30～600 秒'],
@@ -161,8 +141,6 @@ const problem = computed(() => {
     [inRange(f.rlBase, 1, 3600), '瞬时限流的起始冷却应在 1～3600 秒'],
     [inRange(f.rlMax, f.rlBase, 86400), '瞬时限流的冷却上限不能小于起始值，最多 86400 秒'],
     [inRange(f.serverError, 0, 3600), '5xx 休息时间应在 0～3600 秒'],
-    [inRange(f.validation, 0, 1440), '需要验证的冷却应在 0～1440 分钟'],
-    [inRange(f.modelForbidden, 0, 1440), '无权使用模型的冷却应在 0～1440 分钟'],
     [inRange(f.tosHours, 1, 72), '封禁后暂停时长应在 1～72 小时'],
   ]
   return checks.find(([ok]) => !ok)?.[1] ?? ''
@@ -207,7 +185,7 @@ function restoreDefaults() {
 }
 </script>
 
-<!-- 设置页"账号调度"标签：选号（选号方式、会话粘性）、令牌刷新、并发、代理、流式、额度、重试与冷却、封禁保护。 -->
+<!-- 设置页"账号调度"标签：选号（选号方式、会话粘性）、并发、代理、流式、额度、重试与冷却、封禁保护。 -->
 <template>
   <div v-if="form" class="space-y-6">
     <p v-if="error" class="text-sm text-destructive">{{ error }}</p>
@@ -217,9 +195,9 @@ function restoreDefaults() {
         <template #info>
           <p>先排除冷却中、并发已满的账号，额度低于避让阈值的先不选。同一对话优先用绑定的账号，没有或它接不了时按选号方式选。</p>
           <p>轮询：能用的账号按顺序轮流。</p>
-          <p>智能：按负载、这个模型的剩余额度、近期失败率和流式首字延迟打分，分数接近的轮流用。失败率和延迟只在内存里统计，重启后清零。</p>
-          <p>重置优先：先用这个模型额度最快重置的账号，没用过的额度窗口排在后面；开了每周额度的账号也看每周额度的重置时间。</p>
-          <p>会话粘性按同一密钥、同一模型、同一会话标识认对话，没有标识时按首条用户消息。上游缓存按账号，换号就命中不了。</p>
+          <p>智能：按负载、账号剩余的 credit、近期失败率和流式首字延迟打分，分数接近的轮流用。失败率和延迟只在内存里统计，重启后清零。</p>
+          <p>重置优先：先用 credit 额度最快重置的账号，还没用过额度的排在后面。</p>
+          <p>会话粘性按同一密钥、同一模型、同一会话标识认对话，没有标识时按发给上游的会话 ID（Claude Code 的会话，或首条用户消息）。上游缓存按账号，换号就命中不了。</p>
           <p>优先：原账号 5 分钟内能恢复时只临时借号，下个请求回到它；停用、额度耗尽、冷却较长或额度低时才改绑。</p>
           <p>
             严格：原账号并发满、或在新号预热的请求间隔内时先等它（最多等"并发满时最多等待"），等不到再临时借号；429、5xx
@@ -237,33 +215,18 @@ function restoreDefaults() {
         </SettingRow>
       </SettingCard>
 
-      <SettingCard title="令牌刷新">
-        <template #info>
-          <p>access token 有效期 1 小时。提前刷新时每个账号在提前量范围里取一个固定值，同一批导入的账号不会同时刷新。</p>
-          <p>关闭后只在令牌过期或上游返回 401 时刷新。</p>
-        </template>
-        <SettingRow label="到期前提前刷新" description="关闭后过期才刷新" input-id="sched-early">
-          <Switch id="sched-early" v-model="form.early" />
-        </SettingRow>
-        <SettingRow label="提前量" description="按账号错开取值">
-          <UnitInput v-model="form.minLead" unit="" :min="1" :max="30" :disabled="!form.early" label="提前量下限（分钟）" />
-          <span class="text-muted-foreground">～</span>
-          <UnitInput v-model="form.maxLead" unit="分钟" :min="1" :max="50" :disabled="!form.early" label="提前量上限（分钟）" />
-        </SettingRow>
-      </SettingCard>
-
       <SettingCard title="并发">
         <template #info>
-          <p>一个账号同时处理的请求数，流式请求读完才释放名额。按账号的套餐取默认上限：Free 的额度小，上限低一些能少撞限流。</p>
+          <p>一个账号同时处理的请求数，流式请求读完才释放名额。按账号的套餐取默认上限：KIRO FREE 的额度小，上限低一些能少撞限流。</p>
           <p>账号列表里可以给单个账号另设上限，没设的用这里的值。还没查到套餐的账号按 Pro。</p>
         </template>
-        <SettingRow label="Free 账号的并发上限" description="含降档的账号" input-id="sched-conc-free">
+        <SettingRow label="Free 账号的并发上限" input-id="sched-conc-free">
           <UnitInput id="sched-conc-free" v-model="form.concFree" unit="个" :min="1" :max="64" />
         </SettingRow>
         <SettingRow label="Pro 账号的并发上限" description="还没查到套餐的也按它" input-id="sched-conc-pro">
           <UnitInput id="sched-conc-pro" v-model="form.concPro" unit="个" :min="1" :max="64" />
         </SettingRow>
-        <SettingRow label="Ultra 账号的并发上限" input-id="sched-conc-ultra">
+        <SettingRow label="Pro+、Power 账号的并发上限" input-id="sched-conc-ultra">
           <UnitInput id="sched-conc-ultra" v-model="form.concUltra" unit="个" :min="1" :max="64" />
         </SettingRow>
         <SettingRow label="并发满时最多等待" description="超时返回 429，0 表示不等" input-id="sched-wait">
@@ -295,13 +258,8 @@ function restoreDefaults() {
 
       <SettingCard title="额度">
         <template #info>
-          <p>后台定期拉取各账号每个模型的剩余额度（账号列表里显示），同时每 6 小时检查一次订阅档位。各账号错开时间刷新，不会同时请求上游。</p>
-          <p>选号时先避开请求的模型额度低于阈值的账号，都低于时照常选。</p>
-          <p>
-            每周额度来自上游的另一个接口（retrieveUserQuotaSummary），按组给出 5 小时和每周额度。参考项目在用，官方客户端的本地服务也有这个接口，
-            但官方客户端的抓包里没见过它发这个请求，所以默认关。开启后随额度刷新一起拉，账号也可以在详情里单独开关。拉到的每周额度用于选号：用完的账号在重置前不选，
-            避让按 5 小时和每周额度的较低值算，每周额度没恢复时不提前解除额度耗尽冷却。
-          </p>
+          <p>后台定期查各账号的订阅和剩余 credit（账号列表里显示），每 6 小时刷新一次模型目录。各账号错开时间刷新，不会同时请求上游。</p>
+          <p>选号时先避开剩余 credit 低于阈值的账号，都低于时照常选。</p>
         </template>
         <SettingRow label="后台刷新额度" description="关闭后只在同步账号时更新" input-id="sched-quota-on">
           <Switch id="sched-quota-on" v-model="form.quotaOn" />
@@ -312,14 +270,11 @@ function restoreDefaults() {
         <SettingRow label="额度低于此值时避让" description="先选别的账号，0 表示不避让" input-id="sched-low-quota">
           <UnitInput id="sched-low-quota" v-model="form.lowQuota" unit="%" :min="0" :max="50" />
         </SettingRow>
-        <SettingRow label="拉取每周额度" description="选号时也看每周额度；官方抓包里没有这个请求" input-id="sched-weekly">
-          <Switch id="sched-weekly" v-model="form.weekly" />
-        </SettingRow>
       </SettingCard>
 
       <SettingCard title="重试与冷却">
         <template #info>
-          <p>上游给了恢复时间的限流和额度耗尽，按上游时间冷却；条款封禁和 refresh token 失效直接停用账号。这些规则固定，不在这里调。</p>
+          <p>上游给了恢复时间的限流按上游时间冷却；额度耗尽冷却到账号额度重置；账号被上游停用、Key 无效直接停用账号。这些规则固定，不在这里调。</p>
           <p>瞬时限流（上游没给恢复时间）从起始值开始冷却，同一账号连续触发就翻倍，到上限为止。</p>
           <p>账号都在冷却、最早的在等待时间内恢复时，先等它恢复再试，不立即返回 429；等完之后的尝试仍算在最多尝试的账号数里。</p>
         </template>
@@ -337,17 +292,11 @@ function restoreDefaults() {
         <SettingRow label="5xx 后休息" description="这个模型暂停接请求，0 表示不休息" input-id="sched-5xx">
           <UnitInput id="sched-5xx" v-model="form.serverError" unit="秒" :min="0" :max="3600" />
         </SettingRow>
-        <SettingRow label="需要验证时冷却" description="403 VALIDATION_REQUIRED" input-id="sched-validation">
-          <UnitInput id="sched-validation" v-model="form.validation" unit="分钟" :min="0" :max="1440" />
-        </SettingRow>
-        <SettingRow label="无权使用模型时冷却" description="403，账号没有这个模型的权限" input-id="sched-model">
-          <UnitInput id="sched-model" v-model="form.modelForbidden" unit="分钟" :min="0" :max="1440" />
-        </SettingRow>
       </SettingCard>
 
       <SettingCard title="封禁保护">
         <template #info>
-          <p>账号被上游以违反服务条款（TOS_VIOLATION）封禁时，这个账号总会自动停用。开启后整个号池再暂停一段时间：期间不选任何账号，请求直接返回 503，后台也不刷新额度，避免同一批账号接着被连带。</p>
+          <p>账号被上游停用（suspended）时，这个账号总会自动停用。开启后整个号池再暂停一段时间：期间不选任何账号，请求直接返回 503，后台也不刷新额度，避免同一批账号接着被连带。</p>
           <p>暂停到时自动恢复，也可以在概览或账号页提前恢复。没有证据表明暂停能避免连带封号，所以默认关。</p>
         </template>
         <SettingRow label="封禁后暂停号池" description="暂停期间所有请求返回 503" input-id="sched-tos-pause">

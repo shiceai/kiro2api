@@ -144,7 +144,7 @@ func TestClassifyAccount(t *testing.T) {
 		warmup:    map[int64]pool.WarmupState{5: {Limit: 1}, 6: {Limit: 1}},
 	}
 	acct := func(id int64, mut func(*store.Account)) *store.Account {
-		a := &store.Account{ID: id, Status: store.StatusEnabled, ProjectID: "p", ProxyID: 1}
+		a := &store.Account{ID: id, Status: store.StatusEnabled, ProxyID: 1}
 		if mut != nil {
 			mut(a)
 		}
@@ -157,7 +157,6 @@ func TestClassifyAccount(t *testing.T) {
 		state        string
 	}{
 		{acct(1, func(a *store.Account) { a.Status = store.StatusDisabled }), false, classDisabled, statePending},
-		{acct(2, func(a *store.Account) { a.ProjectID = "" }), false, classUnsynced, statePending},
 		{acct(3, nil), false, classPaused, statePaused},
 		{acct(7, func(a *store.Account) { a.ProxyDisabled = true }), false, classPaused, statePaused},
 		{acct(8, func(a *store.Account) { a.ProxyID = 0 }), true, classPaused, statePaused},

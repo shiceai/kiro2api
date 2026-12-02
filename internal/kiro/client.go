@@ -20,8 +20,8 @@ import (
 const (
 	// DefaultRegion 是 API Key 凭据默认的区域。用量、模型类接口只在 us-east-1、eu-central-1 提供。
 	DefaultRegion = "us-east-1"
-	// DefaultVersion 是 Kiro 版本号的内置值（未实抓核对），
-	// 取到官方最新版本前用它，见 FetchLatestVersion。
+	// DefaultVersion 是 Kiro 版本号的内置值（未实抓核对）：数据面声明的 CLI 版本固定用它；
+	// 控制面声明的 IDE 版本在取到官方最新版本前用它，见 FetchLatestVersion。
 	DefaultVersion = "2.3.0"
 	// usageAPIVersion 是 getUsageLimits 先用的旧版本号（未实抓核对），上游拒绝时换最新版本。
 	usageAPIVersion = "0.9.2"
@@ -75,8 +75,10 @@ type Options struct {
 	RuntimeBase string
 	// ManagementBase 是控制面（额度、模型目录）基址，空时按区域，同上。
 	ManagementBase string
-	// Version 是 Kiro 版本号的初值，空为 DefaultVersion；运行中用 SetVersion 换成官方最新版本。
+	// Version 是控制面声明的 Kiro IDE 版本号的初值，空为 DefaultVersion；运行中用 SetVersion 换成官方最新版本。
 	Version string
+	// VersionURL 是官方发布元数据的地址，空为 VersionMetadataURL（见 FetchLatestVersion）。
+	VersionURL string
 }
 
 // Client 是无状态的上游客户端，控制面和数据面共用，可并发使用。
@@ -85,6 +87,7 @@ type Client struct {
 	routes         sync.Map // 代理地址 → *route，见 proxy.go
 	runtimeBase    string
 	managementBase string
+	versionURL     string
 	version        atomic.Pointer[string]
 }
 
@@ -97,12 +100,13 @@ func NewClient(o Options) *Client {
 		},
 		runtimeBase:    strings.TrimRight(o.RuntimeBase, "/"),
 		managementBase: strings.TrimRight(o.ManagementBase, "/"),
+		versionURL:     o.VersionURL,
 	}
 	c.SetVersion(o.Version)
 	return c
 }
 
-// SetVersion 换掉请求头里声明的 Kiro 版本号，空串恢复成 DefaultVersion。
+// SetVersion 换掉控制面请求头里声明的 Kiro IDE 版本号，空串恢复成 DefaultVersion。数据面的 CLI 版本不受影响。
 func (c *Client) SetVersion(v string) {
 	v = strings.TrimSpace(v)
 	if v == "" {
@@ -111,7 +115,7 @@ func (c *Client) SetVersion(v string) {
 	c.version.Store(&v)
 }
 
-// Version 返回当前声明的 Kiro 版本号。
+// Version 返回控制面当前声明的 Kiro IDE 版本号。
 func (c *Client) Version() string { return *c.version.Load() }
 
 func (c *Client) runtimeURL(region string) string {
@@ -128,10 +132,12 @@ func (c *Client) managementURL(region string) string {
 	return "https://q." + region + ".amazonaws.com"
 }
 
-// 数据面（Kiro CLI 端点）的 UA（未实抓核对）。
+// 数据面（Kiro CLI 端点）的 UA（未实抓核对）：声明的是 CLI 的版本，固定用内置的默认值，
+// 不跟着官方 IDE 的版本号变（取到的 IDE 版本只用在控制面）。
 const (
-	cliSDK    = "aws-sdk-rust/1.3.15 ua/2.1 api/codewhispererstreaming/0.1.14474"
-	cliTarget = "AmazonCodeWhispererStreamingService.GenerateAssistantResponse"
+	cliVersion = DefaultVersion
+	cliSDK     = "aws-sdk-rust/1.3.15 ua/2.1 api/codewhispererstreaming/0.1.14474"
+	cliTarget  = "AmazonCodeWhispererStreamingService.GenerateAssistantResponse"
 )
 
 // setDataHeaders 设置数据面请求头：Kiro CLI 端点，AWS JSON 1.0 协议，按 x-amz-target 区分操作。
@@ -140,7 +146,7 @@ func (c *Client) setDataHeaders(h http.Header, cred Credential) {
 	h.Set("X-Amz-Target", cliTarget)
 	h.Set("X-Amzn-Codewhisperer-Optout", "false")
 	h.Set("X-Amz-User-Agent", fmt.Sprintf("%s os/%s lang/rust/1.92.0 m/F app/AmazonQ-For-CLI", cliSDK, defaultOS))
-	h.Set("User-Agent", fmt.Sprintf("%s os/%s lang/rust/1.92.0 md/appVersion-%s app/AmazonQ-For-CLI", cliSDK, defaultOS, c.Version()))
+	h.Set("User-Agent", fmt.Sprintf("%s os/%s lang/rust/1.92.0 md/appVersion-%s app/AmazonQ-For-CLI", cliSDK, defaultOS, cliVersion))
 	setCommonHeaders(h, cred, 3)
 }
 

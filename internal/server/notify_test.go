@@ -144,16 +144,15 @@ func TestNotifyAdmin(t *testing.T) {
 	}
 }
 
-// 封禁保护和告警：开启后账号被条款封禁时停用它、号池暂停，通知渠道收到封禁（邮箱打码、附申诉地址）和暂停两条；
+// 封禁保护和告警：开启后账号被上游停用时停用它、号池暂停，通知渠道收到封禁（邮箱打码）和暂停两条；
 // 暂停期间请求返回 503 和 Retry-After，实时接口带着暂停信息；管理端提前恢复后收到恢复通知。
 func TestPoolPauseAndAlerts(t *testing.T) {
 	mock := mockupstream.Handler()
 	upstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.Contains(r.URL.Path, "enerateContent") {
+		if isGenerate(r) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusForbidden)
-			_, _ = io.WriteString(w, `{"error":{"code":403,"status":"PERMISSION_DENIED","message":"This service has been disabled in this account for violation of Terms of Service.",`+
-				`"details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"TOS_VIOLATION","metadata":{"appeal_url":"https://forms.gle/appeal"}}]}}`)
+			_, _ = io.WriteString(w, `{"message":"Your account is suspended. We have locked your account."}`)
 			return
 		}
 		mock.ServeHTTP(w, r)
@@ -184,31 +183,31 @@ func TestPoolPauseAndAlerts(t *testing.T) {
 	if resp := doReq(t, srv, http.MethodPost, "/api/admin/notify/channels", nil, `{"name":"hook","type":"webhook","url":"`+hookSrv.URL+`"}`); resp.StatusCode != http.StatusOK {
 		t.Fatalf("新增渠道失败：%d", resp.StatusCode)
 	}
-	postImport(t, srv, "/api/admin/accounts/import", `{"refresh_token":"rt-ban"}`)
+	postImport(t, srv, "/api/admin/accounts/import", `{"api_key":"rt-ban"}`)
 	var key struct {
 		Secret string `json:"secret"`
 	}
 	decode(t, doReq(t, srv, http.MethodPost, "/api/admin/keys", nil, `{"name":"app"}`), &key)
 	generate := func() *http.Response {
-		return doReq(t, srv, http.MethodPost, "/v1beta/models/gemini-3-pro-high:generateContent", map[string]string{"x-goog-api-key": key.Secret}, `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`)
+		return doReq(t, srv, http.MethodPost, "/v1/messages", map[string]string{"x-api-key": key.Secret}, messagesBody("hi"))
 	}
 	if resp := generate(); resp.StatusCode != http.StatusServiceUnavailable {
-		t.Fatalf("条款封禁应返回 503：%d", resp.StatusCode)
+		t.Fatalf("账号被上游停用应返回 503：%d", resp.StatusCode)
 	}
 	titles := hook.waitTitles(t, 2)
-	if len(titles) != 2 || !contains(titles, "账号被条款封禁") || !contains(titles, "号池已暂停") {
+	if len(titles) != 2 || !contains(titles, "账号被上游停用") || !contains(titles, "号池已暂停") {
 		t.Fatalf("应收到封禁和暂停两条通知：%v", titles)
 	}
 	hook.mu.Lock()
 	var bannedText string
 	for _, b := range hook.bodies {
-		if b["title"] == "账号被条款封禁" {
+		if b["title"] == "账号被上游停用" {
 			bannedText = fmt.Sprint(b["text"])
 		}
 	}
 	hook.mu.Unlock()
-	if !strings.Contains(bannedText, "申诉：https://forms.gle/appeal") || !strings.Contains(bannedText, "m***@example.com") || strings.Contains(bannedText, "mock-user@") {
-		t.Fatalf("封禁通知应附申诉地址、邮箱打码：%s", bannedText)
+	if !strings.Contains(bannedText, "r***@example.com") || strings.Contains(bannedText, "rt-ban@") {
+		t.Fatalf("封禁通知里邮箱应打码：%s", bannedText)
 	}
 
 	resp := generate()

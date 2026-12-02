@@ -12,7 +12,7 @@ import (
 //     （2.1.332 实抓）。子代理单独认对话：并行的子代理挤满并发换号时，不会把主会话记下的账号一起改掉。
 //   - X-Session-Id：通用写法，多人共用一个 Key、前面还有一层网关时，可以按人或按会话设置。
 //
-// 都没有时返回空，由入站协议补（OpenAI 的 prompt_cache_key），再没有就由执行层按首条用户消息认。
+// 都没有时返回空，由执行层按发给上游的会话 ID（Claude Code 的 metadata 或首条用户消息派生）认。
 func clientSession(r *http.Request) (id, source string) {
 	if s := strings.TrimSpace(r.Header.Get("X-Claude-Code-Session-Id")); s != "" {
 		if agent := strings.TrimSpace(r.Header.Get("X-Claude-Code-Agent-Id")); agent != "" {

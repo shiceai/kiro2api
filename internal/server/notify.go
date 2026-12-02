@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/shiceai/kiro2api/internal/kiro"
 	"github.com/shiceai/kiro2api/internal/notify"
 	"github.com/shiceai/kiro2api/internal/relay"
 	"github.com/shiceai/kiro2api/internal/store"
@@ -17,7 +18,7 @@ import (
 )
 
 // 告警通知（"设置 → 通知"）：渠道存在 notify_channels 表（配置加密），哪些事件要通知、实例名称、时区存在
-// settings 的 notify 键。事件来自 relay（账号被封、令牌失效、需要验证、没号可用、号池暂停）、代理后台测试和新版本检查，
+// settings 的 notify 键。事件来自 relay（账号被上游停用、Key 失效、没号可用、号池暂停）、代理后台测试和新版本检查，
 // 在这里转成通知消息交给 notify.Dispatcher 后台发送。
 
 // notifySetting 存在 settings 的 notify 键。
@@ -288,34 +289,21 @@ func (s *Service) relayEventMessage(ctx context.Context, e relay.Event) (notify.
 	case relay.EventAccountBanned:
 		account, egress := s.notifyAccount(ctx, e.AccountID)
 		return notify.Message{
-			Event: notify.EventAccountBanned, Title: "账号被条款封禁", At: e.At,
+			Event: notify.EventAccountBanned, Title: "账号被上游停用", At: e.At,
 			Fields: []notify.Field{
 				{Label: "账号", Value: account},
 				{Label: "代理出口", Value: egress},
 				{Label: "处理", Value: "账号已自动停用"},
-				{Label: "申诉", Value: e.Link},
 			},
 			Key: key(e.Type, e.AccountID), Throttle: bannedThrottle,
 		}, true
 	case relay.EventTokenInvalid:
 		account, _ := s.notifyAccount(ctx, e.AccountID)
 		return notify.Message{
-			Event: notify.EventTokenInvalid, Title: "账号的 refresh token 已失效", At: e.At,
+			Event: notify.EventTokenInvalid, Title: "账号的 API Key 已失效", At: e.At,
 			Fields: []notify.Field{
 				{Label: "账号", Value: account},
-				{Label: "处理", Value: "账号已自动停用，在管理端重新授权后恢复"},
-			},
-			Key: key(e.Type, e.AccountID), Throttle: accountThrottle,
-		}, true
-	case relay.EventValidationRequired:
-		account, _ := s.notifyAccount(ctx, e.AccountID)
-		return notify.Message{
-			Event: notify.EventValidationRequired, Title: "账号需要验证", At: e.At,
-			Fields: []notify.Field{
-				{Label: "账号", Value: account},
-				{Label: "模型", Value: e.Model},
-				{Label: "处理", Value: "这个模型在该账号上暂停使用；用该账号登录浏览器完成验证"},
-				{Label: "验证", Value: e.Link},
+				{Label: "处理", Value: "账号已自动停用；Key 恢复后在管理端重新导入即可启用"},
 			},
 			Key: key(e.Type, e.AccountID), Throttle: accountThrottle,
 		}, true
@@ -345,7 +333,7 @@ func (s *Service) relayEventMessage(ctx context.Context, e relay.Event) (notify.
 		return notify.Message{
 			Event: notify.EventPoolPause, Title: "号池已暂停", At: e.At,
 			Fields: []notify.Field{
-				{Label: "原因", Value: "账号 " + account + " 被条款封禁"},
+				{Label: "原因", Value: "账号 " + account + " 被上游停用"},
 				{Label: "恢复时间", Time: e.Until},
 				{Label: "影响", Value: "暂停期间所有请求返回 503，可在管理端提前恢复"},
 			},
@@ -370,6 +358,9 @@ func (s *Service) notifyAccount(ctx context.Context, id int64) (account, egress 
 		return fmt.Sprintf("#%d", id), ""
 	}
 	account = notify.AccountLabel(a.Name, a.Email)
+	if account == "" {
+		account = kiro.MaskKey(a.APIKey)
+	}
 	egress = "直连"
 	if a.ProxyID != 0 {
 		egress = "未知"

@@ -120,6 +120,13 @@ func BuildRequest(req *MessagesRequest) (*Request, error) {
 			AdditionalModelRequestFields: reasoningFields(req, model),
 		},
 	}
+	if f := out.body.AdditionalModelRequestFields; f != nil {
+		if f.OutputConfig != nil {
+			out.Effort = f.OutputConfig.Effort
+		} else if f.Reasoning != nil {
+			out.Effort = f.Reasoning.Effort
+		}
+	}
 	out.InputEstimate = estimateRequestTokens(out.body)
 	return out, nil
 }

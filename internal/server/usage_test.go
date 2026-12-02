@@ -20,13 +20,12 @@ func TestUsageEndpoints(t *testing.T) {
 	defer srv.Close()
 	auth := importAndKey(t, srv)
 
-	body := `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`
-	for _, path := range []string{
-		"/v1beta/models/gemini-3-pro-high:generateContent",
-		"/v1beta/models/gemini-3-pro-high:streamGenerateContent?alt=sse",
-		"/v1beta/models/gemini-3-pro:generateContent",
+	for _, body := range []string{
+		`{"model":"claude-sonnet-4.5","max_tokens":10,"messages":[{"role":"user","content":"hi"}]}`,
+		`{"model":"claude-sonnet-4.5","max_tokens":10,"stream":true,"messages":[{"role":"user","content":"hi"}]}`,
+		`{"model":"claude-opus-5-5-20261001","max_tokens":10,"output_config":{"effort":"high"},"messages":[{"role":"user","content":"hi"}]}`,
 	} {
-		readBody(doReq(t, srv, http.MethodPost, path, auth, body))
+		readBody(doReq(t, srv, http.MethodPost, "/v1/messages", auth, body))
 	}
 	// 用量异步写入，关掉服务等它写完。
 	if err := svc.Close(context.Background()); err != nil {
@@ -34,24 +33,24 @@ func TestUsageEndpoints(t *testing.T) {
 	}
 
 	type logRecord struct {
-		RequestID     string `json:"request_id"`
-		RequestModel  string `json:"request_model"`
-		ResolvedModel string `json:"resolved_model"`
-		Reasoning     string `json:"reasoning"`
-		AccountID     int64  `json:"account_id"`
-		AccountEmail  string `json:"account_email"`
-		APIKeyID      int64  `json:"api_key_id"`
-		APIKeyName    string `json:"api_key_name"`
-		Stream        bool   `json:"stream"`
-		CachedTokens  *int64 `json:"cached_tokens"`
-		FirstTokenMs  *int64 `json:"first_token_ms"`
+		RequestID     string   `json:"request_id"`
+		RequestModel  string   `json:"request_model"`
+		ResolvedModel string   `json:"resolved_model"`
+		Reasoning     string   `json:"reasoning"`
+		AccountID     int64    `json:"account_id"`
+		AccountEmail  string   `json:"account_email"`
+		APIKeyID      int64    `json:"api_key_id"`
+		APIKeyName    string   `json:"api_key_name"`
+		Stream        bool     `json:"stream"`
+		Credits       *float64 `json:"credits"`
+		FirstTokenMs  *int64   `json:"first_token_ms"`
 	}
 	var logs struct {
 		Records []logRecord `json:"records"`
 		Total   int64       `json:"total"`
 	}
 
-	// 全部记录：流式有首字延迟，非流式没有；家族名记录解析后的模型和推理强度。
+	// 全部记录：流式有首字延迟，非流式没有；Anthropic 写法记录规范化后的模型和推理强度。
 	decode(t, doReq(t, srv, http.MethodGet, "/api/admin/usage/logs", nil, ""), &logs)
 	if logs.Total != 3 {
 		t.Fatalf("应有 3 条记录：%+v", logs)
@@ -60,19 +59,19 @@ func TestUsageEndpoints(t *testing.T) {
 	for _, r := range logs.Records {
 		if r.Stream {
 			streamRec = r
-		} else if r.RequestModel == "gemini-3-pro" {
+		} else if r.RequestModel == "claude-opus-5-5-20261001" {
 			syncRec = r
 		}
 	}
-	if streamRec.FirstTokenMs == nil || *streamRec.FirstTokenMs < 0 || streamRec.CachedTokens == nil {
-		t.Fatalf("流式记录应有首字延迟和缓存数：%+v", streamRec)
+	if streamRec.FirstTokenMs == nil || *streamRec.FirstTokenMs < 0 || streamRec.Credits == nil {
+		t.Fatalf("流式记录应有首字延迟和 credit：%+v", streamRec)
 	}
-	if syncRec.FirstTokenMs != nil || syncRec.ResolvedModel != "gemini-3-pro-low" || syncRec.Reasoning != "low" {
-		t.Fatalf("家族名非流式记录应无首字延迟、记录解析后的模型和档位：%+v", syncRec)
+	if syncRec.FirstTokenMs != nil || syncRec.ResolvedModel != "claude-opus-5.5" || syncRec.Reasoning != "high" {
+		t.Fatalf("非流式记录应无首字延迟、记录规范化后的模型和推理强度：%+v", syncRec)
 	}
-	decode(t, doReq(t, srv, http.MethodGet, "/api/admin/usage/logs?model=gemini-3-pro-high&stream=sync", nil, ""), &logs)
+	decode(t, doReq(t, srv, http.MethodGet, "/api/admin/usage/logs?model=claude-sonnet-4.5&stream=sync", nil, ""), &logs)
 	if logs.Total != 1 || len(logs.Records) != 1 || logs.Records[0].Stream ||
-		logs.Records[0].AccountEmail != "mock-user@example.com" || logs.Records[0].APIKeyName != "test" {
+		logs.Records[0].AccountEmail != testKiroKey+"@example.com" || logs.Records[0].APIKeyName != "test" {
 		t.Fatalf("按模型和类型筛选不对：%+v", logs)
 	}
 	reqID := logs.Records[0].RequestID
@@ -103,8 +102,8 @@ func TestUsageEndpoints(t *testing.T) {
 		Models []usageModelView `json:"models"`
 	}
 	decode(t, doReq(t, srv, http.MethodGet, "/api/admin/usage/models", nil, ""), &models)
-	if len(models.Models) != 2 || models.Models[0] != (usageModelView{Model: "gemini-3-pro-high", Requests: 2}) ||
-		models.Models[1] != (usageModelView{Model: "gemini-3-pro", Requests: 1}) {
+	if len(models.Models) != 2 || models.Models[0] != (usageModelView{Model: "claude-sonnet-4.5", Requests: 2}) ||
+		models.Models[1] != (usageModelView{Model: "claude-opus-5-5-20261001", Requests: 1}) {
 		t.Fatalf("请求模型候选不对：%+v", models)
 	}
 	future := fmt.Sprintf("/api/admin/usage/models?since=%d", time.Now().Add(time.Hour).UnixMilli())
@@ -204,8 +203,7 @@ func TestUsageLogDetail(t *testing.T) {
 	defer srv.Close()
 	auth := importAndKey(t, srv)
 	auth["User-Agent"] = "detail-test/2.0"
-	readBody(doReq(t, srv, http.MethodPost, "/v1beta/models/gemini-3-pro-high:generateContent", auth,
-		`{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`))
+	readBody(doReq(t, srv, http.MethodPost, "/v1/messages", auth, messagesBody("hi")))
 	if err := svc.Close(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +249,7 @@ func TestUsageFailureSource(t *testing.T) {
 		return r
 	}
 	if err := st.InsertUsage(context.Background(),
-		rec(200, ""), rec(429, "rate_limit"), rec(429, "request_rejected"), rec(400, "context_rejected"),
+		rec(200, ""), rec(429, "rate_limit"), rec(429, "quota_exhausted"), rec(400, "invalid_request"),
 		rec(503, "transport"), rec(499, "canceled"), rec(500, "")); err != nil {
 		t.Fatal(err)
 	}
@@ -273,7 +271,7 @@ func TestUsageFailureSource(t *testing.T) {
 	}
 	all := sources("")
 	want := map[string]string{
-		"r-200-": "", "r-429-rate_limit": "upstream", "r-429-request_rejected": "upstream", "r-400-context_rejected": "gateway",
+		"r-200-": "", "r-429-rate_limit": "upstream", "r-429-quota_exhausted": "upstream", "r-400-invalid_request": "gateway",
 		"r-503-transport": "network", "r-499-canceled": "client", "r-500-": "",
 	}
 	for id, src := range want {
@@ -281,10 +279,10 @@ func TestUsageFailureSource(t *testing.T) {
 			t.Fatalf("%s 的来源应为 %q，实际 %q（%v）", id, src, got, all)
 		}
 	}
-	if up := sources("upstream"); len(up) != 2 || up["r-429-rate_limit"] != "upstream" || up["r-429-request_rejected"] != "upstream" {
+	if up := sources("upstream"); len(up) != 2 || up["r-429-rate_limit"] != "upstream" || up["r-429-quota_exhausted"] != "upstream" {
 		t.Fatalf("上游错误：%v", up)
 	}
-	if local := sources("local"); len(local) != 3 || local["r-400-context_rejected"] != "gateway" || local["r-499-canceled"] != "client" {
+	if local := sources("local"); len(local) != 3 || local["r-400-invalid_request"] != "gateway" || local["r-499-canceled"] != "client" {
 		t.Fatalf("本地错误：%v", local)
 	}
 	if resp := doReq(t, srv, http.MethodGet, "/api/admin/usage/logs?status=weird", nil, ""); resp.StatusCode != http.StatusBadRequest {

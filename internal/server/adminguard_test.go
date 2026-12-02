@@ -172,7 +172,7 @@ func TestAdminAuthLockout(t *testing.T) {
 			t.Fatalf("没带口令不算猜测，第 %d 次应仍为 401，实际 %d", i+1, resp.StatusCode)
 		}
 	}
-	resp := doReq(t, srv, http.MethodGet, "/v1beta/models", from(attacker, ""), "")
+	resp := doReq(t, srv, http.MethodGet, "/v1/models", from(attacker, ""), "")
 	if resp.StatusCode == http.StatusTooManyRequests || !strings.Contains(resp.Header.Get("Content-Type"), "json") {
 		t.Fatalf("网关接口不受管理端锁定影响，实际 %d", resp.StatusCode)
 	}

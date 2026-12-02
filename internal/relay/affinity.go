@@ -3,11 +3,11 @@ package relay
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"sort"
 	"sync"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/antigravity"
 	"github.com/shiceai/kiro2api/internal/pool"
 	"github.com/shiceai/kiro2api/internal/store"
 )
@@ -15,9 +15,8 @@ import (
 // 会话粘性：同一对话优先用上次的账号。上游的隐式缓存按账号，换号就命中不了；账号变了派生出的会话 ID
 // 也会变，绑了代理时还会在几个出口之间跳。
 //
-// 对话按"API Key + 请求的模型名 + 会话标识"认：客户端给了会话标识（Claude Code 的会话头、X-Session-Id、
-// OpenAI 的 prompt_cache_key，见 Request.Session）就用它，没有时用首条用户消息（Gemini 客户端每次带完整历史、
-// 不带会话标识）。记下对话绑定的账号。只在内存里，闲置超过 Policy.StickyTTL 失效，最多 affinityLimit
+// 对话按"API Key + 请求的模型名 + 会话标识"认：客户端给了会话标识（Claude Code 的会话头、X-Session-Id，
+// 见 Request.Session）就用它，没有时用发给上游的会话 ID。记下对话绑定的账号。只在内存里，闲置超过 Policy.StickyTTL 失效，最多 affinityLimit
 // 个对话，重启后清空（对话重新选号）。
 //
 // 绑定的账号这次接不了时换号：它在 pool.HoldWindow 内能恢复（并发满、短冷却、代理暂停）就只是临时借号，
@@ -107,24 +106,25 @@ func (s *affinityStore) touch(key string, now time.Time) {
 	}
 }
 
-// affinityKey 返回请求所属对话的粘性键和认对话的依据（store.Session*）；既没有会话标识也没有用户消息时为空（不粘）。
+// affinityKey 返回请求所属对话的粘性键和认对话的依据（store.Session*）：客户端给了会话标识就用它，否则用发给上游的
+// 会话 ID（Claude Code 的会话，或按系统提示和第一条用户消息派生，见 kiro.Request.ConversationID）。
 // 依据也进哈希，不同来源的标识不会撞在一起。
 func affinityKey(req Request) (key, source string) {
 	id, source := req.Session, req.SessionSource
-	if id == "" {
-		id, source = antigravity.FirstUserContent(req.Body), store.SessionFirstMessage
+	if id == "" && req.built != nil {
+		id, source = req.built.ConversationID, store.SessionFirstMessage
 	}
 	if id == "" {
 		return "", ""
 	}
-	sum := sha256.Sum256([]byte(caller(req) + "\x00" + req.Model + "\x00" + source + "\x00" + id))
+	sum := sha256.Sum256([]byte(fmt.Sprintf("key:%d", req.APIKeyID) + "\x00" + req.model() + "\x00" + source + "\x00" + id))
 	return hex.EncodeToString(sum[:16]), source
 }
 
 // affinityDetail 是用量详情里的会话粘性：prefer 是绑定的账号（0 表示新对话），lease 是这次选中的账号，
 // source 是认对话的依据。换了账号时按绑定的账号能否在 pool.HoldWindow 内恢复，分成临时借号和改绑；
 // 绑定的账号已不在 scope 里（改了分组）算改绑。
-func (r *Relay) affinityDetail(scope pool.Scope, prefer int64, lease *pool.Lease, source, model, tier string) *store.UsageAffinity {
+func (r *Relay) affinityDetail(scope pool.Scope, prefer int64, lease *pool.Lease, source, model string) *store.UsageAffinity {
 	switch {
 	case prefer == 0:
 		return &store.UsageAffinity{Result: AffinityNew, Source: source}
@@ -132,13 +132,13 @@ func (r *Relay) affinityDetail(scope pool.Scope, prefer int64, lease *pool.Lease
 		return &store.UsageAffinity{Result: AffinityHit, Source: source}
 	}
 	result := AffinitySwitched
-	if r.pool.Recoverable(scope, prefer, model, tier, pool.HoldWindow) {
+	if r.pool.Recoverable(scope, prefer, model, pool.HoldWindow) {
 		result = AffinityDiverted
 	}
 	d := &store.UsageAffinity{Result: result, Reason: lease.Affinity, FromAccountID: prefer, Source: source}
 	for _, a := range r.pool.Accounts() {
 		if a.ID == prefer {
-			d.FromAccount = a.Email
+			d.FromAccount = a.Label()
 		}
 	}
 	return d

@@ -14,7 +14,7 @@ func TestGenerateFailureHidesInternalError(t *testing.T) {
 	mock := mockupstream.Handler()
 	// 生成接口一律断开连接，其它接口（导入账号用的控制面）照常。
 	upstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.Contains(r.URL.Path, "enerateContent") {
+		if isGenerate(r) {
 			conn, _, err := w.(http.Hijacker).Hijack()
 			if err == nil {
 				conn.Close()
@@ -27,7 +27,7 @@ func TestGenerateFailureHidesInternalError(t *testing.T) {
 	srv := httptest.NewServer(svc.Router())
 	defer srv.Close()
 
-	resp := doReq(t, srv, http.MethodPost, "/api/admin/accounts/import", nil, `{"refresh_token":"mock-refresh-token"}`)
+	resp := doReq(t, srv, http.MethodPost, "/api/admin/accounts/import", nil, `{"api_key":"mock-refresh-token"}`)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("import account: status %d body %s", resp.StatusCode, readBody(resp))
 	}
@@ -37,8 +37,7 @@ func TestGenerateFailureHidesInternalError(t *testing.T) {
 	}
 	decode(t, resp, &key)
 
-	resp = doReq(t, srv, http.MethodPost, "/v1beta/models/gemini-3-pro-high:generateContent",
-		map[string]string{"x-goog-api-key": key.Secret}, `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`)
+	resp = doReq(t, srv, http.MethodPost, "/v1/messages", map[string]string{"x-api-key": key.Secret}, messagesBody("hi"))
 	reqID := resp.Header.Get("X-Request-Id")
 	body := readBody(resp)
 	if resp.StatusCode != http.StatusServiceUnavailable {
@@ -47,7 +46,7 @@ func TestGenerateFailureHidesInternalError(t *testing.T) {
 	if !strings.Contains(body, "request id: "+reqID) {
 		t.Fatalf("错误信息应带请求 ID %s：%s", reqID, body)
 	}
-	for _, leak := range []string{"127.0.0.1", "v1internal", "EOF", "Post "} {
+	for _, leak := range []string{"127.0.0.1", "amazonaws", "EOF", "Post "} {
 		if strings.Contains(body, leak) {
 			t.Fatalf("错误信息泄露了内部细节 %q：%s", leak, body)
 		}
@@ -68,9 +67,9 @@ func TestRequestBodyLimits(t *testing.T) {
 	if key.Secret == "" {
 		t.Fatal("空请求体应能创建 Key")
 	}
-	auth := map[string]string{"x-goog-api-key": key.Secret}
+	auth := map[string]string{"x-api-key": key.Secret}
 
-	huge := `{"contents":[{"role":"user","parts":[{"text":"` + strings.Repeat("a", inboundBodyLimit) + `"}]}]}`
+	huge := messagesBody(strings.Repeat("a", inboundBodyLimit))
 	cases := []struct {
 		name    string
 		path    string
@@ -78,9 +77,9 @@ func TestRequestBodyLimits(t *testing.T) {
 		body    string
 		want    int
 	}{
-		{"生成请求超过 16 MiB", "/v1beta/models/gemini-3-pro-high:generateContent", auth, huge, http.StatusRequestEntityTooLarge},
-		{"计数请求超过 16 MiB", "/v1beta/models/gemini-3-pro-high:countTokens", auth, huge, http.StatusRequestEntityTooLarge},
-		{"导入账号超过 1 MiB", "/api/admin/accounts/import", nil, `{"refresh_token":"` + strings.Repeat("a", 1<<20) + `"}`, http.StatusRequestEntityTooLarge},
+		{"生成请求超过 16 MiB", "/v1/messages", auth, huge, http.StatusRequestEntityTooLarge},
+		{"计数请求超过 16 MiB", "/v1/messages/count_tokens", auth, huge, http.StatusRequestEntityTooLarge},
+		{"导入账号超过 4 KiB", "/api/admin/accounts/import", nil, `{"api_key":"` + strings.Repeat("a", 1<<13) + `"}`, http.StatusRequestEntityTooLarge},
 		{"创建 Key 非法 JSON", "/api/admin/keys", nil, `{"name":`, http.StatusBadRequest},
 		{"导入账号非法 JSON", "/api/admin/accounts/import", nil, `not json`, http.StatusBadRequest},
 	}
@@ -115,7 +114,7 @@ func TestUnknownAPIPathsReturnJSON(t *testing.T) {
 	svc, _ := newTestService(t)
 	srv := httptest.NewServer(svc.Router())
 	defer srv.Close()
-	for _, path := range []string{"/v1beta/nope", "/v1/nope", "/api/nope"} {
+	for _, path := range []string{"/v1/nope", "/v1/messages/nope", "/api/nope"} {
 		resp := doReq(t, srv, http.MethodGet, path, nil, "")
 		body := readBody(resp)
 		if resp.StatusCode != http.StatusNotFound || !strings.HasPrefix(resp.Header.Get("Content-Type"), "application/json") {

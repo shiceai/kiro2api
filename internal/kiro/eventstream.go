@@ -146,8 +146,8 @@ func encodeFrame(headers [][2]string, payload []byte) []byte {
 	return binary.BigEndian.AppendUint32(out, crc32.ChecksumIEEE(out))
 }
 
-// encodeEvent 编一个事件帧（:message-type event）。
-func encodeEvent(eventType string, payload []byte) []byte {
+// EncodeEvent 编一个事件帧（:message-type event），模拟上游和测试用。
+func EncodeEvent(eventType string, payload []byte) []byte {
 	return encodeFrame([][2]string{
 		{":event-type", eventType},
 		{":content-type", "application/json"},
@@ -155,8 +155,8 @@ func encodeEvent(eventType string, payload []byte) []byte {
 	}, payload)
 }
 
-// encodeException 编一个异常帧（:message-type exception）。
-func encodeException(exceptionType string, payload []byte) []byte {
+// EncodeException 编一个异常帧（:message-type exception），模拟上游和测试用。
+func EncodeException(exceptionType string, payload []byte) []byte {
 	return encodeFrame([][2]string{
 		{":exception-type", exceptionType},
 		{":content-type", "application/json"},

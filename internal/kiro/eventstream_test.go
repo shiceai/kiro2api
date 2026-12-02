@@ -14,8 +14,8 @@ func crc32IEEE(b []byte) uint32 { return crc32.ChecksumIEEE(b) }
 // 编码再解码得到原来的头和载荷；字符串以外类型的头按长度跳过；流正常结束返回 io.EOF。
 func TestFrameRoundTrip(t *testing.T) {
 	var stream bytes.Buffer
-	stream.Write(encodeEvent("assistantResponseEvent", []byte(`{"content":"你好"}`)))
-	stream.Write(encodeException("ThrottlingException", []byte(`{"message":"slow down"}`)))
+	stream.Write(EncodeEvent("assistantResponseEvent", []byte(`{"content":"你好"}`)))
+	stream.Write(EncodeException("ThrottlingException", []byte(`{"message":"slow down"}`)))
 
 	// 手工拼一帧带 int、bool、uuid 头的，确认能跳过。
 	var hb []byte
@@ -67,7 +67,7 @@ func rebuild(extra, raw []byte) []byte {
 
 // CRC 不对、长度字段离谱时报格式错误；帧中途断开报 io.ErrUnexpectedEOF。
 func TestFrameErrors(t *testing.T) {
-	good := encodeEvent("assistantResponseEvent", []byte(`{"content":"hi"}`))
+	good := EncodeEvent("assistantResponseEvent", []byte(`{"content":"hi"}`))
 
 	bad := append([]byte{}, good...)
 	bad[len(bad)-1] ^= 0xff

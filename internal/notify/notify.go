@@ -1,4 +1,4 @@
-// Package notify 把值得管理员知道的事件（账号被封、refresh token 失效、没号可用、号池暂停等）发到
+// Package notify 把值得管理员知道的事件（账号被上游停用、Key 失效、没号可用、号池暂停等）发到
 // 管理端配置的通知渠道（通用 Webhook、钉钉、飞书、企业微信、Telegram）。
 //
 // 发送在后台排队进行，不阻塞请求：同一事件键在限频时长内只发一次，连不上、5xx 时重试，每个渠道记下最近一次的结果。
@@ -20,27 +20,25 @@ import (
 
 // 事件类型，也是设置里各事件开关的键。
 const (
-	EventAccountBanned      = "account_banned"      // 账号被条款封禁
-	EventTokenInvalid       = "token_invalid"       // refresh token 失效
-	EventValidationRequired = "validation_required" // 账号需要验证
-	EventNoAccount          = "no_account"          // 某模型没有可用账号
-	EventPoolPause          = "pool_pause"          // 号池暂停开始、结束
-	EventProxyFailed        = "proxy_failed"        // 代理后台测试失败
-	EventNewVersion         = "new_version"         // 有新版本
-	EventDiskLow            = "disk_low"            // 数据目录所在磁盘的剩余空间不足
-	eventTest               = "test"                // 管理端的发送测试，不受开关限制
+	EventAccountBanned = "account_banned" // 账号被上游停用
+	EventTokenInvalid  = "token_invalid"  // API Key 失效
+	EventNoAccount     = "no_account"     // 某模型没有可用账号
+	EventPoolPause     = "pool_pause"     // 号池暂停开始、结束
+	EventProxyFailed   = "proxy_failed"   // 代理后台测试失败
+	EventNewVersion    = "new_version"    // 有新版本
+	EventDiskLow       = "disk_low"       // 数据目录所在磁盘的剩余空间不足
+	eventTest          = "test"           // 管理端的发送测试，不受开关限制
 )
 
 // defaultEvents 是各事件默认是否通知。
 var defaultEvents = map[string]bool{
-	EventAccountBanned:      true,
-	EventTokenInvalid:       true,
-	EventValidationRequired: true,
-	EventNoAccount:          true,
-	EventPoolPause:          true,
-	EventProxyFailed:        false,
-	EventNewVersion:         false,
-	EventDiskLow:            true,
+	EventAccountBanned: true,
+	EventTokenInvalid:  true,
+	EventNoAccount:     true,
+	EventPoolPause:     true,
+	EventProxyFailed:   false,
+	EventNewVersion:    false,
+	EventDiskLow:       true,
 }
 
 // Settings 是通知设置：哪些事件要通知、实例名称、显示时间用的时区。
@@ -93,7 +91,7 @@ func (s Settings) enabled(event string) bool {
 // Message 是一条要发出的通知。
 type Message struct {
 	Event  string
-	Title  string // 如"账号被条款封禁"，渲染时前面加上产品名
+	Title  string // 如"账号被上游停用"，渲染时前面加上产品名
 	Fields []Field
 	// Key 非空时限频：Throttle 内同一个 Key 只发一次（如同一账号、同一模型）。
 	Key      string

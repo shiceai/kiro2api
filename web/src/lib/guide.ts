@@ -7,7 +7,7 @@ import { ref } from 'vue'
 export const guideKey = ref('')
 
 // 没有带过来 Key 时示例里的占位，和 README 一致。
-export const keyPlaceholder = 'agy-xxxxxxxx'
+export const keyPlaceholder = 'kiro-xxxxxxxx'
 
 const baseStorageKey = 'kiro2api_guide_base'
 

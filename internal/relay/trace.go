@@ -5,24 +5,21 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/antigravity"
+	"github.com/shiceai/kiro2api/internal/kiro"
 	"github.com/shiceai/kiro2api/internal/pool"
 	"github.com/shiceai/kiro2api/internal/store"
 )
 
 // trace 记录一次生成请求的过程：每次换号尝试的结果，最终写进用量记录的详情（store.UsageDetail）。
 type trace struct {
-	start      time.Time
-	attempts   []store.UsageAttempt
-	fakeStream bool
-	affinity   *store.UsageAffinity
+	start    time.Time
+	attempts []store.UsageAttempt
+	affinity *store.UsageAffinity
 	// cooldownWait 是这次请求等冷却的累计时长（见 waitCooldown）。
 	cooldownWait time.Duration
 	// request、requestBody 是失败请求的结构摘要和正文保存结果（见 recordFailure），成功时为空。
 	request     *store.UsageRequestSummary
 	requestBody string
-	// webSearch 是联网搜索的搜索词（见 Request.WebSearchQuery），不是搜索时为 nil。
-	webSearch *store.UsageWebSearch
 }
 
 // cooldownWaitMs 返回等冷却的累计毫秒数，没等过时为 nil。
@@ -38,7 +35,7 @@ func (t *trace) add(try int, lease *pool.Lease, started time.Time, status int, r
 	t.attempts = append(t.attempts, store.UsageAttempt{
 		Try:        try,
 		AccountID:  lease.Account.ID,
-		Account:    lease.Account.Email,
+		Account:    lease.Account.Label(),
 		Model:      lease.Model,
 		Status:     status,
 		Result:     result,
@@ -53,10 +50,9 @@ type call struct {
 	try        int
 	started    time.Time
 	lease      *pool.Lease
-	up         *antigravity.Response
+	up         *kiro.Response
 	acquireDur time.Duration
-	tokenDur   time.Duration
-	// payload 是这次发给上游的请求体（含信封），失败时做请求摘要、保存正文用。
+	// payload 是这次发给上游的请求体，失败时做请求摘要、保存正文用。
 	payload []byte
 }
 
@@ -66,29 +62,23 @@ func (t *trace) detail(c *call, uerr *store.UsageError, cost *store.UsageCost) j
 		Timings: &store.UsageTimings{
 			CooldownWaitMs: t.cooldownWaitMs(),
 			AcquireMs:      ms(c.acquireDur),
-			TokenMs:        ms(c.tokenDur),
 		},
 		Attempts:    t.attempts,
 		Error:       uerr,
-		FakeStream:  t.fakeStream,
 		Cost:        cost,
 		Affinity:    t.affinity,
 		Request:     t.request,
 		RequestBody: t.requestBody,
-		WebSearch:   t.webSearch,
 	}
 	// 账号检测的租约不占并发名额（Limit 为 0），不记并发占用。
 	if c.lease.Limit > 0 {
 		d.Slot = &store.UsageSlot{InUse: c.lease.InUse, Limit: c.lease.Limit}
 	}
 	if c.up != nil {
-		m := c.up.Marks()
 		d.Timings.HeaderMs = offset(t.start, c.up.HeaderAt)
-		d.Timings.FirstEventMs = offset(t.start, m.FirstEventAt)
-		d.Timings.FirstTextMs = offset(t.start, m.FirstTextAt)
-		d.ResponseID, d.TraceID = m.ResponseID, m.TraceID
-		if dur, ok := c.up.ServerTiming(); ok {
-			d.Timings.UpstreamMs = ms(dur)
+		d.Timings.FirstTextMs = offset(t.start, c.up.FirstTokenAt())
+		if c.up.Header != nil {
+			d.ResponseID = c.up.Header.Get("X-Amzn-Requestid")
 		}
 	}
 	raw, err := json.Marshal(d)

@@ -133,14 +133,6 @@ export interface AliasTestResult {
   resolved?: string
 }
 
-// AnthropicCompat 是客户端兼容设置（作用于 Anthropic、OpenAI Responses 入站）：system_as_user 为真时把客户端 system 降为开头的用户消息。
-export interface AnthropicCompat {
-  system_as_user: boolean
-}
-export interface AnthropicCompatResponse {
-  settings: AnthropicCompat
-}
-
 // --- 版本与在线升级（版本弹窗） ---
 export interface ReleaseInfo {
   version: string
@@ -176,16 +168,13 @@ export interface SystemView {
   // new_migrations 是在线升级后新版本执行过的迁移数；unknown_migrations 是当前程序不认识的迁移（库被更新的版本改过）。
   new_migrations?: number
   unknown_migrations?: string[]
-  // antigravity 是官方客户端版本情况：构建表还没跟进官方新版本时 outdated 为真。
-  antigravity: AntigravityHubView
+  // kiro 是请求里声明的 Kiro 客户端版本（后台定时取官方最新版本号）。
+  kiro: KiroVersionView
 }
 
-// AntigravityHubView 是官方 Antigravity 客户端的版本情况。
-export interface AntigravityHubView {
-  // shipped 是当前构建表里最高的版本（请求对上游声明的版本），始终有值；latest 是官方最新版本，查到了才有。
-  shipped: string
-  latest?: string
-  outdated: boolean
+// KiroVersionView 是声明的 Kiro 版本：version 始终有值；checked_at 是最近一次取到官方版本号的时间，没取到过时缺省。
+export interface KiroVersionView {
+  version: string
   checked_at?: number
 }
 
@@ -202,47 +191,27 @@ export const api = {
 }
 
 // --- 类型 ---
+// ModelInfo 是账号模型目录里的一个模型：上下文窗口（输入、输出 token 上限）上游没给时为 0。
 export interface ModelInfo {
   id: string
-  display_name: string
-  supports_thinking: boolean
-  remaining_fraction?: number
-  reset_time?: string
-  // listed：在对外的模型列表里（官方客户端的模型选择器或辅助用途）；family、family_display_name：官方分组的家族。
-  listed?: boolean
-  family?: string
-  family_display_name?: string
-}
-// QuotaSummary 是开了每周额度的账号拉到的分组额度：每组共享额度的模型（如 Gemini、Claude 和 GPT），
-// 组里每个窗口（window 是 5h、weekly 等）一个桶。remaining_fraction 缺省表示上游没给（多半是用完了）。
-export interface QuotaSummary {
-  groups: QuotaSummaryGroup[]
-}
-export interface QuotaSummaryGroup {
-  display_name?: string
-  description?: string
-  buckets: QuotaBucket[]
-}
-export interface QuotaBucket {
-  bucket_id?: string
-  window?: string
-  display_name?: string
-  description?: string
-  remaining_fraction?: number
-  reset_time?: string
+  name: string
+  max_input_tokens: number
+  max_output_tokens: number
 }
 export type AccountState = 'ok' | 'cooling' | 'paused' | 'pending'
 export interface Account {
   id: number
+  // email 来自上游的额度查询，取不到时为空（界面改用 key_mask）。
   email: string
   name: string
-  project_id: string
-  user_project_id: string
-  user_agent: string
+  // key_mask 是打码的 API Key，machine_id 是由 Key 派生的设备标识的前 12 位，region 是 Key 能用的区域。
+  key_mask: string
+  machine_id: string
+  region: string
   status: string
   disabled_reason?: string
   // state 是账号此刻在号池里的状态：ok 正常（含预热中）、cooling 有模型在冷却、paused 暂停（代理问题）、pending 待处理
-  // （停用或未同步），和概览的号池状态一致，账号页按它筛选。
+  // （停用），和概览的号池状态一致，账号页按它筛选。
   state: AccountState
   // 单独设置的并发上限，0 表示按套餐档次的默认值（列表接口的 concurrency_defaults）。
   max_concurrency: number
@@ -253,21 +222,15 @@ export interface Account {
   cooldowns: Cooldown[]
   model_count: number
   models: ModelInfo[]
-  // 模型目录（含额度）上次刷新的 Unix 毫秒。
+  // 模型目录上次刷新的 Unix 毫秒。
   models_refreshed_at: number
   // proxy 是绑定的代理，直连为 null；proxy_paused_until 是代理连不上后暂停调度的截止（Unix 毫秒），0 为没暂停。
   proxy: AccountProxy | null
   proxy_paused_until: number
-  // 订阅档位，还没检查过的账号为 null。
+  // 订阅和 credit 额度，还没查过额度的账号为 null。
   subscription: Subscription | null
   synced_at: number
   created_at: number
-  // weekly_quota 是账号自己的每周额度开关（'' 跟随全局，'on'、'off'），weekly_quota_on 是实际是否拉取；
-  // quota_summary 是上次拉到的分组额度（没拉过为 null），quota_summary_at 是拉到的 Unix 毫秒。
-  weekly_quota: '' | 'on' | 'off'
-  weekly_quota_on: boolean
-  quota_summary: QuotaSummary | null
-  quota_summary_at: number
   // group_id 是所在的分组（0 为未分组），名称从分组列表取；tags 是标签，按添加先后排，只用来筛选和备注。
   group_id: number
   tags: string[]
@@ -281,22 +244,28 @@ export interface AccountGroup {
   created_at: number
   updated_at: number
 }
-// Tier 是账号的套餐档次（后端 antigravity.Subscription.Tier）：free 含一直是 Starter 的免费账号和降档的，认不出时为空。
+// Tier 是账号的套餐档次（后端 pool.PlanTier）：按订阅名归档，free 是 KIRO FREE，ultra 是 Pro+、Power 等更高的档，认不出时为空。
 export type Tier = 'free' | 'pro' | 'ultra' | ''
-// Subscription 是 loadCodeAssist 返回的订阅档位。downgraded 表示从付费档位降到了 Antigravity Starter Quota
-// （downgraded_from 是之前的付费档位），一直是 Starter 的免费账号不算；tier 是套餐档次。
+// Subscription 是 getUsageLimits 查到的订阅和 credit 额度：title 是订阅名（如 KIRO PRO），checked_at 是查询时间；
+// credits 上游没给全时为 null。
 export interface Subscription {
-  current_tier?: string
-  current_tier_id?: string
-  paid_tier?: string
-  paid_tier_id?: string
-  ineligible?: string[]
-  // 付费档位上的 AI 积分，上游没给时缺省。
-  credits?: number
-  downgraded: boolean
-  downgraded_from?: string
-  tier?: Tier
+  title: string
+  tier: Tier
   checked_at: number
+  credits: Credits | null
+}
+// Credits 是 credit 额度：合计和订阅、试用、奖励各部分（没有试用、奖励时为 null），reset_at 是下次重置（Unix 毫秒，0 为不知道）。
+export interface Credits {
+  used: number
+  limit: number
+  plan: CreditPart
+  trial: CreditPart | null
+  bonus: CreditPart | null
+  reset_at: number
+}
+export interface CreditPart {
+  used: number
+  limit: number
 }
 // Cooldown 是账号某个模型生效中的冷却；until 为 Unix 毫秒，reason 是分类（rate_limit、quota_exhausted 等）。
 export interface Cooldown {
@@ -313,19 +282,17 @@ export interface TierConcurrency {
 export interface AccountList {
   accounts: Account[]
   concurrency_defaults: TierConcurrency
-  // 避让阈值（百分比）：剩余额度低于它的模型选号时先避开。
+  // 避让阈值（百分比）：剩余 credit 低于它的账号选号时先避开。
   low_quota: number
-  // 后台刷新额度的间隔（秒，0 为不刷新），用来提示额度可能已过期；weekly_quota 是每周额度的全局开关。
+  // 后台刷新额度的间隔（秒，0 为不刷新），用来提示额度可能已过期。
   quota_refresh: number
-  weekly_quota: boolean
 }
-// ImportResult 是导入或 Google 登录添加账号的结果：created 为 false 表示邮箱已存在、换上了新凭据；
-// reenabled 表示账号之前因 refresh token 失效被停用，这次重新启用了。
+// ImportResult 是导入一个 API Key 的结果：created 为 false 表示这个 Key 已经导入过、重新同步了；
+// reenabled 表示账号之前因 Key 无效被停用，这次查额度成功、重新启用了。
 export interface ImportResult {
   account: Account
   created: boolean
   reenabled: boolean
-  warning?: string
 }
 // AccountStats 是账号详情的统计，按每次上游尝试算：各模型的尝试次数、成功次数、成功尝试的平均耗时，
 // 以及最近的失败尝试（usage_id 是所在的用量记录，可打开调用详情）。
@@ -361,12 +328,6 @@ export interface ProbeResult {
   latency_ms: number
   cooldown_ms?: number
   disabled?: string
-}
-// OAuthStart 是一次 Google 登录的授权链接，expires_at 是过期时间（Unix 毫秒）。
-export interface OAuthStart {
-  session_id: string
-  auth_url: string
-  expires_at: number
 }
 // TokenPeriod 是 Token 上限的周期，按服务器时区划分。
 export type TokenPeriod = 'day' | 'month' | 'total'
@@ -648,24 +609,8 @@ export interface WarmupState {
   normal: number // 正常并发上限
   interval_ms: number // 同一账号两次请求的最小间隔
 }
-export interface Settings {
-  default_tier: string
-  model_tiers: Record<string, string>
-}
-export interface TierFamily {
-  family: string
-  tiers: string[]
-}
-export interface SettingsResponse {
-  settings: Settings
-  tiers: string[]
-  families: TierFamily[]
-}
 // Scheduling 是调度与容错设置，时长都以秒为单位；quota_refresh 为 0 表示关闭后台刷新，low_quota 是百分比，stream_idle（流式空闲超时）为 0 表示不断开。
 export interface Scheduling {
-  token_refresh_early: boolean
-  token_refresh_min_lead: number
-  token_refresh_max_lead: number
   // 按套餐档次的默认并发上限；concurrency 是升级前统一的上限，服务端按 Pro 档写，留给撤销升级后的旧版本。
   concurrency_free: number
   concurrency_pro: number
@@ -677,8 +622,6 @@ export interface Scheduling {
   rate_limit_base: number
   rate_limit_max: number
   server_error_cooldown: number
-  validation_cooldown: number
-  model_forbidden_cooldown: number
   quota_refresh: number
   low_quota: number
   stream_idle: number
@@ -690,9 +633,7 @@ export interface Scheduling {
   sticky: boolean
   sticky_mode: StickyMode
   sticky_ttl: number
-  // weekly_quota 是每周额度的全局开关：开启后后台刷新额度时顺带拉每周额度，账号可单独开关。
-  weekly_quota: boolean
-  // tos_pause 是封禁保护：账号被条款封禁后整个号池暂停 tos_pause_hours 小时（1～72）。
+  // tos_pause 是封禁保护：账号被上游停用后整个号池暂停 tos_pause_hours 小时（1～72）。
   tos_pause: boolean
   tos_pause_hours: number
 }
@@ -701,31 +642,6 @@ export type Strategy = 'round_robin' | 'smart' | 'reset_first'
 export interface SchedulingResponse {
   settings: Scheduling
   defaults: Scheduling
-}
-// ClientFilter 是客户端名称过滤设置：mode 为 rewrite（替换）或 block（拦截），
-// use_default_keywords 为真时在自定义规则外加上预置名称，rules 是自定义规则文本。
-export interface ClientFilter {
-  enabled: boolean
-  mode: 'rewrite' | 'block'
-  use_default_keywords: boolean
-  rules: string
-}
-export interface ClientFilterResponse {
-  settings: ClientFilter
-  // default_keywords 是预置的客户端名称清单，供界面展示。
-  default_keywords: string[]
-}
-// SystemPrompt 是系统提示词伪装设置：mode 为 prepend（前置）、replace（替换）或 as_user（客户端转用户），
-// template 是自定义 system 提示词，为空时用内置官方基线。
-export interface SystemPrompt {
-  enabled: boolean
-  mode: 'prepend' | 'replace' | 'as_user'
-  template: string
-}
-export interface SystemPromptResponse {
-  settings: SystemPrompt
-  // builtin 是内置官方基线原文，供"来源：内置"时预览，只读。
-  builtin: string
 }
 // Warmup 是新号预热与请求节奏设置：间隔用毫秒、号龄用分钟。
 export interface Warmup {
@@ -739,17 +655,6 @@ export interface Warmup {
 export interface WarmupResponse {
   settings: Warmup
 }
-// RequestHandling 是请求处理开关：是否内联远程图片 URL、是否把思考内容返回给客户端、是否把 Claude Code 的
-// 联网搜索交给上游的搜索模型。
-export interface RequestHandling {
-  remote_images_enabled: boolean
-  return_thoughts: boolean
-  web_search: boolean
-}
-export interface RequestHandlingResponse {
-  settings: RequestHandling
-}
-
 // --- 价格 ---
 
 export type PriceSource = 'official' | 'manual'
@@ -861,29 +766,6 @@ export interface PurgeResult {
   manual: boolean
   error?: string
 }
-// RejectedContext 是一段被上游拒绝的上下文：fingerprint 指纹，turns 被拒时的消息条数，api_key_id、model、client_ip、
-// request_id 是首次被拒的请求（api_key_name 是密钥名，已删时没有），hits 之后被拦下的次数，created_at 首次被拒、
-// last_hit_at 最近一次被拦（没拦过时同首次被拒）的时间。
-export interface RejectedContext {
-  fingerprint: string
-  turns: number
-  api_key_id: number
-  api_key_name?: string
-  model: string
-  client_ip: string
-  request_id: string
-  hits: number
-  created_at: number
-  last_hit_at: number
-}
-// RejectedContextsView 是"请求处理"的被拒上下文拦截：开关、最近的被拒上下文（最多 100 条）和总条数、保留规则。
-export interface RejectedContextsView {
-  settings: { enabled: boolean }
-  contexts: RejectedContext[]
-  total: number
-  ttl_days: number
-  max: number
-}
 // RequestCaptureView 是"保存失败请求的正文"：开关、已存的条数和占用（压缩后），以及条数、占用、每分钟的上限。
 export interface RequestCaptureView {
   settings: { enabled: boolean }
@@ -909,7 +791,6 @@ export type NotifyChannelType = 'webhook' | 'dingtalk' | 'feishu' | 'wecom' | 't
 export type NotifyEvent =
   | 'account_banned'
   | 'token_invalid'
-  | 'validation_required'
   | 'no_account'
   | 'pool_pause'
   | 'proxy_failed'

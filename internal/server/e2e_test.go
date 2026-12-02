@@ -17,7 +17,7 @@ import (
 	"github.com/shiceai/kiro2api/internal/store"
 )
 
-// newTestService 用 mock 上游和临时数据库构造一个服务。
+// newTestService 用模拟上游和临时数据库构造一个服务。
 func newTestService(t *testing.T) (*Service, *store.Store) {
 	t.Helper()
 	return newTestServiceWith(t, mockupstream.Handler())
@@ -32,10 +32,9 @@ func newTestServiceWith(t *testing.T, upstream http.Handler, opts ...func(*confi
 	cfg := config.Config{
 		DataDir:          t.TempDir(),
 		AllowNoAdminAuth: true,
-		UpstreamBases:    []string{mock.URL},
-		TokenURL:         mock.URL + "/token",
-		UserInfoURL:      mock.URL + "/oauth2/v2/userinfo",
-		UserAgent:        "antigravity/hub/test linux/amd64",
+		RuntimeBase:      mock.URL,
+		ManagementBase:   mock.URL,
+		VersionURL:       mock.URL + "/metadata",
 	}
 	for _, opt := range opts {
 		opt(&cfg)
@@ -57,94 +56,119 @@ func newTestServiceWith(t *testing.T, upstream http.Handler, opts ...func(*confi
 	return svc, st
 }
 
-func TestEndToEndGemini(t *testing.T) {
-	svc, st := newTestService(t)
-	srv := httptest.NewServer(svc.Router())
-	defer srv.Close()
-	ctx := context.Background()
-
-	// 导入账号（走 mock 的 OAuth/loadCodeAssist/fetchAvailableModels）。
-	importBody := `{"refresh_token":"mock-refresh-token"}`
-	resp := doReq(t, srv, http.MethodPost, "/api/admin/accounts/import", nil, importBody)
+// importTestAccount 经管理接口导入一个 Kiro API Key（模拟上游认任何 Key），返回账号 ID。
+func importTestAccount(t *testing.T, srv *httptest.Server, key string) int64 {
+	t.Helper()
+	resp := doReq(t, srv, http.MethodPost, "/api/admin/accounts/import", nil, `{"api_key":"`+key+`"}`)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("import account: status %d body %s", resp.StatusCode, readBody(resp))
 	}
+	var out struct {
+		Account struct {
+			ID int64 `json:"id"`
+		} `json:"account"`
+	}
+	decode(t, resp, &out)
+	return out.Account.ID
+}
 
-	// 创建 API Key，拿明文。
-	resp = doReq(t, srv, http.MethodPost, "/api/admin/keys", nil, `{"name":"test"}`)
+// createTestKey 经管理接口建一个下游 API Key，返回明文。
+func createTestKey(t *testing.T, srv *httptest.Server, body string) string {
+	t.Helper()
+	resp := doReq(t, srv, http.MethodPost, "/api/admin/keys", nil, body)
 	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("create key: status %d", resp.StatusCode)
+		t.Fatalf("create key: status %d body %s", resp.StatusCode, readBody(resp))
 	}
 	var keyResp struct {
 		Secret string `json:"secret"`
 	}
 	decode(t, resp, &keyResp)
-	if !strings.HasPrefix(keyResp.Secret, "agy-") {
-		t.Fatalf("unexpected key secret: %q", keyResp.Secret)
+	return keyResp.Secret
+}
+
+func TestEndToEndMessages(t *testing.T) {
+	svc, st := newTestService(t)
+	srv := httptest.NewServer(svc.Router())
+	defer srv.Close()
+	ctx := context.Background()
+
+	importTestAccount(t, srv, "ksk_e2e")
+	secret := createTestKey(t, srv, `{"name":"test"}`)
+	if !strings.HasPrefix(secret, "kiro-") {
+		t.Fatalf("unexpected key secret: %q", secret)
 	}
+	auth := map[string]string{"x-api-key": secret, "anthropic-version": "2023-06-01"}
 
-	authHeaders := map[string]string{"x-goog-api-key": keyResp.Secret}
-
-	// 非流式 generateContent。
-	genBody := `{"contents":[{"role":"user","parts":[{"text":"hello world"}]}]}`
-	resp = doReq(t, srv, http.MethodPost, "/v1beta/models/gemini-3-pro-high:generateContent", authHeaders, genBody)
+	// 非流式：模型名按 Anthropic 写法给，回复里的 model 是客户端写的。
+	body := `{"model":"claude-sonnet-4-5-20250929","max_tokens":100,"messages":[{"role":"user","content":"hello world"}]}`
+	resp := doReq(t, srv, http.MethodPost, "/v1/messages", auth, body)
 	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("generate: status %d body %s", resp.StatusCode, readBody(resp))
+		t.Fatalf("messages: status %d body %s", resp.StatusCode, readBody(resp))
 	}
-	var gen map[string]any
-	decode(t, resp, &gen)
-	if text := firstCandidateText(gen); !strings.Contains(text, "echo: hello world") {
-		t.Fatalf("unexpected generate text: %q (full: %v)", text, gen)
-	}
-	if _, ok := gen["usageMetadata"]; !ok {
-		t.Fatalf("missing usageMetadata in response")
-	}
-
-	// 流式 streamGenerateContent。
-	resp = doReq(t, srv, http.MethodPost, "/v1beta/models/gemini-3-pro-high:streamGenerateContent?alt=sse", authHeaders, genBody)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("stream: status %d", resp.StatusCode)
-	}
-	streamBody := readBody(resp)
-	if !strings.Contains(streamBody, "data: ") || !strings.Contains(streamBody, "echo: ") {
-		t.Fatalf("unexpected stream body: %q", streamBody)
-	}
-	// 解包后不应再残留上游信封的 "response" 外层。
-	if strings.Contains(streamBody, `"response"`) {
-		t.Fatalf("stream frames not unwrapped: %q", streamBody)
+	var msg map[string]any
+	decode(t, resp, &msg)
+	content, _ := msg["content"].([]any)
+	if msg["type"] != "message" || msg["model"] != "claude-sonnet-4-5-20250929" || len(content) != 1 ||
+		!strings.Contains(content[0].(map[string]any)["text"].(string), "Hello from ksk_e2e (claude-sonnet-4.5)") {
+		t.Fatalf("unexpected message: %v", msg)
 	}
 
-	// countTokens。
-	resp = doReq(t, srv, http.MethodPost, "/v1beta/models/gemini-3-pro-high:countTokens", authHeaders, genBody)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("countTokens: status %d", resp.StatusCode)
+	// 流式。
+	resp = doReq(t, srv, http.MethodPost, "/v1/messages", map[string]string{"Authorization": "Bearer " + secret},
+		strings.Replace(body, `"max_tokens":100`, `"max_tokens":100,"stream":true`, 1))
+	if resp.StatusCode != http.StatusOK || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
+		t.Fatalf("stream: status %d %s", resp.StatusCode, resp.Header.Get("Content-Type"))
 	}
-
-	// 列模型应能看到目录并集。
-	resp = doReq(t, srv, http.MethodGet, "/v1beta/models", authHeaders, "")
-	var listed map[string]any
-	decode(t, resp, &listed)
-	if models, _ := listed["models"].([]any); len(models) == 0 {
-		t.Fatalf("expected models in list, got %v", listed)
-	}
-
-	// 用量记录应已落库（异步写，稍等）。
-	time.Sleep(200 * time.Millisecond)
-	records, err := st.RecentUsage(ctx, 10)
-	if err != nil {
-		t.Fatalf("recent usage: %v", err)
-	}
-	if len(records) == 0 {
-		t.Fatalf("expected usage records")
-	}
-	foundModelVersion := false
-	for _, r := range records {
-		if r.UpstreamModel == "gemini-3-flash-high" {
-			foundModelVersion = true
+	stream := readBody(resp)
+	for _, want := range []string{"event: message_start", "event: content_block_delta", "event: message_stop", "Hello "} {
+		if !strings.Contains(stream, want) {
+			t.Fatalf("stream should contain %q: %s", want, stream)
 		}
 	}
-	if !foundModelVersion {
-		t.Fatalf("expected a record carrying upstream modelVersion; got %+v", records)
+
+	// count_tokens：本地估算。
+	resp = doReq(t, srv, http.MethodPost, "/v1/messages/count_tokens", auth, body)
+	var counted struct {
+		InputTokens int `json:"input_tokens"`
+	}
+	decode(t, resp, &counted)
+	if counted.InputTokens <= 0 {
+		t.Fatalf("count_tokens: %d", counted.InputTokens)
+	}
+
+	// 模型列表：Anthropic 格式，列出账号目录里的模型。
+	resp = doReq(t, srv, http.MethodGet, "/v1/models", auth, "")
+	var list struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	decode(t, resp, &list)
+	if len(list.Data) != len(mockupstream.DefaultModels) {
+		t.Fatalf("models: %+v", list)
+	}
+
+	// 用量记录：两次生成各一条，credit 记上。
+	if err := svc.relay.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	var records []*store.UsageRecord
+	for time.Now().Before(deadline) {
+		records, _ = st.RecentUsage(ctx, 10)
+		if len(records) >= 2 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if len(records) != 2 {
+		t.Fatalf("expected 2 usage records, got %d", len(records))
+	}
+	for _, r := range records {
+		if r.StatusCode != http.StatusOK || r.Credits == nil || *r.Credits != 0.25 || r.ResolvedModel != "claude-sonnet-4.5" ||
+			r.RequestModel != "claude-sonnet-4-5-20250929" || r.Protocol != store.ProtocolAnthropic {
+			t.Fatalf("usage record: %+v", r)
+		}
 	}
 }
 
@@ -152,9 +176,14 @@ func TestMissingAPIKeyRejected(t *testing.T) {
 	svc, _ := newTestService(t)
 	srv := httptest.NewServer(svc.Router())
 	defer srv.Close()
-	resp := doReq(t, srv, http.MethodGet, "/v1beta/models", nil, "")
+	resp := doReq(t, srv, http.MethodGet, "/v1/models", nil, "")
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("expected 401 without key, got %d", resp.StatusCode)
+	}
+	var body map[string]any
+	decode(t, resp, &body)
+	if body["type"] != "error" {
+		t.Fatalf("error should be in Messages format: %v", body)
 	}
 }
 
@@ -197,18 +226,12 @@ func decode(t *testing.T, resp *http.Response, out any) {
 	}
 }
 
-func firstCandidateText(resp map[string]any) string {
-	candidates, _ := resp["candidates"].([]any)
-	for _, c := range candidates {
-		m, _ := c.(map[string]any)
-		content, _ := m["content"].(map[string]any)
-		parts, _ := content["parts"].([]any)
-		for _, p := range parts {
-			pm, _ := p.(map[string]any)
-			if t, ok := pm["text"].(string); ok {
-				return t
-			}
-		}
-	}
-	return ""
+// messagesBody 是一条只有一句用户消息的 Messages 请求体。
+func messagesBody(text string) string {
+	return `{"model":"claude-sonnet-4.5","max_tokens":100,"messages":[{"role":"user","content":"` + text + `"}]}`
+}
+
+// isGenerate 报告发往模拟上游的请求是不是生成请求（POST /）。
+func isGenerate(r *http.Request) bool {
+	return r.Method == http.MethodPost && r.URL.Path == "/"
 }

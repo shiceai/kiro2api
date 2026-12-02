@@ -36,25 +36,19 @@ type Config struct {
 	// Version 是构建时注入的版本号（见 scripts/build.sh），不来自环境变量，main 在 Load 之后填；空为开发构建。
 	Version string
 
-	// 以下覆盖 Antigravity 上游的默认值，留空用 internal/antigravity 里的默认值。
+	// 以下覆盖 Kiro 上游的默认值，只用于测试或本机开发，留空用 internal/kiro 里的默认值（按账号区域）。
 
-	// UpstreamBases 是 Cloud Code v1internal 的基址，按顺序回退。
-	UpstreamBases []string
-	// TokenURL 是 OAuth 刷新端点。
-	TokenURL string
-	// UserInfoURL 用于确认账号身份。
-	UserInfoURL string
-	// UserAgent 统一指定所有账号的 Cloud Code User-Agent，必须是真实 Antigravity 形态；
-	// 留空时每个账号按核验过的官方构建稳定派生（见 antigravity.DeviceUserAgent）。
-	UserAgent string
+	// RuntimeBase 是数据面（生成）的基址，ManagementBase 是控制面（额度、模型目录）的基址。
+	RuntimeBase    string
+	ManagementBase string
+	// VersionURL 是官方发布元数据的地址（取 Kiro 最新版本号）。
+	VersionURL string
 
-	// UABuildsRefresh 开启后台从仓库拉取 ua-builds.json，刷新 UA 的（版本, CL）表（版本/CL 与发版脱钩）。
-	// 环境变量默认开启；关掉只用内置 baseline，不外联。配置了统一 UserAgent 时刷新不生效。
-	UABuildsRefresh bool
-	// UABuildsURL 覆盖 ua-builds.json 的地址，只用于测试或自建；留空用 antigravity.DefaultUABuildsURL。
-	UABuildsURL string
+	// VersionCheck 开启后台定时取官方最新的 Kiro 版本号，用作请求里声明的客户端版本。
+	// 环境变量默认开启；直接构造 Config 时（测试）为关闭，不访问外网，用内置版本号。
+	VersionCheck bool
 
-	// PriceSync 定时从厂商官方价格页（Google AI Studio、Anthropic）同步模型价格，用来估算用量的费用。
+	// PriceSync 定时从厂商官方价格页同步模型价格，用来估算用量的费用。
 	// 环境变量默认开启；直接构造 Config 时（测试）为关闭，不访问外网。
 	PriceSync bool
 
@@ -81,12 +75,10 @@ func Load() Config {
 		LogLevel:         env("KIRO2API_LOG_LEVEL", "info"),
 		TrustedProxies:   listEnv("KIRO2API_TRUSTED_PROXIES", DefaultTrustedProxies),
 		AdminAllow:       listEnv("KIRO2API_ADMIN_ALLOW", ""),
-		UpstreamBases:    splitAndTrim(os.Getenv("KIRO2API_UPSTREAM_BASES")),
-		TokenURL:         env("KIRO2API_TOKEN_URL", ""),
-		UserInfoURL:      env("KIRO2API_USERINFO_URL", ""),
-		UserAgent:        env("KIRO2API_USER_AGENT", ""),
-		UABuildsRefresh:  !offEnv("KIRO2API_UA_BUILDS"),
-		UABuildsURL:      env("KIRO2API_UA_BUILDS_URL", ""),
+		RuntimeBase:      env("KIRO2API_RUNTIME_BASE", ""),
+		ManagementBase:   env("KIRO2API_MANAGEMENT_BASE", ""),
+		VersionURL:       env("KIRO2API_VERSION_URL", ""),
+		VersionCheck:     !offEnv("KIRO2API_VERSION_CHECK"),
 		PriceSync:        !offEnv("KIRO2API_PRICE_SYNC"),
 		Update:           !offEnv("KIRO2API_UPDATE"),
 		UpdateAPI:        env("KIRO2API_UPDATE_API", ""),
@@ -183,14 +175,4 @@ func boolEnv(key string) bool {
 	default:
 		return false
 	}
-}
-
-func splitAndTrim(raw string) []string {
-	var out []string
-	for _, p := range strings.Split(raw, ",") {
-		if p = strings.TrimRight(strings.TrimSpace(p), "/"); p != "" {
-			out = append(out, p)
-		}
-	}
-	return out
 }

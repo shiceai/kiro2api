@@ -14,6 +14,8 @@ type Request struct {
 	Model string
 	// Thinking 表示客户端要了思考：上游的思考内容转成 thinking 块，否则当正文。
 	Thinking bool
+	// Effort 是发给上游的思考强度（low/medium/high/xhigh/max），没带时为空；记进用量。
+	Effort string
 	// InputEstimate 是本地估算的输入 token，上游没报用量时用它。
 	InputEstimate int
 	// ConversationID 是发给上游的会话 ID（同一个 Claude Code 会话不变）。
@@ -130,4 +132,21 @@ type reasoningContent struct {
 		Signature string `json:"signature,omitempty"`
 	} `json:"reasoningText,omitempty"`
 	RedactedContent string `json:"redactedContent,omitempty"`
+}
+
+// SetClientModel 设置响应里回给客户端的模型名（模型别名解析前客户端写的名字），默认是请求体里的 model。
+func (r *Request) SetClientModel(name string) {
+	if name != "" {
+		r.clientModel = name
+	}
+}
+
+// CountTokens 本地估算 Messages 请求的输入 token（count_tokens 用）：先按发上游的规则转换，再数文字。
+// 请求本身有问题时返回 *InvalidRequestError。
+func CountTokens(req *MessagesRequest) (int, error) {
+	r, err := BuildRequest(req)
+	if err != nil {
+		return 0, err
+	}
+	return r.InputEstimate, nil
 }

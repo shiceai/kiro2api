@@ -144,11 +144,10 @@ func TestBookFind(t *testing.T) {
 		{Model: "gpt-oss-120b", Source: SourceManual, Price: Price{Rates: Rates{Input: 9, Output: 9}}},
 	})
 	cases := map[string]string{
-		"gemini-4-neon-high":      "gemini-4-neon/official",
 		"gemini-4-neon":           "gemini-4-neon/official",
-		"gemini-3-flash":          "gemini-3-flash-preview/official",
-		"claude-opus-5-5-low":     "claude-opus-5-5/manual",
-		"gpt-oss-120b-medium":     "gpt-oss-120b/manual",
+		"claude-opus-5.5":         "claude-opus-5-5/manual",
+		"claude-opus-5-5":         "claude-opus-5-5/manual",
+		"gpt-oss-120b":            "gpt-oss-120b/manual",
 		"gemini-pro-orchestrator": "",
 		"tab_flash_lite_preview":  "",
 	}
@@ -162,7 +161,7 @@ func TestBookFind(t *testing.T) {
 			t.Errorf("Find(%q) = %q, want %q", model, got, want)
 		}
 	}
-	if e, ok := b.Official("claude-opus-5-5-high"); !ok || e.Source != SourceOfficial {
+	if e, ok := b.Official("claude-opus-5.5"); !ok || e.Source != SourceOfficial {
 		t.Fatalf("Official: %+v %v", e, ok)
 	}
 }

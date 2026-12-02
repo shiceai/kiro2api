@@ -32,10 +32,10 @@ const (
 	taskUsagePurge   = "usage_purge"
 	taskPriceSync    = "price_sync"
 	taskUpdateCheck  = "update_check"
-	taskHubVersion   = "hub_version"
+	taskKiroVersion  = "kiro_version"
 )
 
-var taskOrder = []string{taskQuotaRefresh, taskProxyCheck, taskUsagePurge, taskPriceSync, taskUpdateCheck, taskHubVersion}
+var taskOrder = []string{taskQuotaRefresh, taskProxyCheck, taskUsagePurge, taskPriceSync, taskUpdateCheck, taskKiroVersion}
 
 // taskNames 是体检说明里任务的写法。
 var taskNames = map[string]string{
@@ -44,7 +44,7 @@ var taskNames = map[string]string{
 	taskUsagePurge:   "用量清理",
 	taskPriceSync:    "价格同步",
 	taskUpdateCheck:  "新版本检查",
-	taskHubVersion:   "官方版本检查",
+	taskKiroVersion:  "Kiro 版本号",
 }
 
 // alertTasks 是失败会影响服务的任务：连续失败 taskFailStreak 次时体检给警告。其余（连外网的价格同步、版本检查）
@@ -101,9 +101,7 @@ func (s *Service) startOps(ctx context.Context) {
 	})
 	s.upgrade.SetTask(s.tasks.Get(taskUpdateCheck))
 	s.tasks.Get(taskUpdateCheck).SetRun(func(ctx context.Context) error { return s.upgrade.Check(ctx, 10*time.Second) })
-	hub := s.tasks.Get(taskHubVersion)
-	hub.SetInterval(hubVersionCheckInterval)
-	hub.SetRun(func(context.Context) error { return s.runHubCheck() })
+	s.tasks.Get(taskKiroVersion).SetRun(func(context.Context) error { return s.runKiroVersionCheck() })
 	s.tasks.Get(taskProxyCheck).SetInterval(egressRecheck)
 	s.restorePurgeTask(ctx)
 
@@ -232,7 +230,7 @@ func (s *Service) checkOpsAccounts(ctx context.Context) opsCheck {
 	}
 	ready := 0
 	for _, a := range accounts {
-		if a.Enabled() && a.ProjectID != "" {
+		if a.Enabled() {
 			ready++
 		}
 	}

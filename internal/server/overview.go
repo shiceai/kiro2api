@@ -5,7 +5,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/antigravity"
+	"github.com/shiceai/kiro2api/internal/kiro"
 	"github.com/shiceai/kiro2api/internal/pool"
 	"github.com/shiceai/kiro2api/internal/relay"
 	"github.com/shiceai/kiro2api/internal/store"
@@ -39,9 +39,8 @@ type healthBucketView struct {
 	Caller   int64 `json:"caller"`   // 调用方自己造成的（见 relay.CallerFailure）
 }
 
-// accountUsageView 是一个账号今日的用量。Name 是账号名称（没有时是邮箱），账号已删除时 Name、Email 为空；
-// Plan 是订阅的付费档位（没有时是当前档位，还没检查过为空），Tier 是套餐档次（见 antigravity.Subscription.Tier），
-// Downgraded 表示从付费档位降到了 Starter。
+// accountUsageView 是一个账号今日的用量。Name 是账号名称（没有时是邮箱，再没有是打码的 Key），账号已删除时
+// Name、Email 为空；Plan 是订阅名（还没查过额度为空），Tier 是套餐档次（见 pool.PlanTier），Downgraded 恒为 false（保留字段）。
 type accountUsageView struct {
 	store.AccountUsageStat
 	Name       string `json:"name"`
@@ -61,11 +60,11 @@ type poolView struct {
 	Warming   int `json:"warming"`
 	// Paused 暂停调度：代理连不上或已停用，或只用绑定代理的账号时没绑代理。
 	Paused int `json:"paused"`
-	// Disabled 是停用的账号，Banned、TokenInvalid 是其中因条款封禁、refresh token 失效被自动停用的。
+	// Disabled 是停用的账号，Banned、TokenInvalid 是其中被上游停用、Key 无效被自动停用的。
 	Disabled     int `json:"disabled"`
 	Banned       int `json:"banned"`
 	TokenInvalid int `json:"token_invalid"`
-	Unsynced     int `json:"unsynced"` // 还没同步出项目
+	Unsynced     int `json:"unsynced"` // 保留字段，Kiro 账号导入时已同步，恒为 0
 	// Slots 是能接请求的账号（可用、冷却、预热）的并发上限之和（预热中的按压低后的），InFlight 是进行中的请求数。
 	Slots    int `json:"slots"`
 	InFlight int `json:"in_flight"`
@@ -209,12 +208,11 @@ func accountUsage(stats []*store.AccountUsageStat, accounts []*store.Account, in
 			if v.Name == "" {
 				v.Name = a.Email
 			}
-			if a.SubscriptionJSON != "" {
-				sub := antigravity.UnmarshalSubscription(a.SubscriptionJSON)
-				v.Plan, v.Tier, v.Downgraded = sub.PaidTier, sub.Tier(), sub.Downgraded()
-				if v.Plan == "" {
-					v.Plan = sub.CurrentTier
-				}
+			if v.Name == "" {
+				v.Name = kiro.MaskKey(a.APIKey)
+			}
+			if u := kiro.ParseUsageLimits(a.SubscriptionJSON); u != nil {
+				v.Plan, v.Tier = u.Subscription(), pool.PlanTier(u.Subscription())
 			}
 		}
 		out = append(out, v)
@@ -222,19 +220,18 @@ func accountUsage(stats []*store.AccountUsageStat, accounts []*store.Account, in
 	return out
 }
 
-// accountClass 是账号此刻在号池里的状态，互斥，按停用、未同步、暂停、冷却中、预热中、可用的顺序判断。
+// accountClass 是账号此刻在号池里的状态，互斥，按停用、暂停、冷却中、预热中、可用的顺序判断。
 type accountClass int
 
 const (
-	classDisabled  accountClass = iota // 停用：被封、令牌失效、手动停用
-	classUnsynced                      // 还没同步出项目
+	classDisabled  accountClass = iota // 停用：被上游停用、Key 无效、手动停用
 	classPaused                        // 暂停：代理连不上或已停用，或只用绑定代理的账号时没绑代理
 	classCooling                       // 有模型在冷却（其它模型照常可用）
 	classWarming                       // 新号预热中
 	classAvailable                     // 能接请求、没有模型在冷却
 )
 
-// 账号页筛选和概览号池状态用的四类（accountView.State）：正常（可用和预热中）、冷却中、暂停、待处理（停用和未同步）。
+// 账号页筛选和概览号池状态用的四类（accountView.State）：正常（可用和预热中）、冷却中、暂停、待处理（停用）。
 const (
 	stateOK      = "ok"
 	stateCooling = "cooling"
@@ -244,7 +241,7 @@ const (
 
 func (c accountClass) state() string {
 	switch c {
-	case classDisabled, classUnsynced:
+	case classDisabled:
 		return statePending
 	case classPaused:
 		return statePaused
@@ -263,8 +260,6 @@ func classifyAccount(a *store.Account, snap accountSnapshot, requireProxy bool) 
 	switch {
 	case !a.Enabled():
 		return classDisabled
-	case a.ProjectID == "":
-		return classUnsynced
 	case proxyPaused, a.ProxyDisabled, requireProxy && a.ProxyID == 0:
 		return classPaused
 	case len(snap.cooldowns[a.ID]) > 0:
@@ -289,14 +284,11 @@ func (s *Service) poolStatus(accounts []*store.Account, inflight map[int64]int) 
 		case classDisabled:
 			v.Disabled++
 			switch a.DisabledReason {
-			case relay.ReasonTOSViolation:
+			case relay.ReasonSuspended:
 				v.Banned++
-			case relay.ReasonInvalidGrant:
+			case relay.ReasonInvalidKey:
 				v.TokenInvalid++
 			}
-			continue
-		case classUnsynced:
-			v.Unsynced++
 			continue
 		case classPaused:
 			v.Paused++

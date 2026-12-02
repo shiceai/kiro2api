@@ -1,34 +1,27 @@
 import type { FailureSource, UsageAffinity, UsageRecord } from '@/api/client'
 
-// 用量和冷却里的结果分类对应的中文名：后端 antigravity.ErrorKind（上游错误），加上 success、transport，
+// 用量和冷却里的结果分类对应的中文名：后端 kiro.ErrorKind（上游错误），加上 success、transport，
 // 以及没拿到上游响应的失败（relay 的 Kind* 常量）和流式中途断开。
 export const resultLabels: Record<string, string> = {
   success: '成功',
   transport: '连接失败',
   proxy: '代理故障',
-  unauthorized: '令牌失效',
-  tos_violation: '条款封禁',
-  validation_required: '需要验证',
-  model_forbidden: '无权使用模型',
+  unauthorized: 'Key 失效',
+  tos_violation: '账号被停用',
+  version_unsupported: '版本太旧',
   forbidden: '无权访问',
-  location_unsupported: '地区不支持',
   quota_exhausted: '额度耗尽',
-  rate_limit: '瞬时限流',
+  rate_limit: '限流',
   model_capacity: '容量不足',
   server_error: '上游 5xx',
-  not_found: '上游 404',
   client_error: '请求错误',
+  invalid_request: '请求格式不对',
   no_account: '无可用账号',
   model_not_found: '模型不存在',
   canceled: '客户端取消',
   key_quota: '密钥额度用完',
   model_not_allowed: '密钥不允许该模型',
-  client_filtered: '客户端名称被拦截',
-  remote_image: '图片链接处理失败',
   stream_idle: '流式空闲超时',
-  response_too_large: '响应过大',
-  request_rejected: '请求被拒',
-  context_rejected: '上下文已被拒',
   pool_paused: '号池暂停',
 }
 

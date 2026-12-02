@@ -6,7 +6,6 @@
 // 改动只留在内存里，刷新页面恢复。
 import catalogJson from './catalog.json'
 import type {
-  QuotaSummary,
   Account,
   AccountGroup,
   AccountList,
@@ -15,8 +14,6 @@ import type {
   AccountStats,
   ApiKey,
   ApiKeySettings,
-  ClientFilter,
-  ClientFilterResponse,
   Cooldown,
   HealthBucket,
   HourlyUsage,
@@ -42,22 +39,14 @@ import type {
   Proxy,
   ProxyAddResult,
   ProxyScheme,
-  RequestHandling,
-  RequestHandlingResponse,
   RetentionSettings,
-  RejectedContext,
   RetentionView,
   UsageRequestSummary,
   UsageSummary,
   Scheduling,
   SchedulingResponse,
-  Settings,
-  SettingsResponse,
   Subscription,
-  SystemPrompt,
-  SystemPromptResponse,
   SystemView,
-  TierFamily,
   UsageAttempt,
   UsageLog,
   UsageRecord,
@@ -73,8 +62,13 @@ export interface DemoResponse {
   data: unknown
 }
 
+// TierFamily 是快照里的分档家族（Antigravity 时期的数据，演示站第 4 批改写前沿用）。
+interface TierFamily {
+  family: string
+  tiers: string[]
+}
 interface Catalog {
-  models: ModelInfo[]
+  models: { id: string; display_name?: string; family?: string; family_display_name?: string; listed?: boolean }[]
   tiers: string[]
   families: TierFamily[]
   prices: PricesView
@@ -145,99 +139,48 @@ let nextProxyId = 4
 
 // --- 账号 ---
 
-interface DemoAccount extends Omit<Account, 'proxy' | 'in_flight' | 'model_count' | 'weekly_quota_on' | 'state'> {
+interface DemoAccount extends Omit<Account, 'proxy' | 'in_flight' | 'model_count' | 'state'> {
   proxy_id: number
 }
-const proSubscription = (): Subscription => ({
-  current_tier: 'Antigravity', current_tier_id: 'free-tier', paid_tier: 'Google AI Pro', paid_tier_id: 'g1-pro-tier',
-  credits: 0, downgraded: false, tier: 'pro', checked_at: start - 3 * HOUR,
-})
-// weeklySummary 是开了每周额度的账号拉到的分组额度（照 2026-11-26 实抓的格式）。
-function weeklySummary(gemini5h: number, geminiWeek: number, third5h: number, thirdWeek: number): QuotaSummary {
-  const bucket = (id: string, window: string, remaining: number, resetHours: number) => ({
-    bucket_id: id, window, display_name: window === '5h' ? 'Five Hour Limit Remaining' : 'Weekly Limit Remaining',
-    remaining_fraction: remaining, reset_time: new Date(start + resetHours * HOUR).toISOString(),
-  })
+// Kiro 的模型目录（演示用，取值参照官方模型页）。
+const kiroModels: ModelInfo[] = [
+  { id: 'claude-haiku-4.5', name: 'Claude Haiku 4.5', max_input_tokens: 200000, max_output_tokens: 64000 },
+  { id: 'claude-opus-5.5', name: 'Claude Opus 5.5', max_input_tokens: 1000000, max_output_tokens: 128000 },
+  { id: 'claude-sonnet-4.5', name: 'Claude Sonnet 4.5', max_input_tokens: 200000, max_output_tokens: 64000 },
+  { id: 'claude-sonnet-5.5', name: 'Claude Sonnet 5.5', max_input_tokens: 1000000, max_output_tokens: 128000 },
+]
+// subscription 是一份额度快照：订阅名、已用和总 credit，下次重置在 10 天后。
+function subscription(title: string, used: number, limit: number, trial?: [number, number]): Subscription {
+  const tier = /free/i.test(title) ? 'free' : /pro\+|power/i.test(title) ? 'ultra' : 'pro'
+  const t = trial ? { used: trial[0], limit: trial[1] } : null
   return {
-    groups: [
-      {
-        display_name: 'Gemini Models',
-        description: 'Models within this group: Gemini 4 Neon, Gemini 4 Carbon, Gemini 4 Argon, Gemini 4 Hydrogen, Orchestrator (Neon), Orchestrator (Carbon), Orchestrator (Argon), Gemini 3.8 Flash',
-        buckets: [bucket('gemini-weekly', 'weekly', geminiWeek, 6 * 24 + 23), bucket('gemini-5h', '5h', gemini5h, 4)],
-      },
-      {
-        display_name: 'Claude and GPT models',
-        description: 'Models within this group: Claude Opus 5.5, Claude Sonnet 5.5, GPT-OSS 120B',
-        buckets: [bucket('3p-weekly', 'weekly', thirdWeek, 6 * 24 + 2), bucket('3p-5h', '5h', third5h, 2)],
-      },
-    ],
+    title, tier, checked_at: start - between(3, 14) * MIN,
+    credits: { used: used + (t?.used ?? 0), limit: limit + (t?.limit ?? 0), plan: { used, limit }, trial: t, bonus: null, reset_at: start + 10 * DAY },
   }
 }
-// carbonPlaceholder 模拟 Carbon 对这个账号不开放：目录里没有 Carbon 各档，只有一个占位条目。
-function withoutCarbon(models: ModelInfo[]): ModelInfo[] {
-  return [
-    ...models.filter((m) => !m.id.startsWith('gemini-4-carbon')),
-    { id: 'gemini-4-carbon-disabled', display_name: 'Gemini 4 Carbon', supports_thinking: true },
-  ]
-}
-// accountModels 给每个模型配上额度：同一家族同一个剩余比例；low 家族的额度压到避让阈值以下。
-function accountModels(seed: number, low = ''): ModelInfo[] {
-  const r = mulberry32(seed)
-  const frac = new Map<string, number>()
-  return catalog.models.map((m) => {
-    const fam = family(m.id)
-    if (!frac.has(fam)) frac.set(fam, fam === low ? 0.06 : Math.round((0.35 + r() * 0.65) * 100) / 100)
-    return { ...m, remaining_fraction: frac.get(fam), reset_time: new Date(start + (2 + Math.floor(r() * 4)) * HOUR).toISOString() }
-  })
-}
-// geminiWindowUsedUp 模拟 Gemini 额度窗口刚用完（线上 2026-12-01 见过）：上游按额度窗口限，同窗口的模型（各档位、内部模型）
-// 一起冷却到重置；额度快照还剩一点（0.7%），模型列表里显示冷却中。
-function geminiWindowUsedUp(models: ModelInfo[]): Pick<DemoAccount, 'models' | 'cooldowns'> {
-  const reset = start + 84 * MIN
-  const gemini = (id: string) => id.startsWith('gemini') && !id.endsWith('-disabled')
-  return {
-    models: models.map((m) => (gemini(m.id) ? { ...m, remaining_fraction: 0.007, reset_time: new Date(reset).toISOString() } : m)),
-    cooldowns: models.filter((m) => gemini(m.id)).map((m) => ({ model: m.id, until: reset, reason: 'quota_exhausted' })),
-  }
-}
-const userAgent = 'antigravity/hub/2.31.2 (aidev_client; os_type=linux; arch=amd64; cl=1019359392)'
 function newAccount(id: number, email: string, name: string, proxyId: number, extra: Partial<DemoAccount> = {}): DemoAccount {
   return {
-    id, email, name, project_id: `demo-project-${hex(5)}`, user_project_id: '', user_agent: userAgent, status: 'enabled',
-    max_concurrency: 0, cooldowns: [], models: accountModels(id), models_refreshed_at: start - between(2, 14) * MIN,
-    proxy_id: proxyId, proxy_paused_until: 0, subscription: proSubscription(), synced_at: start - between(1, 5) * DAY,
-    created_at: start - between(5, 9) * DAY, weekly_quota: '', quota_summary: null, quota_summary_at: 0, group_id: 0, tags: [], ...extra,
+    id, email, name, key_mask: `ksk_${hex(4)}…${hex(4)}`, machine_id: hex(12), region: 'us-east-1', status: 'enabled',
+    max_concurrency: 0, cooldowns: [], models: kiroModels, models_refreshed_at: start - between(2, 14) * MIN,
+    proxy_id: proxyId, proxy_paused_until: 0, subscription: subscription('KIRO PRO', between(80, 600), 1000), synced_at: start - between(1, 5) * DAY,
+    created_at: start - between(5, 9) * DAY, group_id: 0, tags: [], ...extra,
   }
 }
 let accounts: DemoAccount[] = [
-  newAccount(1, 'alice@example.com', 'Alice', 1, {
-    group_id: 1, tags: ['主力', '美国'],
-    weekly_quota: 'on', quota_summary: weeklySummary(0.96, 0.97, 1, 0.93), quota_summary_at: start - 6 * MIN,
-  }),
+  newAccount(1, 'alice@example.com', 'Alice', 1, { group_id: 1, tags: ['主力', '美国'], subscription: subscription('KIRO PRO+', 420, 2000) }),
   newAccount(2, 'bob@example.com', 'Bob', 2, {
     group_id: 1, tags: ['主力'],
     max_concurrency: 5,
-    // Claude 和 GPT 的每周额度用完了：重置前选号不选它
-    weekly_quota: 'on', quota_summary: weeklySummary(0.8, 0.62, 0.9, 0), quota_summary_at: start - 6 * MIN,
-    // Sonnet 瞬时限流：同一模型的各档位一起冷却（和服务端一样）
-    cooldowns: catalog.models
-      .filter((m) => m.family === 'claude-sonnet-5-5')
-      .map((m) => ({ model: m.id, until: start + 4 * MIN, reason: 'rate_limit' })),
+    // Sonnet 限流：这个模型冷却几分钟
+    cooldowns: [{ model: 'claude-sonnet-4.5', until: start + 4 * MIN, reason: 'rate_limit' }],
   }),
   // 刚导入的新号：打开"设置 → 预热节奏"后账号页显示预热进度
-  newAccount(3, 'carol@example.com', 'Carol', 0, {
-    group_id: 2, tags: ['新号'],
-    models: withoutCarbon(accountModels(3, 'gemini-3.8-flash')), created_at: start - 40 * MIN, synced_at: start - 40 * MIN,
+  newAccount(3, '', '', 0, {
+    group_id: 2, tags: ['新号'], subscription: subscription('KIRO FREE', 12, 50, [30, 500]), created_at: start - 40 * MIN, synced_at: start - 40 * MIN,
   }),
-  newAccount(4, 'dave@example.com', 'Dave', 3, { group_id: 2, tags: ['美国'], ...geminiWindowUsedUp(accountModels(4)) }),
-  newAccount(5, 'erin@example.com', 'Erin', 0, {
-    status: 'disabled', disabled_reason: 'refresh token 已失效（invalid_grant）',
-    // 免费账号：付费档位就是 Antigravity Starter Quota，一直是它，不算降档
-    subscription: {
-      current_tier: 'Antigravity', current_tier_id: 'free-tier', paid_tier: 'Antigravity Starter Quota', paid_tier_id: 'free-tier',
-      downgraded: false, tier: 'free', checked_at: start - 5 * HOUR,
-    },
-  }),
+  // 额度快用完：低于避让阈值，选号先避开
+  newAccount(4, 'dave@example.com', 'Dave', 3, { group_id: 2, tags: ['美国'], subscription: subscription('KIRO PRO', 962, 1000) }),
+  newAccount(5, 'erin@example.com', 'Erin', 0, { status: 'disabled', disabled_reason: 'API Key 无效或已失效' }),
 ]
 let nextAccountId = 6
 
@@ -264,9 +207,9 @@ interface DemoKey extends ApiKeySettings {
   last_used_at: number
 }
 let keys: DemoKey[] = [
-  { id: 1, name: 'Cursor 编辑器', prefix: 'agy-8fK2', status: 'enabled', created_at: start - 8 * DAY, last_used_at: 0, expires_at: 0, token_limit: 0, token_period: '', allowed_models: [], group_ids: [] },
-  { id: 2, name: '团队共享', prefix: 'agy-Qw71', status: 'enabled', created_at: start - 7 * DAY, last_used_at: 0, expires_at: 0, token_limit: 2_000_000, token_period: 'day', allowed_models: ['gemini-*'], group_ids: [2] },
-  { id: 3, name: '临时测试', prefix: 'agy-Zp03', status: 'enabled', created_at: start - 6 * DAY, last_used_at: 0, expires_at: start - 2 * DAY, token_limit: 0, token_period: '', allowed_models: [], group_ids: [] },
+  { id: 1, name: 'Cursor 编辑器', prefix: 'kiro-8fK2', status: 'enabled', created_at: start - 8 * DAY, last_used_at: 0, expires_at: 0, token_limit: 0, token_period: '', allowed_models: [], group_ids: [] },
+  { id: 2, name: '团队共享', prefix: 'kiro-Qw71', status: 'enabled', created_at: start - 7 * DAY, last_used_at: 0, expires_at: 0, token_limit: 2_000_000, token_period: 'day', allowed_models: ['gemini-*'], group_ids: [2] },
+  { id: 3, name: '临时测试', prefix: 'kiro-Zp03', status: 'enabled', created_at: start - 6 * DAY, last_used_at: 0, expires_at: start - 2 * DAY, token_limit: 0, token_period: '', allowed_models: [], group_ids: [] },
 ]
 let nextKeyId = 4
 
@@ -416,13 +359,11 @@ for (const k of keys) k.last_used_at = Math.max(0, ...usage.filter((r) => r.api_
 
 // --- 设置 ---
 
-let tierSettings: Settings = { default_tier: 'medium', model_tiers: {} }
 const schedulingDefaults: Scheduling = {
-  token_refresh_early: true, token_refresh_min_lead: 300, token_refresh_max_lead: 900,
-  concurrency_free: 5, concurrency_pro: 10, concurrency_ultra: 20, concurrency: 10, slot_wait: 30,
+  concurrency_free: 2, concurrency_pro: 5, concurrency_ultra: 10, concurrency: 5, slot_wait: 30,
   max_attempts: 3, cooldown_wait: 30, rate_limit_base: 60, rate_limit_max: 300, server_error_cooldown: 30,
-  validation_cooldown: 600, model_forbidden_cooldown: 300, quota_refresh: 900, low_quota: 10, stream_idle: 120,
-  require_proxy: false, strategy: 'round_robin', sticky: true, sticky_mode: 'strict', sticky_ttl: 3600, weekly_quota: false,
+  quota_refresh: 900, low_quota: 10, stream_idle: 120,
+  require_proxy: false, strategy: 'round_robin', sticky: true, sticky_mode: 'strict', sticky_ttl: 3600,
   tos_pause: false, tos_pause_hours: 6,
 }
 let scheduling: Scheduling = { ...schedulingDefaults }
@@ -430,20 +371,11 @@ let scheduling: Scheduling = { ...schedulingDefaults }
 const concurrencyDefaults = () => ({ free: scheduling.concurrency_free, pro: scheduling.concurrency_pro, ultra: scheduling.concurrency_ultra })
 const defaultLimit = (a: DemoAccount) =>
   a.subscription?.tier === 'free' ? scheduling.concurrency_free : a.subscription?.tier === 'ultra' ? scheduling.concurrency_ultra : scheduling.concurrency_pro
-let clientFilter: ClientFilter = { enabled: false, mode: 'rewrite', use_default_keywords: true, rules: '' }
-let systemPrompt: SystemPrompt = { enabled: true, mode: 'as_user', template: '' }
-// 内置官方基线（演示站只取开头做预览，完整内容见自建实例）。
-const BUILTIN_SYSTEM_PROMPT =
-  'You are Antigravity, a powerful agentic AI coding assistant designed by the Google Deepmind team working on Advanced Agentic Coding.\n' +
-  'You are pair programming with a USER to solve their coding task. The task may require creating a new codebase, modifying or debugging an existing codebase, or simply answering a question.\n' +
-  'The USER will send you requests, which you must always prioritize addressing. User requests are enclosed within <USER_REQUEST> tags.\n\n' +
-  '（演示站省略其余内容，完整基线在自建实例上查看）'
-let requestHandling: RequestHandling = { remote_images_enabled: false, return_thoughts: true, web_search: true }
 let retention: RetentionSettings = { enabled: true, days: 90 }
 // 告警通知：演示站不真的发送，发送测试直接算成功。
 const notifyDefaults: NotifySettings = {
   events: {
-    account_banned: true, token_invalid: true, validation_required: true, no_account: true, pool_pause: true, proxy_failed: false, new_version: false,
+    account_banned: true, token_invalid: true, no_account: true, pool_pause: true, proxy_failed: false, new_version: false,
     disk_low: true,
   },
   instance: '',
@@ -458,11 +390,10 @@ let lastPurge: RetentionView['last'] = { at: start - 20 * HOUR, days: 90, delete
 // --- 视图 ---
 
 const proxyById = (id: number) => proxies.find((p) => p.id === id)
-// demoClass 同服务端 classifyAccount：停用 → 未同步 → 暂停 → 冷却 → 预热 → 可用，账号页的 state 和概览的号池状态都按它算。
+// demoClass 同服务端 classifyAccount：停用 → 暂停 → 冷却 → 预热 → 可用，账号页的 state 和概览的号池状态都按它算。
 type DemoClass = 'disabled' | 'unsynced' | 'paused' | 'cooling' | 'warming' | 'available'
 function demoClass(a: DemoAccount, now: number): DemoClass {
   if (a.status !== 'enabled') return 'disabled'
-  if (!a.project_id) return 'unsynced'
   if (a.proxy_paused_until > now || proxyById(a.proxy_id)?.status === 'disabled' || (scheduling.require_proxy && !a.proxy_id)) return 'paused'
   if (a.cooldowns.some((c) => c.until > now)) return 'cooling'
   return demoWarmup(a, now) ? 'warming' : 'available'
@@ -477,7 +408,6 @@ function accountView(a: DemoAccount): Account {
   return {
     ...rest, cooldowns, model_count: a.models.length, in_flight: live.in_flight[String(a.id)] ?? 0, warmup: demoWarmup(a, now),
     state: demoStates[demoClass(a, now)],
-    weekly_quota_on: a.weekly_quota === 'on' || (a.weekly_quota === '' && scheduling.weekly_quota),
     proxy: p ? { id: p.id, name: p.name, egress_ip: p.egress_ip, egress_country: p.egress_country, check_error: p.check_error, status: p.status } : null,
   }
 }
@@ -663,7 +593,7 @@ function overview(since: number): Overview {
   for (const r of day) {
     if (!r.account_id) continue
     const a = accounts.find((x) => x.id === r.account_id)
-    const s = byAccount.get(r.account_id) ?? { account_id: r.account_id, name: a ? a.name || a.email : '', email: a?.email ?? '', plan: a?.subscription?.paid_tier || a?.subscription?.current_tier || '', tier: a?.subscription?.tier ?? '', downgraded: !!a?.subscription?.downgraded, requests: 0, errors: 0, total_tokens: 0, last_at: 0, in_flight: lv.in_flight[String(r.account_id)] ?? 0 }
+    const s = byAccount.get(r.account_id) ?? { account_id: r.account_id, name: a ? a.name || a.email || a.key_mask : '', email: a?.email ?? '', plan: a?.subscription?.title ?? '', tier: a?.subscription?.tier ?? '', downgraded: false, requests: 0, errors: 0, total_tokens: 0, last_at: 0, in_flight: lv.in_flight[String(r.account_id)] ?? 0 }
     s.requests++
     if (r.status_code < 200 || r.status_code >= 300) s.errors++
     s.total_tokens += r.total_tokens
@@ -797,29 +727,19 @@ const systemView = (): SystemView => ({
   update_available: false,
   checked_at: start,
   progress: {},
-  antigravity: { shipped: '2.35.2', latest: '2.35.2', outdated: false, checked_at: start - HOUR },
+  kiro: { version: '2.3.0', checked_at: start - HOUR },
 })
 on('GET', '/system', systemView)
 
 // 模型别名：演示站只存在内存里，试解析用简化的规则（先看目录，再去掉后缀，最后按规则通配）。
-const aliasPresets = [
-  { pattern: 'claude-*opus*', target: 'claude-opus-5-5' },
-  { pattern: 'claude-*sonnet*', target: 'claude-sonnet-5-5' },
-  { pattern: 'claude-*haiku*', target: 'claude-sonnet-5-5-low' },
-]
+const aliasPresets: { pattern: string; target: string }[] = []
 let aliasSettings = { use_presets: true, rules: '' }
 const aliasView = () => ({ settings: aliasSettings, presets: aliasPresets })
 const escapeRegExp = (x: string) => x.replace(/[.+?^${}()|[\]\\]/g, (c) => '\\' + c)
 // 对外模型列表的隐藏规则（演示站只存在内存里）；对外模型取目录里列出的（分档的合成家族名）。
 let modelListSettings = { hidden: '' }
 const modelListView = () => {
-  const seen = new Map<string, string>()
-  for (const m of catalog.models) {
-    if (!m.listed) continue
-    const id = m.family || m.id
-    if (!seen.has(id)) seen.set(id, m.family_display_name || m.display_name || id)
-  }
-  return { settings: modelListSettings, models: [...seen].sort((a, b) => a[0].localeCompare(b[0])).map(([id, name]) => ({ id, name })) }
+  return { settings: modelListSettings, models: kiroModels.map((m) => ({ id: m.id, name: m.name })) }
 }
 on('GET', '/settings/model-list', modelListView)
 on('PUT', '/settings/model-list', (_m, _q, b) => {
@@ -855,23 +775,13 @@ on('POST', '/settings/model-aliases/test', (_m, _q, b) => {
   const resolved = family ? `${target}-${family.tiers.includes('medium') ? 'medium' : family.tiers[0]}` : catalog.models.some((m) => m.id === target) ? target : undefined
   return { model, target, rule, ...(resolved ? { resolved } : {}) }
 })
-let anthropicCompat = { system_as_user: true }
-on('GET', '/settings/anthropic-compat', () => ({ settings: anthropicCompat }))
-on('PUT', '/settings/anthropic-compat', (_m, _q, b) => {
-  anthropicCompat = { system_as_user: b.system_as_user !== false }
-  return { settings: anthropicCompat }
-})
-on('POST', '/system/check', async () => {
-  await sleep(600)
-  return { ...systemView(), checked_at: Date.now() }
-})
 on('POST', '/system/(upgrade|revert)', () => fail(409, '演示站不能升级'))
 on('GET', '/overview', (_m, q) => overview(Number(q.get('since')) || 0))
 on('GET', '/live', () => tickLive())
 
 on('GET', '/accounts', (): AccountList => ({
   accounts: accounts.map(accountView), concurrency_defaults: concurrencyDefaults(), low_quota: scheduling.low_quota,
-  quota_refresh: scheduling.quota_refresh, weekly_quota: scheduling.weekly_quota,
+  quota_refresh: scheduling.quota_refresh,
 }))
 on('POST', '/accounts/(\\d+)/(enable|disable)', (m) => {
   const a = findAccount(Number(m[1]))
@@ -889,16 +799,6 @@ on('PUT', '/accounts/(\\d+)/settings', (m, _q, b) => {
   if (b.max_concurrency !== undefined) a.max_concurrency = Math.max(0, Number(b.max_concurrency) || 0)
   if (b.group_id !== undefined) a.group_id = groupIdOrFail(Number(b.group_id) || 0)
   if (b.tags !== undefined) a.tags = demoTags(b.tags as string[])
-  if (b.weekly_quota !== undefined) {
-    const mode = String(b.weekly_quota)
-    if (mode !== '' && mode !== 'on' && mode !== 'off') return fail(400, 'weekly_quota must be empty (follow the global setting), on or off')
-    a.weekly_quota = mode
-    // 开启时模拟立即拉到一次
-    if (accountView(a).weekly_quota_on && !a.quota_summary) {
-      a.quota_summary = weeklySummary(0.88, 0.71, 0.95, 0.9)
-      a.quota_summary_at = Date.now()
-    }
-  }
   return { account: accountView(a) }
 })
 on('PUT', '/accounts/(\\d+)/proxy', (m, _q, b) => {
@@ -916,7 +816,7 @@ on('POST', '/accounts/(\\d+)/test', async (m, _q, b): Promise<ProbeResult> => {
   findAccount(Number(m[1]))
   const latency = between(700, 1600)
   await sleep(latency)
-  return { ok: true, model: String(b.model || resolve('gemini-3.8-flash', 'low')), status: 200, reply: '你好！这是演示站的模拟回复，没有真的调用上游。', latency_ms: latency }
+  return { ok: true, model: String(b.model || 'claude-haiku-4.5'), status: 200, reply: '你好！这是演示站的模拟回复，没有真的调用上游。', latency_ms: latency }
 })
 on('GET', '/accounts/(\\d+)/stats', (m, q) => accountStats(Number(m[1]), Number(q.get('since')) || 0))
 on('POST', '/accounts/batch', (_m, _q, b) => {
@@ -971,7 +871,7 @@ on('POST', '/accounts/assign-proxy', (_m, _q, b) => {
   return { assigned, skipped }
 })
 on('POST', '/accounts/import', (_m, _q, b): ImportResult => {
-  if (!String(b.refresh_token ?? '').trim()) fail(400, 'refresh_token is required')
+  if (!String(b.api_key ?? '').trim()) fail(400, 'API Key 格式不对')
   const id = nextAccountId++
   const proxy = b.proxy as { mode?: string; proxy_id?: number } | undefined
   let proxyId = 0
@@ -981,9 +881,6 @@ on('POST', '/accounts/import', (_m, _q, b): ImportResult => {
   accounts.push(a)
   return { account: accountView(a), created: true, reenabled: false }
 })
-const noOAuth = () => fail(400, '演示站不能真的登录 Google，可以在"导入"里随便填一行 refresh token 体验添加账号')
-on('POST', '/accounts/oauth/start', noOAuth)
-on('POST', '/accounts/oauth/complete', noOAuth)
 
 const groupView = (g: DemoGroup): AccountGroup => ({
   ...g, updated_at: g.created_at,
@@ -1062,7 +959,7 @@ function keySettings(b: Body): ApiKeySettings {
   }
 }
 on('POST', '/keys', (_m, _q, b) => {
-  const secret = `agy-demo${hex(24)}`
+  const secret = `kiro-demo${hex(24)}`
   keys.push({ id: nextKeyId++, ...keySettings(b), prefix: secret.slice(0, 8), status: 'enabled', created_at: Date.now(), last_used_at: 0 })
   return { secret }
 })
@@ -1188,30 +1085,6 @@ on('GET', '/usage/logs', (_m, q) => {
 })
 on('GET', '/usage/logs/(\\d+)', (m) => ({ record: logView(usage.find((r) => r.id === Number(m[1])) ?? fail(404, 'record not found')) }))
 // 被拒上下文拦截：开关和两条示例记录，只在内存里。
-let contextBlock = true
-let rejectedContexts: RejectedContext[] = [
-  { fingerprint: 'a3f09c1e5b7d42e8a1c6f0b9d2e4c7a1', turns: 83, api_key_id: 1, api_key_name: 'Claude Code', model: 'gemini-3.8-flash',
-    client_ip: '203.0.113.88', request_id: hex(16), hits: 4, created_at: start - 5 * HOUR, last_hit_at: start - 40 * MIN },
-  { fingerprint: '5d2c8b0f71e94a6cb3d0e2f19a8c4b57', turns: 12, api_key_id: 2, api_key_name: 'Cherry Studio', model: 'gemini-4-argon',
-    client_ip: '198.51.100.23', request_id: hex(16), hits: 0, created_at: start - 2 * DAY, last_hit_at: start - 2 * DAY },
-]
-function rejectedView() {
-  return { settings: { enabled: contextBlock }, contexts: rejectedContexts, total: rejectedContexts.length, ttl_days: 7, max: 10000 }
-}
-on('GET', '/rejected-contexts', () => rejectedView())
-on('PUT', '/rejected-contexts', (_m, _q, b) => {
-  contextBlock = !!b.enabled
-  return rejectedView()
-})
-on('DELETE', '/rejected-contexts', () => {
-  rejectedContexts = []
-  return rejectedView()
-})
-on('DELETE', '/rejected-contexts/([0-9a-f]+)', (m) => {
-  if (!rejectedContexts.some((c) => c.fingerprint === m[1])) fail(404, 'rejected context not found')
-  rejectedContexts = rejectedContexts.filter((c) => c.fingerprint !== m[1])
-  return rejectedView()
-})
 
 // 失败请求的正文：开关只在内存里；"已保存"的是演示数据里标了 saved 的失败记录，下载给一份示例请求体。
 let captureEnabled = false
@@ -1249,11 +1122,6 @@ on('POST', '/usage/retention/run', () => {
   return retentionView()
 })
 
-on('GET', '/settings', (): SettingsResponse => ({ settings: tierSettings, tiers: catalog.tiers, families: catalog.families }))
-on('PUT', '/settings', (_m, _q, b): SettingsResponse => {
-  tierSettings = { default_tier: String(b.default_tier ?? 'medium'), model_tiers: (b.model_tiers as Record<string, string>) ?? {} }
-  return { settings: tierSettings, tiers: catalog.tiers, families: catalog.families }
-})
 on('GET', '/settings/scheduling', (): SchedulingResponse => ({ settings: scheduling, defaults: schedulingDefaults }))
 on('PUT', '/settings/scheduling', (_m, _q, b): SchedulingResponse => {
   const given = b as Partial<Scheduling>
@@ -1265,23 +1133,6 @@ on('PUT', '/settings/scheduling', (_m, _q, b): SchedulingResponse => {
   scheduling.concurrency = scheduling.concurrency_pro
   scheduling.sticky = scheduling.sticky_mode !== 'off'
   return { settings: scheduling, defaults: schedulingDefaults }
-})
-on('GET', '/settings/client-filter', (): ClientFilterResponse => ({ settings: clientFilter, default_keywords: catalog.default_keywords }))
-on('PUT', '/settings/client-filter', (_m, _q, b): ClientFilterResponse => {
-  clientFilter = { ...clientFilter, ...(b as Partial<ClientFilter>) }
-  return { settings: clientFilter, default_keywords: catalog.default_keywords }
-})
-on('GET', '/settings/system-prompt', (): SystemPromptResponse => ({ settings: systemPrompt, builtin: BUILTIN_SYSTEM_PROMPT }))
-on('PUT', '/settings/system-prompt', (_m, _q, b): SystemPromptResponse => {
-  const next = { ...systemPrompt, ...(b as Partial<SystemPrompt>) }
-  if (!['prepend', 'replace', 'as_user'].includes(next.mode)) fail(400, 'mode must be prepend, replace or as_user')
-  systemPrompt = next
-  return { settings: systemPrompt, builtin: BUILTIN_SYSTEM_PROMPT }
-})
-on('GET', '/settings/request-handling', (): RequestHandlingResponse => ({ settings: requestHandling }))
-on('PUT', '/settings/request-handling', (_m, _q, b): RequestHandlingResponse => {
-  requestHandling = { ...requestHandling, ...(b as Partial<RequestHandling>) }
-  return { settings: requestHandling }
 })
 
 on('GET', '/settings/warmup', (): WarmupResponse => ({ settings: warmup }))
@@ -1382,7 +1233,7 @@ function demoHistory(): OpsPoint[] {
 const demoDisk = () => ({ path: '/data', total: 40 * 2 ** 30, avail: Math.round(31.4 * 2 ** 30) })
 
 function demoChecks(): OpsCheck[] {
-  const ready = accounts.filter((a) => a.status === 'enabled' && a.project_id).length
+  const ready = accounts.filter((a) => a.status === 'enabled').length
   const enabledProxies = proxies.filter((p) => p.status === 'enabled')
   const failed = enabledProxies.filter((p) => p.check_error)
   const channels = notifyChannels.filter((c) => c.enabled)

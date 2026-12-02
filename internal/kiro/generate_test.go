@@ -39,7 +39,7 @@ func upstream(t *testing.T, status int, frames ...[]byte) (*httptest.Server, *ht
 	return srv, &gotHeader, &gotBody
 }
 
-func ev(eventType, payload string) []byte { return encodeEvent(eventType, []byte(payload)) }
+func ev(eventType, payload string) []byte { return EncodeEvent(eventType, []byte(payload)) }
 
 // sse 把 SSE 文本拆成（事件名，数据）列表。
 func sse(t *testing.T, raw string) [][2]string {
@@ -120,7 +120,7 @@ func TestGenerateStream(t *testing.T) {
 			t.Errorf("请求头 %s = %q；想要 %q", k, h.Get(k), want)
 		}
 	}
-	if !strings.Contains(h.Get("User-Agent"), "md/appVersion-9.9.9 app/AmazonQ-For-CLI") || !strings.Contains(h.Get("X-Amz-User-Agent"), "m/F app/AmazonQ-For-CLI") ||
+	if !strings.Contains(h.Get("User-Agent"), "md/appVersion-"+DefaultVersion+" app/AmazonQ-For-CLI") || !strings.Contains(h.Get("X-Amz-User-Agent"), "m/F app/AmazonQ-For-CLI") ||
 		len(h.Get("Amz-Sdk-Invocation-Id")) != 36 {
 		t.Errorf("UA 和调用 ID：%v", h)
 	}
@@ -200,7 +200,7 @@ func TestGenerateErrors(t *testing.T) {
 	req := toolRequest(t, false)
 	srv, _, _ := upstream(t, http.StatusOK,
 		ev("assistantResponseEvent", `{"content":"partial"}`),
-		encodeException("ThrottlingException", []byte(`{"message":"Too many requests, please wait before trying again.","reason":"USER_REQUEST_RATE_EXCEEDED"}`)),
+		EncodeException("ThrottlingException", []byte(`{"message":"Too many requests, please wait before trying again.","reason":"USER_REQUEST_RATE_EXCEEDED"}`)),
 	)
 	c := NewClient(Options{RuntimeBase: srv.URL})
 	resp, err := c.Generate(context.Background(), "", Credential{APIKey: "k"}, req, true)
@@ -216,7 +216,7 @@ func TestGenerateErrors(t *testing.T) {
 		t.Fatal("StreamError 应返回同一个错误，出错时没有用量")
 	}
 
-	srv2, _, _ := upstream(t, http.StatusOK, encodeException("ValidationException", []byte(`{"message":"Improperly formed request."}`)))
+	srv2, _, _ := upstream(t, http.StatusOK, EncodeException("ValidationException", []byte(`{"message":"Improperly formed request."}`)))
 	resp, err = NewClient(Options{RuntimeBase: srv2.URL}).Generate(context.Background(), "", Credential{APIKey: "k"}, req, false)
 	if err != nil || resp.Status != http.StatusBadRequest {
 		t.Fatalf("非流式异常帧：%v %+v", err, resp)
@@ -237,7 +237,7 @@ func TestGenerateErrors(t *testing.T) {
 	}
 
 	// 输出到上限的异常不是错误：按 max_tokens 结束。
-	srv4, _, _ := upstream(t, http.StatusOK, ev("assistantResponseEvent", `{"content":"long"}`), encodeException("ContentLengthExceededException", []byte(`{}`)))
+	srv4, _, _ := upstream(t, http.StatusOK, ev("assistantResponseEvent", `{"content":"long"}`), EncodeException("ContentLengthExceededException", []byte(`{}`)))
 	resp, _ = NewClient(Options{RuntimeBase: srv4.URL}).Generate(context.Background(), "", Credential{APIKey: "k"}, req, false)
 	raw, _ = io.ReadAll(resp.Body)
 	if gjson.GetBytes(raw, "stop_reason").String() != "max_tokens" {

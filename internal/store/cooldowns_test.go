@@ -12,8 +12,8 @@ func TestCooldowns(t *testing.T) {
 	}
 	defer s.Close()
 	ctx := context.Background()
-	a := &Account{Email: "a@example.com", RefreshToken: "rt"}
-	b := &Account{Email: "b@example.com", RefreshToken: "rt"}
+	a := &Account{APIKey: "ksk_a", MachineID: "m-a"}
+	b := &Account{APIKey: "ksk_b", MachineID: "m-b"}
 	for _, acc := range []*Account{a, b} {
 		if err := s.CreateAccount(ctx, fakeEncryptor{}, acc); err != nil {
 			t.Fatal(err)
@@ -65,7 +65,7 @@ func TestCooldownsBatch(t *testing.T) {
 	}
 	defer s.Close()
 	ctx := context.Background()
-	a := &Account{Email: "a@example.com", RefreshToken: "rt"}
+	a := &Account{APIKey: "ksk_a", MachineID: "m-a"}
 	if err := s.CreateAccount(ctx, fakeEncryptor{}, a); err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func TestAccountMaxConcurrency(t *testing.T) {
 	}
 	defer s.Close()
 	ctx := context.Background()
-	a := &Account{Email: "a@example.com", RefreshToken: "rt"}
+	a := &Account{APIKey: "ksk_a", MachineID: "m-a"}
 	if err := s.CreateAccount(ctx, fakeEncryptor{}, a); err != nil {
 		t.Fatal(err)
 	}

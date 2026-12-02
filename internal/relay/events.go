@@ -4,12 +4,11 @@ import "time"
 
 // 值得告警的事件类型（见 Event）。
 const (
-	EventAccountBanned      = "account_banned"      // 账号因条款封禁被停用
-	EventTokenInvalid       = "token_invalid"       // 账号因 refresh token 失效被停用
-	EventValidationRequired = "validation_required" // 账号需要验证（该模型冷却中）
-	EventNoAccount          = "no_account"          // 请求的模型没有可用账号（都在冷却、暂停或已停用，不含并发满）
-	EventPoolPaused         = "pool_paused"         // 封禁后全池暂停开始
-	EventPoolResumed        = "pool_resumed"        // 全池暂停结束（到时或管理端手动恢复）
+	EventAccountBanned = "account_banned" // 账号被上游停用（suspended）
+	EventTokenInvalid  = "token_invalid"  // 账号因 API Key 无效被停用
+	EventNoAccount     = "no_account"     // 请求的模型没有可用账号（都在冷却、暂停或已停用，不含并发满）
+	EventPoolPaused    = "pool_paused"    // 封禁后全池暂停开始
+	EventPoolResumed   = "pool_resumed"   // 全池暂停结束（到时或管理端手动恢复）
 )
 
 // Event 是执行层里管理员应该知道的事，由服务层转成告警通知（见 SetEventHandler）。
@@ -17,7 +16,6 @@ type Event struct {
 	Type      string
 	AccountID int64     // 涉及的账号（没有时为 0）
 	Model     string    // 涉及的模型（客户端请求的名字）
-	Link      string    // 上游给的处理链接：申诉地址或验证地址
 	RetryAt   time.Time // EventNoAccount：最早有账号恢复的时间，不知道时为零值
 	Groups    []int64   // EventNoAccount：请求的 Key 限定的分组，不限时为空
 	Until     time.Time // EventPoolPaused：暂停到什么时候

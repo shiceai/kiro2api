@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/antigravity"
+	"github.com/shiceai/kiro2api/internal/kiro"
 )
 
 // 上游调用的时间限制：
@@ -47,8 +47,8 @@ func startCall(ctx context.Context, stream bool) (callCtx context.Context, cance
 	return callCtx, cancel, func() { timer.Stop() }, fired.Load
 }
 
-// idleBody 包住流式响应体：后台定期看上游最近一次来数据的时间（antigravity.Response.LastRead，含解包时
-// 丢掉的空事件和注释），超过 idle 就取消上游请求，之后的 Read 返回 ErrStreamIdle。关闭时停止检查。
+// idleBody 包住流式响应体：后台定期看上游最近一次来数据的时间（kiro.Response.LastRead，含不产生输出的事件），
+// 超过 idle 就取消上游请求，之后的 Read 返回 ErrStreamIdle。关闭时停止检查。
 type idleBody struct {
 	io.ReadCloser
 	cancel context.CancelFunc
@@ -58,7 +58,7 @@ type idleBody struct {
 }
 
 // watchIdle 给流式响应体加空闲检查；idle 为 0 时不检查，只在关闭时取消 ctx。
-func watchIdle(up *antigravity.Response, idle time.Duration, cancel context.CancelFunc) io.ReadCloser {
+func watchIdle(up *kiro.Response, idle time.Duration, cancel context.CancelFunc) io.ReadCloser {
 	if idle <= 0 {
 		return withCancel(up.Body, cancel)
 	}

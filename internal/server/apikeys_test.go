@@ -26,7 +26,7 @@ func TestAPIKeyCacheFollowsAdminChanges(t *testing.T) {
 		Secret string `json:"secret"`
 	}
 	decode(t, resp, &created)
-	auth := map[string]string{"x-goog-api-key": created.Secret}
+	auth := map[string]string{"x-api-key": created.Secret}
 	keyPath := fmt.Sprintf("/api/admin/keys/%d", created.Key.ID)
 
 	// 管理接口字段统一为 snake_case。
@@ -54,21 +54,21 @@ func TestAPIKeyCacheFollowsAdminChanges(t *testing.T) {
 				t.Fatalf("%s：管理操作返回 %d", step.name, resp.StatusCode)
 			}
 		}
-		resp := doReq(t, srv, http.MethodGet, "/v1beta/models", auth, "")
+		resp := doReq(t, srv, http.MethodGet, "/v1/models", auth, "")
 		readBody(resp)
 		if resp.StatusCode != step.want {
 			t.Fatalf("%s：期望 %d，实际 %d", step.name, step.want, resp.StatusCode)
 		}
 	}
 
-	if resp := doReq(t, srv, http.MethodGet, "/v1beta/models", map[string]string{"x-goog-api-key": "agy-wrong"}, ""); resp.StatusCode != http.StatusUnauthorized {
+	if resp := doReq(t, srv, http.MethodGet, "/v1/models", map[string]string{"x-api-key": "agy-wrong"}, ""); resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("错误的 Key 应被拒绝，实际 %d", resp.StatusCode)
 	}
 
 	// 删除前用过，last_used_at 应已异步写入（Key 已删，改查另一个新 Key）。
 	resp = doReq(t, srv, http.MethodPost, "/api/admin/keys", nil, `{"name":"touch-test"}`)
 	decode(t, resp, &created)
-	readBody(doReq(t, srv, http.MethodGet, "/v1beta/models", map[string]string{"x-goog-api-key": created.Secret}, ""))
+	readBody(doReq(t, srv, http.MethodGet, "/v1/models", map[string]string{"x-api-key": created.Secret}, ""))
 	for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 		keys, err := st.ListAPIKeys(context.Background())
 		if err != nil {
@@ -89,10 +89,10 @@ func TestAPIKeyLimits(t *testing.T) {
 	svc, st := newTestService(t)
 	srv := httptest.NewServer(svc.Router())
 	defer srv.Close()
-	if resp := doReq(t, srv, http.MethodPost, "/api/admin/accounts/import", nil, `{"refresh_token":"rt"}`); resp.StatusCode != http.StatusOK {
+	if resp := doReq(t, srv, http.MethodPost, "/api/admin/accounts/import", nil, `{"api_key":"rt"}`); resp.StatusCode != http.StatusOK {
 		t.Fatalf("import: %d %s", resp.StatusCode, readBody(resp))
 	}
-	resp := doReq(t, srv, http.MethodPost, "/api/admin/keys", nil, `{"name":"limited","allowed_models":[" gemini-3-pro-* ","GEMINI-3-PRO-*",""]}`)
+	resp := doReq(t, srv, http.MethodPost, "/api/admin/keys", nil, `{"name":"limited","allowed_models":[" claude-opus-* ","CLAUDE-OPUS-*",""]}`)
 	var created struct {
 		Key struct {
 			ID            int64    `json:"id"`
@@ -101,24 +101,33 @@ func TestAPIKeyLimits(t *testing.T) {
 		Secret string `json:"secret"`
 	}
 	decode(t, resp, &created)
-	if len(created.Key.AllowedModels) != 1 || created.Key.AllowedModels[0] != "gemini-3-pro-*" {
+	if len(created.Key.AllowedModels) != 1 || created.Key.AllowedModels[0] != "claude-opus-*" {
 		t.Fatalf("allowed models not normalized: %v", created.Key.AllowedModels)
 	}
-	auth := map[string]string{"x-goog-api-key": created.Secret}
+	auth := map[string]string{"x-api-key": created.Secret}
 	keyPath := fmt.Sprintf("/api/admin/keys/%d", created.Key.ID)
 	generate := func(model string) *http.Response {
-		return doReq(t, srv, http.MethodPost, "/v1beta/models/"+model+":generateContent", auth, `{"contents":[{"role":"user","parts":[{"text":"hi there"}]}]}`)
+		return doReq(t, srv, http.MethodPost, "/v1/messages", auth, `{"model":"`+model+`","max_tokens":10,"messages":[{"role":"user","content":"hi there"}]}`)
 	}
-	// 用量记录异步落库；改限制会从库里重算用量，先等记录写进库，测试才确定。mock 每个请求 5 个 token。
-	waitTokens := func(want int64) {
+	// 用量记录异步落库；改限制会从库里重算用量，先等记录写进库，测试才确定。等到有 requests 条成功记录，返回已用 Token。
+	waitTokens := func(requests int) int64 {
 		t.Helper()
 		for i := 0; i < 100; i++ {
-			if n, _ := st.APIKeyTokensSince(context.Background(), created.Key.ID, 0); n >= want {
-				return
+			recs, _ := st.RecentUsage(context.Background(), 50)
+			ok := 0
+			for _, r := range recs {
+				if r.APIKeyID == created.Key.ID && r.StatusCode == http.StatusOK {
+					ok++
+				}
+			}
+			if ok >= requests {
+				n, _ := st.APIKeyTokensSince(context.Background(), created.Key.ID, 0)
+				return n
 			}
 			time.Sleep(30 * time.Millisecond)
 		}
-		t.Fatalf("usage of %d tokens not written", want)
+		t.Fatalf("usage of %d requests not written", requests)
+		return 0
 	}
 	update := func(body string) {
 		t.Helper()
@@ -128,34 +137,34 @@ func TestAPIKeyLimits(t *testing.T) {
 	}
 
 	// 允许的模型
-	list := readBody(doReq(t, srv, http.MethodGet, "/v1beta/models", auth, ""))
-	if !strings.Contains(list, "gemini-3-pro-high") || strings.Contains(list, "gemini-3-flash-high") {
+	list := readBody(doReq(t, srv, http.MethodGet, "/v1/models", auth, ""))
+	if !strings.Contains(list, "claude-opus-5.5") || strings.Contains(list, "claude-sonnet-4.5") {
 		t.Fatalf("model list not filtered: %s", list)
 	}
-	if resp := generate("gemini-3-flash-high"); resp.StatusCode != http.StatusForbidden {
+	if resp := generate("claude-sonnet-4.5"); resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("disallowed model: %d", resp.StatusCode)
 	}
-	if resp := doReq(t, srv, http.MethodGet, "/v1beta/models/gemini-3-flash-high", auth, ""); resp.StatusCode != http.StatusForbidden {
+	if resp := doReq(t, srv, http.MethodGet, "/v1/models/claude-sonnet-4.5", auth, ""); resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("disallowed get model: %d", resp.StatusCode)
 	}
-	if resp := generate("gemini-3-pro-high"); resp.StatusCode != http.StatusOK {
+	if resp := generate("claude-opus-5.5"); resp.StatusCode != http.StatusOK {
 		t.Fatalf("allowed model: %d %s", resp.StatusCode, readBody(resp))
 	}
 
 	// 到期
 	update(fmt.Sprintf(`{"name":"limited","expires_at":%d}`, time.Now().Add(-time.Second).UnixMilli()))
-	if resp := doReq(t, srv, http.MethodGet, "/v1beta/models", auth, ""); resp.StatusCode != http.StatusUnauthorized ||
+	if resp := doReq(t, srv, http.MethodGet, "/v1/models", auth, ""); resp.StatusCode != http.StatusUnauthorized ||
 		!strings.Contains(readBody(resp), "expired") {
 		t.Fatalf("expired key: %d", resp.StatusCode)
 	}
 
-	// 每月 Token 上限 6：本月已用 5，还能再发一个请求（用到 10），之后被拒，带 Retry-After。
-	waitTokens(5)
-	update(`{"name":"limited","token_limit":6,"token_period":"month"}`)
-	if resp := generate("gemini-3-flash-high"); resp.StatusCode != http.StatusOK {
+	// 每月 Token 上限比已用的多 1：还能再发一个请求，之后被拒，带 Retry-After。
+	used := waitTokens(1)
+	update(fmt.Sprintf(`{"name":"limited","token_limit":%d,"token_period":"month"}`, used+1))
+	if resp := generate("claude-sonnet-4.5"); resp.StatusCode != http.StatusOK {
 		t.Fatalf("first request under limit: %d %s", resp.StatusCode, readBody(resp))
 	}
-	resp = generate("gemini-3-flash-high")
+	resp = generate("claude-sonnet-4.5")
 	if resp.StatusCode != http.StatusTooManyRequests || resp.Header.Get("Retry-After") == "" {
 		t.Fatalf("monthly quota: %d retry-after %q", resp.StatusCode, resp.Header.Get("Retry-After"))
 	}
@@ -175,24 +184,24 @@ func TestAPIKeyLimits(t *testing.T) {
 	}
 	decode(t, doReq(t, srv, http.MethodGet, "/api/admin/keys", nil, ""), &keys)
 	k := keys.Keys[0]
-	if k.TokenLimit != 6 || k.PeriodUsed < 5 || k.PeriodResetAt <= time.Now().UnixMilli() || k.Expired || k.Recent.Requests < 2 {
+	if k.TokenLimit != used+1 || k.PeriodUsed < used || k.PeriodResetAt <= time.Now().UnixMilli() || k.Expired || k.Recent.Requests < 2 {
 		t.Fatalf("key view: %+v", k)
 	}
 
 	// 总量上限用完：403
-	waitTokens(10)
+	waitTokens(2)
 	update(`{"name":"limited","token_limit":6,"token_period":"total"}`)
-	if resp := generate("gemini-3-flash-high"); resp.StatusCode != http.StatusForbidden {
+	if resp := generate("claude-sonnet-4.5"); resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("total quota: %d", resp.StatusCode)
 	}
 	// 放开后恢复
 	update(`{"name":"limited"}`)
-	if resp := generate("gemini-3-flash-high"); resp.StatusCode != http.StatusOK {
+	if resp := generate("claude-sonnet-4.5"); resp.StatusCode != http.StatusOK {
 		t.Fatalf("no limits: %d", resp.StatusCode)
 	}
 
 	// 校验
-	for _, body := range []string{`{"token_limit":5,"token_period":"week"}`, `{"token_limit":-1}`, `{"allowed_models":["gemini 3"]}`} {
+	for _, body := range []string{`{"token_limit":5,"token_period":"week"}`, `{"token_limit":-1}`, `{"allowed_models":["claude opus"]}`} {
 		if resp := doReq(t, srv, http.MethodPut, keyPath, nil, body); resp.StatusCode != http.StatusBadRequest {
 			t.Fatalf("%s: want 400, got %d", body, resp.StatusCode)
 		}
@@ -250,7 +259,7 @@ func TestKeyStatsAndModelNames(t *testing.T) {
 	srv := httptest.NewServer(svc.Router())
 	defer srv.Close()
 	auth := importAndKey(t, srv)
-	if resp := doReq(t, srv, http.MethodPost, "/v1beta/models/gemini-3-pro-high:generateContent", auth, `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`); resp.StatusCode != http.StatusOK {
+	if resp := doReq(t, srv, http.MethodPost, "/v1/messages", auth, messagesBody("hi")); resp.StatusCode != http.StatusOK {
 		t.Fatalf("generate: %d", resp.StatusCode)
 	}
 	var names struct {
@@ -258,7 +267,7 @@ func TestKeyStatsAndModelNames(t *testing.T) {
 		Families []string `json:"families"`
 	}
 	decode(t, doReq(t, srv, http.MethodGet, "/api/admin/models", nil, ""), &names)
-	if !strings.Contains(strings.Join(names.Models, ","), "gemini-3-pro-high") || !strings.Contains(strings.Join(names.Families, ","), "gemini-3-pro") {
+	if !strings.Contains(strings.Join(names.Models, ","), "claude-sonnet-4.5") || len(names.Families) != 0 {
 		t.Fatalf("model names: %+v", names)
 	}
 
@@ -279,7 +288,7 @@ func TestKeyStatsAndModelNames(t *testing.T) {
 		}
 		decode(t, doReq(t, srv, http.MethodGet, path, nil, ""), &stats)
 		if len(stats.Models) == 1 {
-			if m := stats.Models[0]; m.Model != "gemini-3-pro-high" || m.Requests != 1 || m.Success != 1 {
+			if m := stats.Models[0]; m.Model != "claude-sonnet-4.5" || m.Requests != 1 || m.Success != 1 {
 				t.Fatalf("stats: %+v", m)
 			}
 			return
@@ -290,13 +299,14 @@ func TestKeyStatsAndModelNames(t *testing.T) {
 }
 
 func TestKeyAllowsModel(t *testing.T) {
-	k := &store.APIKey{APIKeySettings: store.APIKeySettings{AllowedModels: []string{"gemini-3.8-flash", "Claude-*"}}}
+	k := &store.APIKey{APIKeySettings: store.APIKeySettings{AllowedModels: []string{"claude-sonnet-4.5", "Claude-Opus-*", "grok-4.7"}}}
 	cases := map[string]bool{
-		"gemini-3.8-flash":         true,  // 家族名本身
-		"gemini-3.8-flash-high":    true,  // 家族的各档
-		"gemini-3.8-flash-lite":    false, // 不是档位后缀，是另一个模型
-		"claude-sonnet-5-5-medium": true,  // 通配，不分大小写
-		"gemini-2.5-flash":         false,
+		"claude-sonnet-4.5":          true,  // 原样
+		"claude-sonnet-4-5-20250929": true,  // Anthropic 写法规范化后匹配
+		"claude-sonnet-5.5":          false, // 另一个模型
+		"claude-opus-5-5":            true,  // 通配，不分大小写
+		"grok-4.7":                   true,
+		"gpt-5.6-terra":              false,
 	}
 	for model, want := range cases {
 		if got := keyAllowsModel(k, model); got != want {
@@ -313,7 +323,7 @@ func TestKeyRejectionsRecorded(t *testing.T) {
 	svc, st := newTestService(t)
 	srv := httptest.NewServer(svc.Router())
 	defer srv.Close()
-	if resp := doReq(t, srv, http.MethodPost, "/api/admin/accounts/import", nil, `{"refresh_token":"rt"}`); resp.StatusCode != http.StatusOK {
+	if resp := doReq(t, srv, http.MethodPost, "/api/admin/accounts/import", nil, `{"api_key":"rt"}`); resp.StatusCode != http.StatusOK {
 		t.Fatalf("import: %d", resp.StatusCode)
 	}
 	var created struct {
@@ -322,24 +332,30 @@ func TestKeyRejectionsRecorded(t *testing.T) {
 		} `json:"key"`
 		Secret string `json:"secret"`
 	}
-	decode(t, doReq(t, srv, http.MethodPost, "/api/admin/keys", nil, `{"name":"r","allowed_models":["gemini-3-pro-*"],"token_limit":1,"token_period":"total"}`), &created)
-	auth := map[string]string{"x-goog-api-key": created.Secret}
-	body := `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`
-	post := func(path string) int {
+	decode(t, doReq(t, srv, http.MethodPost, "/api/admin/keys", nil, `{"name":"r","allowed_models":["claude-opus-*"],"token_limit":1,"token_period":"total"}`), &created)
+	auth := map[string]string{"x-api-key": created.Secret}
+	post := func(path, model string, stream bool) int {
+		body := `{"model":"` + model + `","max_tokens":10,"stream":` + fmt.Sprint(stream) + `,"messages":[{"role":"user","content":"hi"}]}`
 		resp := doReq(t, srv, http.MethodPost, path, auth, body)
 		readBody(resp)
 		return resp.StatusCode
 	}
-	if code := post("/v1beta/models/gemini-3-flash-high:generateContent"); code != http.StatusForbidden {
+	if code := post("/v1/messages", "claude-sonnet-4.5", false); code != http.StatusForbidden {
 		t.Fatalf("not allowed: %d", code)
 	}
-	if code := post("/v1beta/models/gemini-3-flash-high:countTokens"); code != http.StatusForbidden {
+	if code := post("/v1/messages/count_tokens", "claude-sonnet-4.5", false); code != http.StatusForbidden {
 		t.Fatalf("count not allowed: %d", code)
 	}
-	if code := post("/v1beta/models/gemini-3-pro-high:generateContent"); code != http.StatusOK {
+	if code := post("/v1/messages", "claude-opus-5.5", false); code != http.StatusOK {
 		t.Fatalf("first allowed: %d", code)
 	}
-	if code := post("/v1beta/models/gemini-3-pro-high:streamGenerateContent"); code != http.StatusForbidden {
+	for i := 0; i < 100; i++ { // 等第一个请求的用量落库
+		if n, _ := st.APIKeyTokensSince(context.Background(), created.Key.ID, 0); n > 0 {
+			break
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	if code := post("/v1/messages", "claude-opus-5.5", true); code != http.StatusForbidden {
 		t.Fatalf("quota exhausted: %d", code)
 	}
 

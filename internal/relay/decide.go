@@ -3,23 +3,22 @@ package relay
 import (
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/antigravity"
+	"github.com/shiceai/kiro2api/internal/kiro"
 )
 
 const (
 	// capacityCooldown：模型全局容量不足，换号多半也没用，只短暂退避。
 	capacityCooldown = 10 * time.Second
-	// maxResetCooldown 是按上游恢复时间冷却的上限，防止上游给出离谱的时间。周额度最长约 7 天。
-	maxResetCooldown = 8 * 24 * time.Hour
+	// quotaCooldown：额度耗尽、上游和额度快照都没给恢复时间时的冷却；后台刷新额度发现恢复了会提前解除。
+	quotaCooldown = time.Hour
+	// maxResetCooldown 是按恢复时间冷却的上限，防止给出离谱的时间。额度按月重置，最长约 31 天。
+	maxResetCooldown = 32 * 24 * time.Hour
 )
 
-// 自动停用账号时记下的原因，管理端账号页显示。因 ReasonInvalidGrant 停用的账号重新导入（换上新凭据）后
-// 会重新启用，见 server 的导入逻辑。
+// 自动停用账号时记下的原因，管理端账号页显示。
 const (
-	ReasonTOSViolation = "条款封禁（TOS_VIOLATION）"
-	ReasonInvalidGrant = "refresh token 已失效（invalid_grant）"
-	// ReasonLocationUnsupported：上游按出口 IP 判定地区不受支持，换绑代理后手动启用。
-	ReasonLocationUnsupported = "出口地区不受上游支持（User location is not supported）"
+	ReasonSuspended  = "账号被上游停用（suspended）"
+	ReasonInvalidKey = "API Key 无效或已失效"
 )
 
 // action 是对一次上游失败的处理方式。
@@ -46,45 +45,41 @@ type decision struct {
 	backoff bool
 	// disable 非空时停用账号，值为停用原因。
 	disable string
-	// refreshCatalog 为真时在后台刷新这个账号的模型目录（限频，见 refreshCatalogAfterNotFound）。
-	refreshCatalog bool
 }
 
 // decide 把上游错误的分类换成下一步动作。纯函数，不读写任何状态。
 //
-// 403 一律不在本次请求里换号：如果是请求内容触发的，换号可能连累其他账号；
-// 账号状态已经更新，客户端重试时自然会换到别的号。401 先在 Generate 里刷新令牌同号重试，
-// 仍是 401 才走到这里换号。出口地区不受支持和请求内容无关：停用这个账号（出口不换就一直用不了，
-// 暂停到期还会再撞），换号重试。上游 404（找不到模型）：模型可能刚下线，刷新这个账号的目录；也可能是上游偶发，
-// 换号重试。不冷却：下线的模型目录刷新后自然不再选，偶发的不该让账号歇着。同一请求只再试一次，见 Generate。
-func decide(e antigravity.UpstreamError, p Policy, now time.Time) decision {
+// 账号被停用：停用账号、不换号（被封的原因可能和请求有关）。Key 无效：停用账号，换号重试。
+// 其它 403 一律不在本次请求里换号：如果是请求内容触发的，换号可能连累其他账号。版本太旧：执行层刷新版本号，
+// 换号重试。额度耗尽、限流按上游给的恢复时间冷却，没给时额度耗尽冷却到账号额度重置（见 applyDecision），
+// 限流按连续次数退避；容量不足短暂冷却后换号。
+func decide(e kiro.UpstreamError, p Policy, now time.Time) decision {
 	switch e.Kind {
-	case antigravity.KindTOSViolation:
-		return decision{action: actionReturn, disable: ReasonTOSViolation}
-	case antigravity.KindLocationUnsupported:
-		return decision{action: actionRetry, disable: ReasonLocationUnsupported}
-	case antigravity.KindValidationRequired:
-		return decision{action: actionReturn, cooldown: p.ValidationCooldown}
-	case antigravity.KindModelForbidden:
-		return decision{action: actionReturn, cooldown: p.ModelForbiddenCooldown}
-	case antigravity.KindForbidden:
+	case kiro.KindTOSViolation:
+		return decision{action: actionReturn, disable: ReasonSuspended}
+	case kiro.KindUnauthorized:
+		return decision{action: actionRetry, disable: ReasonInvalidKey}
+	case kiro.KindVersionUnsupported:
+		return decision{action: actionRetry}
+	case kiro.KindForbidden:
 		return decision{action: actionReturn}
-	case antigravity.KindQuotaExhausted, antigravity.KindRateLimit:
+	case kiro.KindQuotaExhausted:
+		if !e.ResetAt.IsZero() {
+			return decision{action: actionRetry, cooldown: untilReset(e.ResetAt, now)}
+		}
+		return decision{action: actionRetry, cooldown: quotaCooldown}
+	case kiro.KindRateLimit:
 		if !e.ResetAt.IsZero() {
 			return decision{action: actionRetry, cooldown: untilReset(e.ResetAt, now)}
 		}
 		return decision{action: actionRetry, backoff: true}
-	case antigravity.KindModelCapacity:
+	case kiro.KindModelCapacity:
 		if !e.ResetAt.IsZero() {
 			return decision{action: actionRetry, cooldown: untilReset(e.ResetAt, now)}
 		}
 		return decision{action: actionRetry, cooldown: capacityCooldown}
-	case antigravity.KindServerError:
+	case kiro.KindServerError:
 		return decision{action: actionRetry, cooldown: p.ServerErrorCooldown}
-	case antigravity.KindUnauthorized:
-		return decision{action: actionRetry}
-	case antigravity.KindNotFound:
-		return decision{action: actionRetry, refreshCatalog: true}
 	default: // 请求本身的问题，换号也一样
 		return decision{action: actionReturn}
 	}

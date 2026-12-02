@@ -2,6 +2,7 @@
 import { ref, watch } from 'vue'
 import type { Account } from '@/api/client'
 import { modelCount } from '@/lib/models'
+import { accountLabel } from '@/lib/plan'
 import BaseDialog from '@/components/BaseDialog.vue'
 import InfoPopover from '@/components/InfoPopover.vue'
 import AccountModels from './AccountModels.vue'
@@ -20,13 +21,13 @@ watch(account, (a) => a && (shown.value = a), { immediate: true })
       <span class="inline-flex items-center gap-0.5">
         模型
         <InfoPopover label="模型">
-          <p>按客户端里填的名字列出，和对外模型列表一致。分档的模型填家族名时按思考参数或默认档位选档，也能直接填带档位的名字，如 gemini-4-neon-high。</p>
-          <p>额度用完、冷却中的模型到恢复前不选这个账号，由其它账号接。</p>
+          <p>按客户端里填的名字列出，和对外模型列表一致。Claude 模型也能填 Anthropic 的写法，如 claude-sonnet-4-5-20250929。</p>
+          <p>冷却中的模型到恢复前不选这个账号，由其它账号接。</p>
         </InfoPopover>
       </span>
     </template>
     <template v-if="shown" #description>
-      <span class="wrap-anywhere">{{ shown.email }}</span> · 共 {{ modelCount(shown.models) }} 个
+      <span class="wrap-anywhere">{{ accountLabel(shown) }}</span> · 共 {{ modelCount(shown.models) }} 个
     </template>
     <div v-if="shown" class="overflow-hidden rounded-lg border">
       <AccountModels :account="shown" />

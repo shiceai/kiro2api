@@ -108,7 +108,7 @@ func TestAddProxies(t *testing.T) {
 	}
 }
 
-// 添加账号时自动分配代理：确认身份、取项目和模型、生成请求都经代理；代理还绑着账号时不能删；
+// 添加账号时自动分配代理：查额度、取模型目录、生成请求都经代理；代理还绑着账号时不能删；
 // 没有空闲代理时自动分配报错；改成直连后不再经代理。
 func TestAccountProxyBinding(t *testing.T) {
 	svc, st := newTestService(t)
@@ -120,13 +120,13 @@ func TestAccountProxyBinding(t *testing.T) {
 	list, _ := listProxies(t, srv)
 	proxyID := strconv.FormatInt(list[0].ID, 10)
 
-	imported := postImport(t, srv, "/api/admin/accounts/import", `{"refresh_token":"rt-1","proxy":{"mode":"auto"}}`)
+	imported := postImport(t, srv, "/api/admin/accounts/import", `{"api_key":"rt-1","proxy":{"mode":"auto"}}`)
 	a, err := st.GetAccount(context.Background(), svc.enc, imported.Account.ID)
 	if err != nil || a.ProxyID != list[0].ID {
 		t.Fatalf("account proxy: %v %+v", err, a)
 	}
 	afterImport := through.Load()
-	if afterImport < 4 { // 令牌、身份、loadCodeAssist、fetchAvailableModels
+	if afterImport < 2 { // 额度、模型目录
 		t.Fatalf("import requests via proxy: %d", afterImport)
 	}
 
@@ -136,8 +136,8 @@ func TestAccountProxyBinding(t *testing.T) {
 	}
 	decode(t, resp, &key)
 	generate := func() int {
-		resp := doReq(t, srv, http.MethodPost, "/v1beta/models/gemini-3-pro-high:generateContent",
-			map[string]string{"x-goog-api-key": key.Secret}, `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`)
+		resp := doReq(t, srv, http.MethodPost, "/v1/messages",
+			map[string]string{"x-api-key": key.Secret}, messagesBody("hi"))
 		readBody(resp)
 		return resp.StatusCode
 	}
@@ -156,7 +156,7 @@ func TestAccountProxyBinding(t *testing.T) {
 	if err := st.SetProxyCheck(context.Background(), bad.ID, store.ProxyCheck{Error: "连不上代理"}); err != nil {
 		t.Fatal(err)
 	}
-	if resp := doReq(t, srv, http.MethodPost, "/api/admin/accounts/import", nil, `{"refresh_token":"rt-2","proxy":{"mode":"auto"}}`); resp.StatusCode != http.StatusBadRequest {
+	if resp := doReq(t, srv, http.MethodPost, "/api/admin/accounts/import", nil, `{"api_key":"rt-2","proxy":{"mode":"auto"}}`); resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("auto without free proxy: %d %s", resp.StatusCode, readBody(resp))
 	}
 
@@ -192,7 +192,7 @@ func TestProxyDownPausesAccount(t *testing.T) {
 	srv := httptest.NewServer(svc.Router())
 	defer srv.Close()
 	ctx := context.Background()
-	id := postImport(t, srv, "/api/admin/accounts/import", `{"refresh_token":"rt-1"}`).Account.ID
+	id := postImport(t, srv, "/api/admin/accounts/import", `{"api_key":"rt-1"}`).Account.ID
 
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -208,15 +208,14 @@ func TestProxyDownPausesAccount(t *testing.T) {
 	if resp := doReq(t, srv, http.MethodPut, "/api/admin/accounts/"+strconv.FormatInt(id, 10)+"/proxy", nil, body); resp.StatusCode != http.StatusOK {
 		t.Fatalf("bind: %d %s", resp.StatusCode, readBody(resp))
 	}
-	svc.relay.InvalidateToken(id) // 下次请求要经代理刷新令牌
 
 	resp := doReq(t, srv, http.MethodPost, "/api/admin/keys", nil, `{"name":"k"}`)
 	var key struct {
 		Secret string `json:"secret"`
 	}
 	decode(t, resp, &key)
-	resp = doReq(t, srv, http.MethodPost, "/v1beta/models/gemini-3-pro-high:generateContent",
-		map[string]string{"x-goog-api-key": key.Secret}, `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`)
+	resp = doReq(t, srv, http.MethodPost, "/v1/messages",
+		map[string]string{"x-api-key": key.Secret}, messagesBody("hi"))
 	readBody(resp)
 	if resp.StatusCode == http.StatusOK {
 		t.Fatal("request through dead proxy succeeded")
@@ -340,7 +339,7 @@ func TestDisableProxy(t *testing.T) {
 	readBody(doReq(t, srv, http.MethodPost, "/api/admin/proxies", nil, string(body)))
 	list, _ := listProxies(t, srv)
 	ids := `{"ids":[` + strconv.FormatInt(list[0].ID, 10) + `]}`
-	id := postImport(t, srv, "/api/admin/accounts/import", `{"refresh_token":"rt-1","proxy":{"mode":"auto"}}`).Account.ID
+	id := postImport(t, srv, "/api/admin/accounts/import", `{"api_key":"rt-1","proxy":{"mode":"auto"}}`).Account.ID
 
 	if resp := doReq(t, srv, http.MethodPost, "/api/admin/proxies/disable", nil, ids); resp.StatusCode != http.StatusOK {
 		t.Fatalf("disable: %d %s", resp.StatusCode, readBody(resp))
@@ -355,8 +354,8 @@ func TestDisableProxy(t *testing.T) {
 	}
 	decode(t, resp, &key)
 	generate := func() int {
-		resp := doReq(t, srv, http.MethodPost, "/v1beta/models/gemini-3-pro-high:generateContent",
-			map[string]string{"x-goog-api-key": key.Secret}, `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`)
+		resp := doReq(t, srv, http.MethodPost, "/v1/messages",
+			map[string]string{"x-api-key": key.Secret}, messagesBody("hi"))
 		readBody(resp)
 		return resp.StatusCode
 	}

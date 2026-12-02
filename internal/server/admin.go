@@ -11,7 +11,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/shiceai/kiro2api/internal/antigravity"
+	"github.com/shiceai/kiro2api/internal/kiro"
 	"github.com/shiceai/kiro2api/internal/pool"
 	"github.com/shiceai/kiro2api/internal/relay"
 	"github.com/shiceai/kiro2api/internal/store"
@@ -20,28 +20,29 @@ import (
 // --- 账号 ---
 
 type accountView struct {
-	ID             int64  `json:"id"`
-	Email          string `json:"email"`
-	Name           string `json:"name"`
-	ProjectID      string `json:"project_id"`
-	UserProjectID  string `json:"user_project_id"`
-	UserAgent      string `json:"user_agent"` // 实际发给上游的 UA（设备画像或统一 UA）
+	ID    int64  `json:"id"`
+	Email string `json:"email"`
+	Name  string `json:"name"`
+	// KeyMask 是打码的 API Key（前 8 位和后 4 位），MachineID 是由 Key 派生的设备标识的前 12 位；Region 是 Key 能用的区域。
+	KeyMask        string `json:"key_mask"`
+	MachineID      string `json:"machine_id"`
+	Region         string `json:"region"`
 	Status         string `json:"status"`
 	DisabledReason string `json:"disabled_reason,omitempty"`
 	// State 是账号此刻在号池里的状态（ok、cooling、paused、pending，见 classifyAccount），账号页按它筛选，和概览的号池状态一致。
 	State string `json:"state"`
-	// MaxConcurrency 是单独设置的并发上限，0 表示跟随全局默认值（见列表接口的 default_concurrency）。
+	// MaxConcurrency 是单独设置的并发上限，0 表示跟随全局默认值（见列表接口的 concurrency_defaults）。
 	MaxConcurrency int `json:"max_concurrency"`
 	// InFlight 是该账号此刻进行中的生成请求数（实时并发占用），取视图时的快照；/live 接口可轮询刷新。
 	InFlight int `json:"in_flight"`
 	// Warmup 是新号预热的情况（进度、压低后的并发上限、请求间隔），只在预热开启且还没预热完时有；/live 接口可轮询刷新。
-	Warmup     *warmupStateView        `json:"warmup,omitempty"`
-	Cooldowns  []cooldownView          `json:"cooldowns"`
-	ModelCount int                     `json:"model_count"`
-	Models     []antigravity.ModelInfo `json:"models"`
-	// ModelsRefreshedAt 是模型目录（含额度）上次刷新的 Unix 毫秒。
+	Warmup     *warmupStateView `json:"warmup,omitempty"`
+	Cooldowns  []cooldownView   `json:"cooldowns"`
+	ModelCount int              `json:"model_count"`
+	Models     []modelView      `json:"models"`
+	// ModelsRefreshedAt 是模型目录上次刷新的 Unix 毫秒。
 	ModelsRefreshedAt int64 `json:"models_refreshed_at"`
-	// Subscription 是订阅档位，升级前导入、还没检查过的账号为 null。
+	// Subscription 是订阅和 credit 额度，还没查过额度的账号为 null。
 	Subscription *subscriptionView `json:"subscription"`
 	SyncedAt     int64             `json:"synced_at"`
 	CreatedAt    int64             `json:"created_at"`
@@ -49,16 +50,18 @@ type accountView struct {
 	// （Unix 毫秒），0 表示没有暂停。
 	Proxy            *accountProxyView `json:"proxy"`
 	ProxyPausedUntil int64             `json:"proxy_paused_until"`
-	// WeeklyQuota 是账号自己的每周额度开关（空串跟随全局，on、off），WeeklyQuotaOn 是实际是否拉取。
-	// QuotaSummary 是上次拉到的分组额度（含每周额度），没拉过为 null；QuotaSummaryAt 是拉到的 Unix 毫秒。
-	WeeklyQuota    string                    `json:"weekly_quota"`
-	WeeklyQuotaOn  bool                      `json:"weekly_quota_on"`
-	QuotaSummary   *antigravity.QuotaSummary `json:"quota_summary"`
-	QuotaSummaryAt int64                     `json:"quota_summary_at"`
 	// GroupID 是所在的分组，0 表示未分组；分组名称从分组列表接口取。
 	GroupID int64 `json:"group_id"`
 	// Tags 是账号的标签，按添加先后排。
 	Tags []string `json:"tags"`
+}
+
+// modelView 是账号模型目录里的一个模型：ID、显示名和上下文窗口（输入、输出 token 上限，上游没给时为 0）。
+type modelView struct {
+	ID              string `json:"id"`
+	Name            string `json:"name"`
+	MaxInputTokens  int    `json:"max_input_tokens"`
+	MaxOutputTokens int    `json:"max_output_tokens"`
 }
 
 // accountProxyView 是账号绑定的代理。
@@ -94,14 +97,51 @@ func (s *Service) accountSnapshot(ctx context.Context) accountSnapshot {
 	return snap
 }
 
-// subscriptionView 是账号的订阅档位和检查时间。
+// subscriptionView 是账号的订阅和 credit 额度（getUsageLimits），CheckedAt 是查询时间。
 type subscriptionView struct {
-	antigravity.Subscription
-	// Downgraded 表示从付费档位降到了 Starter（订阅可能已失效），一直是 Starter 的免费账号不算；Tier 是套餐档次
-	// （free、pro、ultra，认不出时为空）。
-	Downgraded bool   `json:"downgraded"`
-	Tier       string `json:"tier"`
-	CheckedAt  int64  `json:"checked_at"`
+	// Title 是订阅名（如 KIRO PRO），Tier 是套餐档次（free、pro、ultra，认不出时为空，见 pool.PlanTier）。
+	Title     string `json:"title"`
+	Tier      string `json:"tier"`
+	CheckedAt int64  `json:"checked_at"`
+	// Credits 是当前可用的 credit 额度，上游没给全时为 null。
+	Credits *creditsView `json:"credits"`
+}
+
+// creditsView 是 credit 额度：合计和订阅、试用、奖励各部分（没有的部分为 null），ResetAt 是下次重置（Unix 毫秒，不知道为 0）。
+type creditsView struct {
+	Used    float64     `json:"used"`
+	Limit   float64     `json:"limit"`
+	Plan    creditPart  `json:"plan"`
+	Trial   *creditPart `json:"trial"`
+	Bonus   *creditPart `json:"bonus"`
+	ResetAt int64       `json:"reset_at"`
+}
+
+type creditPart struct {
+	Used  float64 `json:"used"`
+	Limit float64 `json:"limit"`
+}
+
+// toSubscriptionView 解析账号存下的额度快照，没查过时返回 nil。
+func toSubscriptionView(a *store.Account, now time.Time) *subscriptionView {
+	u := kiro.ParseUsageLimits(a.SubscriptionJSON)
+	if u == nil {
+		return nil
+	}
+	v := &subscriptionView{Title: u.Subscription(), Tier: pool.PlanTier(u.Subscription()), CheckedAt: a.SubscriptionCheckedAt}
+	if c, ok := u.Credits(now); ok {
+		cv := &creditsView{Used: c.Used, Limit: c.Limit, Plan: creditPart(c.Plan), ResetAt: unixMilli(c.ResetAt)}
+		if c.Trial.Limit > 0 {
+			t := creditPart(c.Trial)
+			cv.Trial = &t
+		}
+		if c.Bonus.Limit > 0 {
+			b := creditPart(c.Bonus)
+			cv.Bonus = &b
+		}
+		v.Credits = cv
+	}
+	return v
 }
 
 // cooldownView 是账号某个模型生效中的冷却。
@@ -118,11 +158,18 @@ func (s *Service) toAccountView(ctx context.Context, a *store.Account) accountVi
 // toAccountViewWith 用给定的快照构造视图，列表接口只取一次快照。
 func (s *Service) toAccountViewWith(a *store.Account, snap accountSnapshot) accountView {
 	cooldowns := snap.cooldowns
-	models := antigravity.UnmarshalModels(a.ModelsJSON)
-	var sub *subscriptionView
-	if a.SubscriptionJSON != "" {
-		parsed := antigravity.UnmarshalSubscription(a.SubscriptionJSON)
-		sub = &subscriptionView{Subscription: parsed, Downgraded: parsed.Downgraded(), Tier: parsed.Tier(), CheckedAt: a.SubscriptionCheckedAt}
+	catalog := kiro.UnmarshalModels(a.ModelsJSON)
+	models := make([]modelView, 0, len(catalog))
+	for _, m := range catalog {
+		name := m.Name
+		if name == "" {
+			name = m.ID
+		}
+		models = append(models, modelView{ID: m.ID, Name: name, MaxInputTokens: m.MaxInputTokens, MaxOutputTokens: m.MaxOutputTokens})
+	}
+	machine := a.MachineID
+	if len(machine) > 12 {
+		machine = machine[:12]
 	}
 	cds := make([]cooldownView, 0, len(cooldowns[a.ID]))
 	for _, c := range cooldowns[a.ID] {
@@ -136,9 +183,9 @@ func (s *Service) toAccountViewWith(a *store.Account, snap accountSnapshot) acco
 		ID:                a.ID,
 		Email:             a.Email,
 		Name:              a.Name,
-		ProjectID:         a.ProjectID,
-		UserProjectID:     a.UserProjectID,
-		UserAgent:         s.client.UserAgentFor(a.UserAgent, a.Email),
+		KeyMask:           kiro.MaskKey(a.APIKey),
+		MachineID:         machine,
+		Region:            a.Region,
 		Status:            a.Status,
 		DisabledReason:    a.DisabledReason,
 		State:             classifyAccount(a, snap, s.relay.Policy().RequireProxy).state(),
@@ -149,15 +196,11 @@ func (s *Service) toAccountViewWith(a *store.Account, snap accountSnapshot) acco
 		ModelCount:        len(models),
 		Models:            models,
 		ModelsRefreshedAt: a.ModelsRefreshedAt,
-		Subscription:      sub,
+		Subscription:      toSubscriptionView(a, time.Now()),
 		SyncedAt:          a.SyncedAt,
 		CreatedAt:         a.CreatedAt,
 		Proxy:             accountProxy(snap.proxies[a.ProxyID]),
 		ProxyPausedUntil:  unixMilli(snap.paused[a.ID]),
-		WeeklyQuota:       a.WeeklyQuota,
-		WeeklyQuotaOn:     s.relay.WeeklyQuotaOn(a),
-		QuotaSummary:      antigravity.UnmarshalQuotaSummary(a.QuotaSummaryJSON),
-		QuotaSummaryAt:    a.QuotaSummaryAt,
 		GroupID:           a.GroupID,
 		Tags:              a.Tags,
 	}
@@ -194,12 +237,10 @@ func (s *Service) adminListAccounts(w http.ResponseWriter, r *http.Request) {
 		"accounts": views,
 		// concurrency_defaults 是按套餐档次的默认并发上限（free、pro、ultra），账号没单独设置时按它的档次取，认不出档次按 pro。
 		"concurrency_defaults": s.relay.Policy().Concurrency,
-		// low_quota 是避让阈值（百分比），剩余额度低于它的模型在管理端标出。
+		// low_quota 是避让阈值（百分比），剩余 credit 低于它的账号在管理端标出。
 		"low_quota": schedulingFromPolicy(s.relay.Policy()).LowQuota,
-		// quota_refresh 是后台刷新额度的间隔（秒，0 为不刷新），管理端据此提示额度可能已过期；
-		// weekly_quota 是每周额度的全局开关，账号跟随全局时显示它。
+		// quota_refresh 是后台刷新额度的间隔（秒，0 为不刷新），管理端据此提示额度可能已过期。
 		"quota_refresh": schedulingFromPolicy(s.relay.Policy()).QuotaRefresh,
-		"weekly_quota":  s.relay.Policy().WeeklyQuota,
 	})
 }
 
@@ -207,8 +248,6 @@ func (s *Service) adminListAccounts(w http.ResponseWriter, r *http.Request) {
 type accountSettingsRequest struct {
 	// MaxConcurrency 是并发上限，0 表示跟随全局默认值。
 	MaxConcurrency *int `json:"max_concurrency"`
-	// WeeklyQuota 是每周额度开关：空串跟随全局，on、off。
-	WeeklyQuota *string `json:"weekly_quota"`
 	// GroupID 是所在的分组，0 表示移出分组。
 	GroupID *int64 `json:"group_id"`
 	// Tags 是账号的全部标签（整体替换），空数组表示清空。
@@ -228,11 +267,7 @@ func (s *Service) adminUpdateAccountSettings(w http.ResponseWriter, r *http.Requ
 		adminError(w, http.StatusBadRequest, "max_concurrency must be between 0 and 64 (0 follows the global default)")
 		return
 	}
-	if req.WeeklyQuota != nil && *req.WeeklyQuota != "" && *req.WeeklyQuota != store.WeeklyQuotaOn && *req.WeeklyQuota != store.WeeklyQuotaOff {
-		adminError(w, http.StatusBadRequest, "weekly_quota must be empty (follow the global setting), on or off")
-		return
-	}
-	if req.MaxConcurrency == nil && req.WeeklyQuota == nil && req.GroupID == nil && req.Tags == nil {
+	if req.MaxConcurrency == nil && req.GroupID == nil && req.Tags == nil {
 		adminError(w, http.StatusBadRequest, "nothing to change")
 		return
 	}
@@ -258,9 +293,6 @@ func (s *Service) adminUpdateAccountSettings(w http.ResponseWriter, r *http.Requ
 	if req.MaxConcurrency != nil {
 		err = s.store.SetAccountMaxConcurrency(r.Context(), id, *req.MaxConcurrency)
 	}
-	if err == nil && req.WeeklyQuota != nil {
-		err = s.store.SetAccountWeeklyQuota(r.Context(), id, *req.WeeklyQuota)
-	}
 	if err == nil && req.GroupID != nil {
 		var n int64
 		if n, err = s.store.SetAccountsGroup(r.Context(), []int64{id}, *req.GroupID); err == nil && n == 0 {
@@ -282,9 +314,6 @@ func (s *Service) adminUpdateAccountSettings(w http.ResponseWriter, r *http.Requ
 	if req.MaxConcurrency != nil {
 		attrs = append(attrs, "max_concurrency", *req.MaxConcurrency)
 	}
-	if req.WeeklyQuota != nil {
-		attrs = append(attrs, "weekly_quota", *req.WeeklyQuota)
-	}
 	if req.GroupID != nil {
 		attrs = append(attrs, "group_id", *req.GroupID)
 	}
@@ -298,22 +327,11 @@ func (s *Service) adminUpdateAccountSettings(w http.ResponseWriter, r *http.Requ
 		adminError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	// 刚开启每周额度的启用账号立即拉一次，不用等下次后台刷新。
-	if req.WeeklyQuota != nil && a.Enabled() && s.relay.WeeklyQuotaOn(a) {
-		ctx, cancel := context.WithTimeout(r.Context(), quotaSummaryTimeout)
-		if s.relay.SyncQuotaSummary(ctx, a) {
-			s.reloadAccounts(r.Context()) // 选号马上用上新拉到的每周额度
-			if fresh, err := s.store.GetAccount(r.Context(), s.enc, id); err == nil {
-				a = fresh
-			}
-		}
-		cancel()
-	}
 	writeJSON(w, http.StatusOK, map[string]any{"account": s.toAccountView(r.Context(), a)})
 }
 
-// adminSyncAccount 手动同步账号：刷新令牌、重新取项目和模型目录（含额度）。
-// refresh token 已失效（invalid_grant）时和请求链路一样停用账号，原因写法一致，重新授权后自动启用。
+// adminSyncAccount 手动同步账号：重新查额度和模型目录。Key 无效、账号被上游停用时和请求链路一样停用账号，
+// 原因写法一致。
 func (s *Service) adminSyncAccount(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r)
 	if !ok {
@@ -326,52 +344,69 @@ func (s *Service) adminSyncAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), syncTimeout)
 	defer cancel()
-	warning, err := s.syncAccount(ctx, a)
-	if err != nil {
+	if err := s.syncAccount(ctx, a); err != nil {
 		slog.WarnContext(ctx, "同步账号失败", "account_id", id, "err", err)
-		if antigravity.IsInvalidGrant(err) {
-			s.disableInvalidGrant(r.Context(), id)
+		if reason := disableReason(err); reason != "" {
+			s.disableAfterSync(r.Context(), id, reason)
 		}
 		syncError(w, err)
 		return
 	}
-	slog.InfoContext(ctx, "已同步账号", "account_id", id, "email", a.Email, "warning", warning)
-	writeJSON(w, http.StatusOK, map[string]any{"account": s.toAccountView(ctx, a), "warning": warning})
+	slog.InfoContext(ctx, "已同步账号", "account_id", id)
+	writeJSON(w, http.StatusOK, map[string]any{"account": s.toAccountView(ctx, a)})
 }
 
-// syncTimeout 是一次手动同步（刷新令牌加三个控制面调用）的总时限。
+// syncTimeout 是一次手动同步（查额度、取模型目录）的总时限。
 const syncTimeout = 60 * time.Second
 
-// quotaSummaryTimeout 是开启每周额度后立即拉一次的时限，超时就等后台刷新。
-const quotaSummaryTimeout = 20 * time.Second
+// disableReason 返回同步失败时应停用账号的原因：Key 无效、账号被上游停用；其它失败不停用，返回空。
+func disableReason(err error) string {
+	var ue *kiro.UpstreamError
+	if !errors.As(err, &ue) {
+		return ""
+	}
+	switch ue.Kind {
+	case kiro.KindUnauthorized:
+		return relay.ReasonInvalidKey
+	case kiro.KindTOSViolation:
+		return relay.ReasonSuspended
+	}
+	return ""
+}
 
 // syncError 把同步失败写成管理端直接显示的中文原因（管理端标题里已经有"同步失败"）。
-// refresh token 已失效时带 code=invalid_grant，管理端据此提示重新授权。
+// 要停用账号的失败带 code（invalid_key、suspended），管理端据此提示。
 func syncError(w http.ResponseWriter, err error) {
+	var ue *kiro.UpstreamError
 	switch {
-	case antigravity.IsInvalidGrant(err):
-		writeJSON(w, http.StatusBadRequest, map[string]any{
-			"error": relay.ReasonInvalidGrant + "，账号已停用",
-			"code":  "invalid_grant",
-		})
+	case errors.As(err, &ue) && ue.Kind == kiro.KindUnauthorized:
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": relay.ReasonInvalidKey + "，账号已停用", "code": "invalid_key"})
+	case errors.As(err, &ue) && ue.Kind == kiro.KindTOSViolation:
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": relay.ReasonSuspended + "，账号已停用", "code": "suspended"})
 	case errors.Is(err, context.DeadlineExceeded):
 		adminError(w, http.StatusGatewayTimeout, "上游 "+strconv.Itoa(int(syncTimeout.Seconds()))+" 秒内没有完成同步，稍后再试")
-	case antigravity.IsProxyError(err):
+	case kiro.IsProxyError(err):
 		adminError(w, http.StatusBadGateway, proxyFailure(err))
+	case errors.As(err, &ue):
+		msg := ue.Message
+		if msg == "" {
+			msg = http.StatusText(ue.Status)
+		}
+		adminError(w, http.StatusBadGateway, "上游返回 "+strconv.Itoa(ue.Status)+"："+msg)
 	default:
 		adminError(w, http.StatusBadGateway, "请求上游出错："+err.Error())
 	}
 }
 
-// disableInvalidGrant 停用 refresh token 已失效的账号（手动停用的也把原因改成失效，重新授权后会自动启用）。
-func (s *Service) disableInvalidGrant(ctx context.Context, id int64) {
+// disableAfterSync 停用同步时发现不能用的账号（手动停用的也把原因改成这次的）。
+func (s *Service) disableAfterSync(ctx context.Context, id int64, reason string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	if err := s.store.SetAccountStatus(ctx, id, store.StatusDisabled, relay.ReasonInvalidGrant); err != nil {
-		slog.ErrorContext(ctx, "停用失效账号失败", "account_id", id, "err", err)
+	if err := s.store.SetAccountStatus(ctx, id, store.StatusDisabled, reason); err != nil {
+		slog.ErrorContext(ctx, "停用账号失败", "account_id", id, "err", err)
 		return
 	}
-	slog.WarnContext(ctx, "已自动停用账号", "account_id", id, "reason", relay.ReasonInvalidGrant)
+	slog.WarnContext(ctx, "已自动停用账号", "account_id", id, "reason", reason)
 	s.reloadAccounts(ctx)
 }
 
@@ -486,7 +521,7 @@ func (s *Service) adminTestAccount(w http.ResponseWriter, r *http.Request) {
 	if !decodeAdminJSON(w, r, 1<<12, &req) {
 		return
 	}
-	res, err := s.relay.Probe(r.Context(), id, relay.Request{Model: strings.TrimSpace(req.Model), ClientIP: clientIP(r), UserAgent: r.UserAgent()})
+	res, err := s.relay.Probe(r.Context(), id, strings.TrimSpace(req.Model), relay.Request{ClientIP: clientIP(r), UserAgent: r.UserAgent()})
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		adminError(w, http.StatusNotFound, "account not found")

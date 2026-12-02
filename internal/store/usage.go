@@ -17,20 +17,23 @@ type UsageRecord struct {
 	RequestModel string `json:"request_model"`
 	// ResolvedModel 是解析后实际发给上游的模型 ID。
 	ResolvedModel string `json:"resolved_model"`
-	// UpstreamModel 是上游响应里报告的模型（modelVersion）。
+	// UpstreamModel 是上游响应里报告的模型，上游不报时为空。
 	UpstreamModel string `json:"upstream_model"`
-	// Protocol 是入站接口：gemini、anthropic、openai（Chat Completions）或 openai_responses（Responses）。
+	// Protocol 是入站接口，目前只有 anthropic（Anthropic Messages）。
 	Protocol string `json:"protocol"`
-	// Reasoning 是推理强度：档位（low/medium/high/xhigh）、客户端的 thinkingLevel，或 "budget:<N>"。
+	// Reasoning 是推理强度：客户端要的 effort（low/medium/high/xhigh/max）或 "adaptive"、"budget:<N>"。
 	Reasoning string `json:"reasoning"`
-	// PromptTokens 是输入 token 总数，含命中缓存的 CachedTokens。
-	PromptTokens   int64  `json:"prompt_tokens"`
-	OutputTokens   int64  `json:"output_tokens"`
-	CachedTokens   *int64 `json:"cached_tokens"`
-	ThoughtsTokens *int64 `json:"thoughts_tokens"`
-	TotalTokens    int64  `json:"total_tokens"`
-	StatusCode     int    `json:"status_code"`
-	Stream         bool   `json:"stream"`
+	// PromptTokens 是输入 token 总数，含读缓存的 CachedTokens 和写缓存的 CacheWriteTokens。
+	PromptTokens     int64  `json:"prompt_tokens"`
+	OutputTokens     int64  `json:"output_tokens"`
+	CachedTokens     *int64 `json:"cached_tokens"`
+	CacheWriteTokens *int64 `json:"cache_write_tokens"`
+	ThoughtsTokens   *int64 `json:"thoughts_tokens"`
+	// Credits 是上游计量的 credit 消耗（Kiro 实际扣的量），上游没报时为 nil。
+	Credits     *float64 `json:"credits"`
+	TotalTokens int64    `json:"total_tokens"`
+	StatusCode  int      `json:"status_code"`
+	Stream      bool     `json:"stream"`
 	// FirstTokenMs 是首字延迟：从网关收到请求到读到第一个带内容的流式帧。
 	FirstTokenMs *int64 `json:"first_token_ms"`
 	LatencyMs    int64  `json:"latency_ms"`
@@ -44,14 +47,8 @@ type UsageRecord struct {
 	CostNanos *int64 `json:"cost_nanos"`
 }
 
-// 入站接口（UsageRecord.Protocol）。
-const (
-	ProtocolGemini    = "gemini"
-	ProtocolAnthropic = "anthropic"
-	ProtocolOpenAI    = "openai"
-	// ProtocolOpenAIResponses 是 OpenAI Responses 接口（/v1/responses）；ProtocolOpenAI 是 Chat Completions。
-	ProtocolOpenAIResponses = "openai_responses"
-)
+// ProtocolAnthropic 是入站接口 Anthropic Messages（UsageRecord.Protocol）。
+const ProtocolAnthropic = "anthropic"
 
 // InsertUsage 在一个事务里写入若干条用量记录。CreatedAt 为 0 的记录用当前时间。
 func (s *Store) InsertUsage(ctx context.Context, records ...*UsageRecord) error {
@@ -66,9 +63,9 @@ func (s *Store) InsertUsage(ctx context.Context, records ...*UsageRecord) error 
 	stmt, err := tx.PrepareContext(ctx, `
 		INSERT INTO usage_records
 		  (request_id,api_key_id,account_id,request_model,resolved_model,upstream_model,reasoning,
-		   prompt_tokens,output_tokens,cached_tokens,thoughts_tokens,total_tokens,status_code,stream,
-		   first_token_ms,latency_ms,created_at,client_ip,user_agent,detail_json,cost_nanos,protocol)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+		   prompt_tokens,output_tokens,cached_tokens,cache_write_tokens,thoughts_tokens,total_tokens,status_code,stream,
+		   first_token_ms,latency_ms,created_at,client_ip,user_agent,detail_json,cost_nanos,protocol,credits)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
 	if err != nil {
 		return err
 	}
@@ -85,11 +82,12 @@ func (s *Store) InsertUsage(ctx context.Context, records ...*UsageRecord) error 
 		}
 		protocol := r.Protocol
 		if protocol == "" {
-			protocol = ProtocolGemini
+			protocol = ProtocolAnthropic
 		}
 		if _, err := stmt.ExecContext(ctx, r.RequestID, r.APIKeyID, r.AccountID, r.RequestModel, r.ResolvedModel,
-			r.UpstreamModel, r.Reasoning, r.PromptTokens, r.OutputTokens, r.CachedTokens, r.ThoughtsTokens,
-			r.TotalTokens, r.StatusCode, stream, r.FirstTokenMs, r.LatencyMs, createdAt, r.ClientIP, r.UserAgent, string(r.Detail), r.CostNanos, protocol); err != nil {
+			r.UpstreamModel, r.Reasoning, r.PromptTokens, r.OutputTokens, r.CachedTokens, r.CacheWriteTokens, r.ThoughtsTokens,
+			r.TotalTokens, r.StatusCode, stream, r.FirstTokenMs, r.LatencyMs, createdAt, r.ClientIP, r.UserAgent, string(r.Detail), r.CostNanos, protocol,
+			r.Credits); err != nil {
 			return err
 		}
 	}
@@ -98,23 +96,27 @@ func (s *Store) InsertUsage(ctx context.Context, records ...*UsageRecord) error 
 
 // usageCols 是读用量记录的列，顺序与 scanUsage 一致；查询里 usage_records 的别名必须是 u。
 const usageCols = `u.id,u.request_id,u.api_key_id,u.account_id,u.request_model,u.resolved_model,u.upstream_model,
-	u.reasoning,u.prompt_tokens,u.output_tokens,u.cached_tokens,u.thoughts_tokens,u.total_tokens,u.status_code,
-	u.stream,u.first_token_ms,u.latency_ms,u.created_at,u.client_ip,u.user_agent,u.detail_json,u.cost_nanos,u.protocol`
+	u.reasoning,u.prompt_tokens,u.output_tokens,u.cached_tokens,u.cache_write_tokens,u.thoughts_tokens,u.total_tokens,u.status_code,
+	u.stream,u.first_token_ms,u.latency_ms,u.created_at,u.client_ip,u.user_agent,u.detail_json,u.cost_nanos,u.protocol,u.credits`
 
 // scanUsage 按 usageCols 的顺序读一行到 r，extra 是查询里跟在后面的附加列。
 func scanUsage(row interface{ Scan(...any) error }, r *UsageRecord, extra ...any) error {
 	var stream int
-	var cached, thoughts, firstToken, cost sql.NullInt64
+	var cached, cacheWrite, thoughts, firstToken, cost sql.NullInt64
+	var credits sql.NullFloat64
 	var detail string
 	dest := []any{&r.ID, &r.RequestID, &r.APIKeyID, &r.AccountID, &r.RequestModel, &r.ResolvedModel, &r.UpstreamModel,
-		&r.Reasoning, &r.PromptTokens, &r.OutputTokens, &cached, &thoughts, &r.TotalTokens, &r.StatusCode,
-		&stream, &firstToken, &r.LatencyMs, &r.CreatedAt, &r.ClientIP, &r.UserAgent, &detail, &cost, &r.Protocol}
+		&r.Reasoning, &r.PromptTokens, &r.OutputTokens, &cached, &cacheWrite, &thoughts, &r.TotalTokens, &r.StatusCode,
+		&stream, &firstToken, &r.LatencyMs, &r.CreatedAt, &r.ClientIP, &r.UserAgent, &detail, &cost, &r.Protocol, &credits}
 	if err := row.Scan(append(dest, extra...)...); err != nil {
 		return err
 	}
 	r.Stream = stream == 1
-	r.CachedTokens, r.ThoughtsTokens, r.FirstTokenMs = nullInt(cached), nullInt(thoughts), nullInt(firstToken)
+	r.CachedTokens, r.CacheWriteTokens, r.ThoughtsTokens, r.FirstTokenMs = nullInt(cached), nullInt(cacheWrite), nullInt(thoughts), nullInt(firstToken)
 	r.CostNanos = nullInt(cost)
+	if credits.Valid {
+		r.Credits = &credits.Float64
+	}
 	if detail != "" {
 		r.Detail = json.RawMessage(detail)
 	}

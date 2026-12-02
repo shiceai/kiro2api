@@ -33,14 +33,13 @@ func TestClientSession(t *testing.T) {
 	}
 }
 
-// 端到端：用量详情的会话一节记下按什么认的对话。Claude Code 的会话头和子代理、OpenAI 的 prompt_cache_key
-// （会话头优先）、都没有时按首条用户消息。
+// 端到端：用量详情的会话一节记下按什么认的对话。Claude Code 的会话头和子代理、通用会话头，都没有时按发给上游的
+// 会话 ID（首条用户消息派生）。
 func TestSessionSourceInUsage(t *testing.T) {
 	svc, _ := newTestService(t)
 	srv := httptest.NewServer(svc.Router())
 	defer srv.Close()
 	ah := anthropicHeaders(t, srv)
-	oh := map[string]string{"Authorization": "Bearer " + ah["x-api-key"]}
 	with := func(h map[string]string, extra map[string]string) map[string]string {
 		out := map[string]string{}
 		for k, v := range h {
@@ -51,19 +50,15 @@ func TestSessionSourceInUsage(t *testing.T) {
 		}
 		return out
 	}
-	messages := `{"model":"gemini-3-flash","max_tokens":10,"messages":[{"role":"user","content":"hi"}]}`
-	chat := func(extra string) string {
-		return `{"model":"gemini-3-flash",` + extra + `"messages":[{"role":"user","content":"hi"}]}`
-	}
+	messages := `{"model":"claude-sonnet-4.5","max_tokens":10,"messages":[{"role":"user","content":"hi"}]}`
 	reqs := []struct {
 		path, body string
 		headers    map[string]string
 	}{
 		{"/v1/messages", messages, with(ah, map[string]string{"X-Claude-Code-Session-Id": "cc-1"})},
 		{"/v1/messages", messages, with(ah, map[string]string{"X-Claude-Code-Session-Id": "cc-1", "X-Claude-Code-Agent-Id": "ag-1"})},
-		{"/v1/chat/completions", chat(`"prompt_cache_key":"pck-1",`), oh},
-		{"/v1/chat/completions", chat(`"prompt_cache_key":"pck-1",`), with(oh, map[string]string{"X-Session-Id": "u-1"})},
-		{"/v1/chat/completions", chat(""), oh},
+		{"/v1/messages", messages, with(ah, map[string]string{"X-Session-Id": "u-1"})},
+		{"/v1/messages", messages, ah},
 	}
 	for _, q := range reqs {
 		resp := doReq(t, srv, http.MethodPost, q.path, q.headers, q.body)
@@ -84,7 +79,7 @@ func TestSessionSourceInUsage(t *testing.T) {
 		t.Fatalf("records = %d", len(logs.Records))
 	}
 	// 列表按时间倒序。
-	want := []string{store.SessionFirstMessage, store.SessionHeader, store.SessionPromptCacheKey, store.SessionClaudeCodeAgent, store.SessionClaudeCode}
+	want := []string{store.SessionFirstMessage, store.SessionHeader, store.SessionClaudeCodeAgent, store.SessionClaudeCode}
 	for i, rec := range logs.Records {
 		var one struct {
 			Record struct {

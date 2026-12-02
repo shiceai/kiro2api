@@ -5,8 +5,8 @@ import { api, type Account, type AccountGroup, type AccountStats, type Proxy, ty
 import AccountGroupPicker from './AccountGroupPicker.vue'
 import AccountTagsPicker from './AccountTagsPicker.vue'
 import { cn, fmtAgo, fmtDuration, fmtNum, fmtShortTime, fmtSpan, fmtTime } from '@/lib/utils'
-import { quotaStale } from '@/lib/quota'
-import { tierLabel } from '@/lib/plan'
+import { creditsLeft, fmtCredits, fmtPercent, quotaStale } from '@/lib/quota'
+import { accountLabel, tierLabel } from '@/lib/plan'
 import { fmtCost } from '@/lib/cost'
 import { resultLabel } from '@/lib/usage'
 import { Button } from '@/components/ui/button'
@@ -14,7 +14,7 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import HttpStatus from '@/components/HttpStatus.vue'
 import PlanBadge from '@/components/PlanBadge.vue'
-import QuotaWindowList from '@/components/QuotaWindowList.vue'
+import QuotaMeter from '@/components/QuotaMeter.vue'
 import SegmentedControl from '@/components/SegmentedControl.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import CooldownList from '@/components/CooldownList.vue'
@@ -23,16 +23,14 @@ import ProbeDialog from './ProbeDialog.vue'
 import AccountProxyPicker from './AccountProxyPicker.vue'
 import AccountConcurrencyPicker from './AccountConcurrencyPicker.vue'
 
-// 账号详情：在账号列表点邮箱打开（右侧面板，手机上占满）。先是当前状态（额度、冷却），再是所选时间范围内的
+// 账号详情：在账号列表点账号打开（右侧面板，手机上占满）。先是当前状态（credit 额度、冷却），再是所选时间范围内的
 // 调用情况（按每次上游尝试统计：次数、成功率、平均耗时、各模型明细、最近错误，错误可打开调用详情），最后是账号信息。
-// 能用的模型不在这里展开，额度底部的"全部模型"触发 models，由账号页打开模型弹窗。
+// 能用的模型不在这里展开，额度下面的"全部模型"触发 models，由账号页打开模型弹窗。
 const account = defineModel<Account | null>('account', { required: true })
-// quotaRefresh 是后台刷新额度的间隔（秒），weeklyQuota 是每周额度的全局开关（账号跟随全局时显示）。
-// groups 是账号分组，tagSuggestions 是所有账号上的标签（改标签时联想）。
+// quotaRefresh 是后台刷新额度的间隔（秒）。groups 是账号分组，tagSuggestions 是所有账号上的标签（改标签时联想）。
 const props = defineProps<{
   lowQuota: number
   quotaRefresh: number
-  weeklyQuota: boolean
   // defaultConcurrency 是账号套餐档次的默认并发上限（账号没单独设置时用它）。
   defaultConcurrency: number
   inFlight: number
@@ -97,49 +95,23 @@ function fmtRate(success: number, attempts: number): string {
   const v = (success / attempts) * 100
   return `${v === 100 || v === 0 ? v : v.toFixed(1)}%`
 }
-const hubVersion = (ua: string) => /antigravity\/hub\/(\S+)/.exec(ua ?? '')?.[1] ?? (ua || '—')
 const concurrencyText = computed(() =>
   shown.value?.max_concurrency
     ? String(shown.value.max_concurrency)
     : `${props.defaultConcurrency}（跟随 ${tierLabel(shown.value?.subscription?.tier)} 默认）`,
 )
 
-// 每周额度开关就地修改：跟随全局（设置 → 账号调度 → 额度）、开、关。开启后服务端立即拉一次。
-type WeeklyMode = '' | 'on' | 'off'
-const editingWeekly = ref(false)
-const weeklyChoice = ref<WeeklyMode>('')
-const weeklyError = ref('')
-const savingWeekly = ref(false)
-const weeklyOptions = computed(() => [
-  { value: '' as WeeklyMode, label: `跟随全局（${props.weeklyQuota ? '开' : '关'}）` },
-  { value: 'on' as WeeklyMode, label: '开' },
-  { value: 'off' as WeeklyMode, label: '关' },
-])
-const weeklyText = computed(() => weeklyOptions.value.find((o) => o.value === (shown.value?.weekly_quota ?? ''))?.label ?? '—')
-watch(
-  () => account.value?.id,
-  () => (editingWeekly.value = false),
-)
-function editWeekly() {
-  weeklyChoice.value = shown.value?.weekly_quota ?? ''
-  weeklyError.value = ''
-  editingWeekly.value = true
-}
-async function saveWeekly() {
-  const a = shown.value
-  if (!a) return
-  savingWeekly.value = true
-  try {
-    await api.put(`/api/admin/accounts/${a.id}/settings`, { weekly_quota: weeklyChoice.value })
-    editingWeekly.value = false
-    emit('changed')
-  } catch (e) {
-    weeklyError.value = (e as Error).message
-  } finally {
-    savingWeekly.value = false
-  }
-}
-
+// credit 额度：剩余比例、已用 / 总量和各部分。
+const credits = computed(() => shown.value?.subscription?.credits ?? null)
+const left = computed(() => creditsLeft(credits.value))
+const creditParts = computed(() => {
+  const c = credits.value
+  if (!c) return []
+  const out = [{ label: '订阅', ...c.plan }]
+  if (c.trial) out.push({ label: '试用', ...c.trial })
+  if (c.bonus) out.push({ label: '奖励', ...c.bonus })
+  return out
+})
 </script>
 
 <template>
@@ -147,9 +119,9 @@ async function saveWeekly() {
     <SheetContent class="gap-0 p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-xl">
       <template v-if="shown">
         <SheetHeader class="gap-2 border-b px-6 py-4">
-          <SheetTitle class="truncate pr-8">{{ shown.email }}</SheetTitle>
+          <SheetTitle class="truncate pr-8">{{ accountLabel(shown) }}</SheetTitle>
           <SheetDescription as="div" class="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span v-if="shown.name && shown.name !== shown.email">{{ shown.name }}</span>
+            <span v-if="shown.name && shown.name !== accountLabel(shown)">{{ shown.name }}</span>
             <PlanBadge :subscription="shown.subscription" class="text-foreground" />
             <StatusBadge :enabled="shown.status === 'enabled'" :reason="shown.disabled_reason" />
           </SheetDescription>
@@ -168,14 +140,27 @@ async function saveWeekly() {
               <div class="mb-2 flex items-baseline justify-between gap-3">
                 <h3 class="text-sm font-semibold">额度</h3>
                 <span
+                  v-if="shown.subscription"
                   :class="['text-xs', quotaStale(shown, quotaRefresh) ? 'text-amber-600 dark:text-amber-400' : 'text-muted-foreground']"
-                  :title="fmtTime(shown.models_refreshed_at)"
+                  :title="fmtTime(shown.subscription.checked_at)"
                 >
-                  更新于 {{ fmtAgo(shown.models_refreshed_at) }}<template v-if="quotaStale(shown, quotaRefresh)"> · 可能已过期</template>
+                  更新于 {{ fmtAgo(shown.subscription.checked_at) }}<template v-if="quotaStale(shown, quotaRefresh)"> · 可能已过期</template>
                 </span>
               </div>
-              <div class="overflow-hidden rounded-lg border">
-                <QuotaWindowList :account="shown" :low-quota="lowQuota" @models="emit('models')" />
+              <div class="space-y-2.5 rounded-lg border px-4 py-3 text-sm">
+                <template v-if="credits && left != null">
+                  <div class="flex items-center gap-3">
+                    <QuotaMeter :value="left" class="h-1.5 flex-1" />
+                    <span :class="['tabular-nums', lowQuota > 0 && left * 100 < lowQuota ? 'text-destructive' : '']">剩余 {{ fmtPercent(left) }}</span>
+                  </div>
+                  <div class="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground tabular-nums">
+                    <span>已用 {{ fmtCredits(credits.used) }} / {{ fmtCredits(credits.limit) }} credit</span>
+                    <span v-for="p in creditParts" :key="p.label">{{ p.label }} {{ fmtCredits(p.used) }} / {{ fmtCredits(p.limit) }}</span>
+                    <span v-if="credits.reset_at">{{ fmtTime(credits.reset_at) }} 重置</span>
+                  </div>
+                </template>
+                <p v-else class="text-muted-foreground">还没查到额度，同步后显示</p>
+                <Button variant="link" size="xs" class="h-auto px-0" @click="emit('models')">全部模型（{{ shown.models?.length ?? 0 }}）</Button>
               </div>
             </section>
 
@@ -272,14 +257,12 @@ async function saveWeekly() {
                 <dd><AccountGroupPicker :account="shown" :groups="groups" :class="shown.group_id && '-ml-1.5'" @changed="emit('changed')" /></dd>
                 <dt class="text-muted-foreground">标签</dt>
                 <dd><AccountTagsPicker :account="shown" :suggestions="tagSuggestions" @changed="emit('changed')" /></dd>
-                <dt class="text-muted-foreground">项目</dt>
-                <dd class="wrap-anywhere">{{ shown.project_id || '—' }}</dd>
-                <template v-if="shown.user_project_id">
-                  <dt class="text-muted-foreground">用户项目</dt>
-                  <dd class="wrap-anywhere">{{ shown.user_project_id }}</dd>
-                </template>
-                <dt class="text-muted-foreground">客户端</dt>
-                <dd :title="shown.user_agent">hub {{ hubVersion(shown.user_agent) }}</dd>
+                <dt class="text-muted-foreground">API Key</dt>
+                <dd class="font-mono text-xs leading-5 wrap-anywhere">{{ shown.key_mask }}</dd>
+                <dt class="text-muted-foreground">设备标识</dt>
+                <dd class="font-mono text-xs leading-5" title="由 Key 派生，请求头里带">{{ shown.machine_id }}…</dd>
+                <dt class="text-muted-foreground">区域</dt>
+                <dd>{{ shown.region || '默认' }}</dd>
                 <dt class="text-muted-foreground">并发</dt>
                 <dd>
                   <!-- 当前进行中 / 上限（当前为 0 时灰色），点击修改上限（和账号列表一样） -->
@@ -302,22 +285,6 @@ async function saveWeekly() {
                   <AccountProxyPicker :account="shown" :proxies="proxies" class="-ml-1.5" @changed="emit('changed')" />
                   <span v-if="shown.proxy" class="truncate text-muted-foreground">{{ shown.proxy.name }}</span>
                 </dd>
-                <dt :class="['text-muted-foreground', editingWeekly && 'pt-1.5']">每周额度</dt>
-                <dd>
-                  <div v-if="!editingWeekly" class="flex items-center gap-3">
-                    <span>{{ weeklyText }}</span>
-                    <Button variant="link" size="xs" class="h-auto px-0" @click="editWeekly">修改</Button>
-                  </div>
-                  <form v-else class="space-y-1.5" @submit.prevent="saveWeekly">
-                    <SegmentedControl v-model="weeklyChoice" :options="weeklyOptions" label="每周额度" hide-label />
-                    <div class="flex items-center gap-2">
-                      <Button type="submit" size="sm" :disabled="savingWeekly">保存</Button>
-                      <Button type="button" variant="ghost" size="sm" @click="editingWeekly = false">取消</Button>
-                    </div>
-                    <p class="text-xs text-muted-foreground">选号时也看每周额度；官方抓包里没有这个请求。</p>
-                    <p v-if="weeklyError" class="text-xs text-destructive">{{ weeklyError }}</p>
-                  </form>
-                </dd>
                 <template v-if="shown.status !== 'enabled' && shown.disabled_reason">
                   <dt class="text-muted-foreground">停用原因</dt>
                   <dd class="wrap-anywhere">{{ shown.disabled_reason }}</dd>
@@ -327,7 +294,7 @@ async function saveWeekly() {
                 <dt class="text-muted-foreground">最近同步</dt>
                 <dd class="tabular-nums">{{ shown.synced_at ? fmtTime(shown.synced_at) : '未同步' }}</dd>
                 <template v-if="shown.subscription">
-                  <dt class="text-muted-foreground">订阅检查</dt>
+                  <dt class="text-muted-foreground">额度查询</dt>
                   <dd class="tabular-nums">{{ fmtTime(shown.subscription.checked_at) }}</dd>
                 </template>
               </dl>

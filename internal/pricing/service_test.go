@@ -85,7 +85,7 @@ func TestSyncAndBackfill(t *testing.T) {
 	google, anthropic := pageValue(readFixture(t, "google_pricing.md")), pageValue(nil)
 	s, st := newTestService(t, google, anthropic)
 
-	neonID := insertUsage(t, st, "gemini-4-neon-high", 1000, 100)
+	neonID := insertUsage(t, st, "gemini-4-neon", 1000, 100)
 	ossID := insertUsage(t, st, "gpt-oss-120b-medium", 1000, 100)
 
 	status, err := s.Sync(ctx)
@@ -120,7 +120,7 @@ func TestSyncAndBackfill(t *testing.T) {
 	if status.Sources[0].OK || !strings.Contains(status.Sources[0].Error, "八成") || status.Sources[0].SuccessAt == 0 || !status.Sources[1].OK {
 		t.Fatalf("second status: %+v", status)
 	}
-	if _, ok := s.Book().Find("claude-opus-5-5-high"); !ok {
+	if _, ok := s.Book().Find("claude-opus-5.5"); !ok {
 		t.Fatal("anthropic prices not loaded")
 	}
 	if got := s.Book().official["gemini-4-neon"]; got.Price.Input != neon.Price.Input || len(s.Book().official) < 20 {
@@ -135,7 +135,7 @@ func TestManualPrice(t *testing.T) {
 	if _, err := s.Sync(ctx); err != nil {
 		t.Fatal(err)
 	}
-	ossID := insertUsage(t, st, "gpt-oss-120b-medium", 2000, 1000)
+	ossID := insertUsage(t, st, "gpt-oss-120b", 2000, 1000)
 
 	if err := s.SetManual(ctx, "gpt-oss-120b", Price{Rates: Rates{Input: 100_000, Output: 500_000}}); err != nil {
 		t.Fatal(err)
@@ -148,13 +148,13 @@ func TestManualPrice(t *testing.T) {
 	if err := s.SetManual(ctx, "gemini-4-neon", Price{Rates: Rates{Input: 1, Output: 1}}); err != nil {
 		t.Fatal(err)
 	}
-	if e, _ := s.Book().Find("gemini-4-neon-high"); e.Source != SourceManual {
+	if e, _ := s.Book().Find("gemini-4-neon"); e.Source != SourceManual {
 		t.Fatalf("manual should win: %+v", e)
 	}
 	if err := s.DeleteManual(ctx, "gemini-4-neon"); err != nil {
 		t.Fatal(err)
 	}
-	if e, _ := s.Book().Find("gemini-4-neon-high"); e.Source != SourceOfficial {
+	if e, _ := s.Book().Find("gemini-4-neon"); e.Source != SourceOfficial {
 		t.Fatalf("official after delete: %+v", e)
 	}
 	// 改价不影响已算过的记录。

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/shiceai/kiro2api/internal/logx"
+	"github.com/shiceai/kiro2api/internal/mockupstream"
 )
 
 // eventLog 收集执行层发出的告警事件。
@@ -48,39 +49,36 @@ func (e *env) enableTOSPause(window time.Duration) {
 	e.relay.SetPolicy(p)
 }
 
-// 开了封禁保护：账号因条款封禁被停用后整个号池暂停，生成和计数请求都返回 503（Retry-After 到暂停结束）、
-// 不再发往上游；暂停状态落库，重启后读回；管理端提前恢复后照常服务。事件带上申诉地址。
+// 开了封禁保护：账号被上游停用后整个号池暂停，生成请求返回 503（Retry-After 到暂停结束）、
+// 不再发往上游；暂停状态落库，重启后读回；管理端提前恢复后照常服务。
 func TestBanPausesPool(t *testing.T) {
 	e := newEnv(t, "a", "b")
 	events := e.collectEvents()
 	e.enableTOSPause(time.Hour)
-	e.up.script["a"] = []int{tosAppeal403}
+	e.up.Script("a", mockupstream.Suspended)
 
-	if _, _, _, err := e.generate("gemini-2.5-flash", false); relayError(t, err).Status != http.StatusServiceUnavailable {
-		t.Fatalf("条款封禁应返回 503：%v", err)
+	if _, _, _, err := e.generate(sonnet, false); relayError(t, err).Status != http.StatusServiceUnavailable {
+		t.Fatalf("账号被停用应返回 503：%v", err)
 	}
 	pp := e.relay.PoolPause()
 	if pp == nil || pp.AccountID != e.ids["a"] || time.Until(pp.Until) < 59*time.Minute {
 		t.Fatalf("应暂停号池约 1 小时，触发账号 a：%+v", pp)
 	}
 	banned := events.of(EventAccountBanned)
-	if len(banned) != 1 || banned[0].AccountID != e.ids["a"] || banned[0].Link != "https://forms.gle/appeal-example" {
-		t.Fatalf("应发出带申诉地址的封禁事件：%+v", banned)
+	if len(banned) != 1 || banned[0].AccountID != e.ids["a"] {
+		t.Fatalf("应发出封禁事件：%+v", banned)
 	}
 	if paused := events.of(EventPoolPaused); len(paused) != 1 || !paused[0].Until.Equal(pp.Until) {
 		t.Fatalf("应发出一次暂停事件：%+v", paused)
 	}
 
 	ctx := logx.WithRequestID(context.Background(), "req-paused")
-	_, err := e.relay.Generate(ctx, Request{Model: "gemini-2.5-flash", Body: map[string]any{}})
+	_, err := e.relay.Generate(ctx, Request{Messages: messages(sonnet)})
 	re := relayError(t, err)
 	if re.Status != http.StatusServiceUnavailable || !strings.Contains(re.Message, "paused") || re.RetryAfter < 59*time.Minute || re.RetryAfter > time.Hour+time.Second {
 		t.Fatalf("暂停中应返回 503 和到暂停结束的 Retry-After：%+v", re)
 	}
-	if _, err := e.relay.CountTokens(context.Background(), nil, "gemini-2.5-flash", map[string]any{}); relayError(t, err).Status != http.StatusServiceUnavailable {
-		t.Fatalf("暂停中计数请求也应拒绝：%v", err)
-	}
-	if _, n := e.up.calls("b"); n != 0 {
+	if n := e.gen("b"); n != 0 {
 		t.Fatalf("暂停中不应调用其他账号，b 被调用 %d 次", n)
 	}
 
@@ -103,7 +101,7 @@ func TestBanPausesPool(t *testing.T) {
 	if e.relay.ResumePool(context.Background()) {
 		t.Fatal("没在暂停时恢复应返回 false")
 	}
-	if got := e.servedBy("gemini-2.5-flash", 2); got["b"] != 2 {
+	if got := e.servedBy(sonnet, 2); got["b"] != 2 {
 		t.Fatalf("恢复后应由 b 服务：%v", got)
 	}
 	again := New(e.relay.client, e.store, e.enc)
@@ -125,18 +123,18 @@ func TestBanPausesPool(t *testing.T) {
 func TestBanWithoutPause(t *testing.T) {
 	e := newEnv(t, "a", "b")
 	events := e.collectEvents()
-	e.up.script["a"] = []int{tos403}
-	_, _, _, _ = e.generate("gemini-2.5-flash", false)
+	e.up.Script("a", mockupstream.Suspended)
+	_, _, _, _ = e.generate(sonnet, false)
 	if e.relay.PoolPause() != nil {
 		t.Fatal("没开封禁保护不应暂停")
 	}
-	if banned := events.of(EventAccountBanned); len(banned) != 1 || banned[0].Link != "" {
-		t.Fatalf("应发出不带申诉地址的封禁事件：%+v", banned)
+	if banned := events.of(EventAccountBanned); len(banned) != 1 {
+		t.Fatalf("应发出封禁事件：%+v", banned)
 	}
 	if len(events.of(EventPoolPaused)) != 0 {
 		t.Fatal("不应发出暂停事件")
 	}
-	if got := e.servedBy("gemini-2.5-flash", 2); got["b"] != 2 {
+	if got := e.servedBy(sonnet, 2); got["b"] != 2 {
 		t.Fatalf("应由 b 照常服务：%v", got)
 	}
 }
@@ -147,13 +145,13 @@ func TestPoolPauseExtendsAndExpires(t *testing.T) {
 	events := e.collectEvents()
 	e.enableTOSPause(300 * time.Millisecond)
 	ctx := context.Background()
-	e.relay.disableAccount(ctx, e.ids["a"], ReasonTOSViolation, "")
+	e.relay.disableAccount(ctx, e.ids["a"], ReasonSuspended)
 	first := e.relay.PoolPause()
 	if first == nil {
 		t.Fatal("应暂停号池")
 	}
 	time.Sleep(100 * time.Millisecond)
-	e.relay.disableAccount(ctx, e.ids["b"], ReasonTOSViolation, "")
+	e.relay.disableAccount(ctx, e.ids["b"], ReasonSuspended)
 	second := e.relay.PoolPause()
 	if second == nil || !second.Until.After(first.Until) || !second.Since.Equal(first.Since) || second.AccountID != e.ids["a"] {
 		t.Fatalf("应延长暂停、保留开始时间和触发账号：%+v → %+v", first, second)
@@ -174,37 +172,27 @@ func TestPoolPauseExtendsAndExpires(t *testing.T) {
 	}
 }
 
-// 告警事件：refresh token 失效、需要验证（带验证地址）、没号可用（带最早恢复时间）。
+// 告警事件：Key 失效、没号可用（带最早恢复时间）。
 func TestAlertEvents(t *testing.T) {
-	t.Run("refresh token 失效", func(t *testing.T) {
+	t.Run("Key 失效", func(t *testing.T) {
 		e := newEnv(t, "a", "b")
 		events := e.collectEvents()
-		e.up.revoked["a"] = true
-		_ = e.servedBy("gemini-2.5-flash", 2)
-		if got := events.of(EventTokenInvalid); len(got) == 0 || got[0].AccountID != e.ids["a"] {
-			t.Fatalf("应发出令牌失效事件：%+v", got)
-		}
-	})
-	t.Run("需要验证", func(t *testing.T) {
-		e := newEnv(t, "a")
-		events := e.collectEvents()
-		e.up.script["a"] = []int{validationURL403}
-		_, _, _, _ = e.generate("gemini-2.5-flash", false)
-		got := events.of(EventValidationRequired)
-		if len(got) != 1 || got[0].AccountID != e.ids["a"] || got[0].Model != "gemini-2.5-flash" || got[0].Link != "https://accounts.google.com/signin/continue" {
-			t.Fatalf("应发出带验证地址的需要验证事件：%+v", got)
+		e.up.Script("a", mockupstream.InvalidKey)
+		_ = e.servedBy(sonnet, 2)
+		if got := events.of(EventTokenInvalid); len(got) != 1 || got[0].AccountID != e.ids["a"] {
+			t.Fatalf("应发出 Key 失效事件：%+v", got)
 		}
 	})
 	t.Run("没号可用", func(t *testing.T) {
 		e := newEnv(t, "a", "b")
 		events := e.collectEvents()
-		e.up.script["a"] = []int{http.StatusTooManyRequests}
-		e.up.script["b"] = []int{http.StatusTooManyRequests}
-		if _, _, _, err := e.generate("gemini-2.5-flash", false); relayError(t, err).Status != http.StatusTooManyRequests {
+		e.up.Script("a", mockupstream.QuotaExhausted)
+		e.up.Script("b", mockupstream.QuotaExhausted)
+		if _, _, _, err := e.generate(sonnet, false); relayError(t, err).Status != http.StatusTooManyRequests {
 			t.Fatalf("都额度耗尽应返回 429：%v", err)
 		}
 		got := events.of(EventNoAccount)
-		if len(got) != 1 || got[0].Model != "gemini-2.5-flash" || time.Until(got[0].RetryAt) < 80*time.Second {
+		if len(got) != 1 || got[0].Model != sonnet || time.Until(got[0].RetryAt) < 50*time.Minute {
 			t.Fatalf("应发出带最早恢复时间的没号可用事件：%+v", got)
 		}
 	})

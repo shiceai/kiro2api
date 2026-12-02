@@ -19,22 +19,13 @@ func (s *Service) Router() http.Handler {
 		writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
 	})
 
-	// 入站 Gemini、Anthropic 和 OpenAI（Chat Completions、Responses）：API Key 鉴权。/v1 是 /v1beta 的别名。模型名里可以带 /（如 假流式/gemini-2.5-flash），
-	// 所以模型部分用通配，见 modelPath。
+	// 入站 Anthropic Messages（Claude Code 等，见 anthropic.go）：API Key 鉴权。
 	r.Group(func(r chi.Router) {
 		r.Use(s.apiKeyAuth)
-		for _, prefix := range []string{"/v1beta", "/v1"} {
-			r.Get(prefix+"/models", s.listModels)
-			r.Get(prefix+"/models/*", s.getModel)
-			r.Post(prefix+"/models/*", s.handleModelAction)
-		}
-		// 入站 Anthropic Messages（Claude Code 等），见 anthropic.go；入站 OpenAI Chat Completions，见 openai.go；
-		// 入站 OpenAI Responses（Codex 等），见 openai_responses.go。
-		// 模型列表三种接口共用 /v1/models，按请求头区分格式（见 inboundProtocol）。
+		r.Get("/v1/models", s.listModels)
+		r.Get("/v1/models/*", s.getModel)
 		r.Post("/v1/messages", s.handleMessages)
 		r.Post("/v1/messages/count_tokens", s.handleMessagesCountTokens)
-		r.Post("/v1/chat/completions", s.handleChatCompletions)
-		r.Post("/v1/responses", s.handleResponses)
 	})
 
 	// 管理端：先按 IP 白名单（KIRO2API_ADMIN_ALLOW），再校验静态口令。
@@ -56,8 +47,6 @@ func (s *Service) Router() http.Handler {
 
 		r.Get("/accounts", s.adminListAccounts)
 		r.Post("/accounts/import", s.adminImportAccount)
-		r.Post("/accounts/oauth/start", s.adminOAuthStart)
-		r.Post("/accounts/oauth/complete", s.adminOAuthComplete)
 		r.Post("/accounts/batch", s.adminBatchAccounts)
 		r.Post("/accounts/{id}/sync", s.adminSyncAccount)
 		r.Get("/accounts/{id}/stats", s.adminAccountStats)
@@ -93,23 +82,13 @@ func (s *Service) Router() http.Handler {
 		r.Post("/keys/{id}/disable", s.adminSetKeyStatus(store.StatusDisabled))
 		r.Delete("/keys/{id}", s.adminDeleteKey)
 
-		r.Get("/settings", s.adminGetSettings)
-		r.Put("/settings", s.adminUpdateSettings)
 		r.Get("/settings/scheduling", s.adminGetScheduling)
 		r.Put("/settings/scheduling", s.adminUpdateScheduling)
-		r.Get("/settings/client-filter", s.adminGetClientFilter)
-		r.Put("/settings/client-filter", s.adminUpdateClientFilter)
-		r.Get("/settings/system-prompt", s.adminGetSystemPrompt)
-		r.Put("/settings/system-prompt", s.adminUpdateSystemPrompt)
 		r.Get("/settings/model-aliases", s.adminGetModelAliases)
 		r.Put("/settings/model-aliases", s.adminUpdateModelAliases)
 		r.Post("/settings/model-aliases/test", s.adminTestModelAlias)
 		r.Get("/settings/model-list", s.adminGetModelList)
 		r.Put("/settings/model-list", s.adminUpdateModelList)
-		r.Get("/settings/anthropic-compat", s.adminGetAnthropicCompat)
-		r.Put("/settings/anthropic-compat", s.adminUpdateAnthropicCompat)
-		r.Get("/settings/request-handling", s.adminGetRequestHandling)
-		r.Put("/settings/request-handling", s.adminUpdateRequestHandling)
 		r.Get("/settings/warmup", s.adminGetWarmup)
 		r.Put("/settings/warmup", s.adminUpdateWarmup)
 		r.Get("/settings/notify", s.adminGetNotify)
@@ -131,10 +110,6 @@ func (s *Service) Router() http.Handler {
 		r.Get("/usage/request-bodies", s.adminGetRequestCapture)
 		r.Put("/usage/request-bodies", s.adminUpdateRequestCapture)
 		r.Delete("/usage/request-bodies", s.adminClearRequestBodies)
-		r.Get("/rejected-contexts", s.adminGetRejectedContexts)
-		r.Put("/rejected-contexts", s.adminUpdateContextBlock)
-		r.Delete("/rejected-contexts", s.adminClearRejectedContexts)
-		r.Delete("/rejected-contexts/{fingerprint}", s.adminDeleteRejectedContext)
 		r.Get("/usage/retention", s.adminGetRetention)
 		r.Put("/usage/retention", s.adminUpdateRetention)
 		r.Post("/usage/retention/run", s.adminRunPurge)

@@ -5,7 +5,6 @@ import {
   api,
   errorMessage,
   type AliasTestResult,
-  type AnthropicCompatResponse,
   type ModelAliasResponse,
   type ModelAliasSettings,
   type ModelListResponse,
@@ -26,7 +25,7 @@ import UnsavedBar from './UnsavedBar.vue'
 import { Button } from '@/components/ui/button'
 
 // 设置页"模型"标签：模型别名（客户端用的模型名不在号池里时，按规则换成号池里的模型，所有接口都生效，"试一下"按已保存
-// 的规则解析）、对外模型列表里隐藏的模型、客户端兼容。别名和隐藏规则共用下面的保存条，客户端兼容切换即保存。
+// 的规则解析）、对外模型列表里隐藏的模型。别名和隐藏规则共用下面的保存条。
 const form = ref<ModelAliasSettings | null>(null)
 const presets = ref<ModelAliasResponse['presets']>([])
 const saved = ref('')
@@ -42,9 +41,6 @@ const testModel = ref('claude-haiku-5-5')
 const testing = ref(false)
 const result = ref<AliasTestResult | null>(null)
 
-// 客户端兼容：单独的开关，切换即保存（见下方卡片）。
-const systemAsUser = ref(true)
-const savingCompat = ref(false)
 
 const aliasDirty = computed(() => !!form.value && JSON.stringify(form.value) !== saved.value)
 const listDirty = computed(() => !!list.value && JSON.stringify(list.value) !== listSaved.value)
@@ -63,14 +59,12 @@ function applyList(res: ModelListResponse) {
 
 onMounted(async () => {
   try {
-    const [aliases, models, compat] = await Promise.all([
+    const [aliases, models] = await Promise.all([
       api.get<ModelAliasResponse>('/api/admin/settings/model-aliases'),
       api.get<ModelListResponse>('/api/admin/settings/model-list'),
-      api.get<AnthropicCompatResponse>('/api/admin/settings/anthropic-compat'),
     ])
     apply(aliases)
     applyList(models)
-    systemAsUser.value = compat.settings.system_as_user
   } catch (e) {
     loadError.value = errorMessage(e)
   }
@@ -100,20 +94,6 @@ function toggleModel(id: string) {
       .split('\n')
       .filter((l) => l.trim().toLowerCase() !== rule)
       .join('\n')
-  }
-}
-
-// 兼容开关切换即保存；失败回滚。
-async function setCompat(value: boolean) {
-  savingCompat.value = true
-  try {
-    const res = await api.put<AnthropicCompatResponse>('/api/admin/settings/anthropic-compat', { system_as_user: value })
-    systemAsUser.value = res.settings.system_as_user
-  } catch (e) {
-    systemAsUser.value = !value
-    toastError('保存客户端兼容失败', e)
-  } finally {
-    savingCompat.value = false
   }
 }
 
@@ -166,10 +146,10 @@ async function test() {
     <SettingGrid>
       <SettingCard title="模型别名" description="客户端用的模型名不在号池里时，换成号池里的模型">
         <template #info>
-          <p>先看原名在不在号池目录里（精确模型或家族名都算）；不在就去掉末尾的 [1m] 这类标记和 -20261015 这类日期再看；还不在就按规则找，自定义规则在前、预置在后，第一条匹配的生效。</p>
-          <p>目标可以写精确模型或家族名，家族名按请求的思考参数选档。密钥的"允许的模型"按换过之后的模型判断；用量记录里的请求模型仍是客户端原来的名字。</p>
+          <p>先看原名在不在号池目录里（Claude 的 Anthropic 写法如 claude-sonnet-4-5-20250929 按 Kiro 的模型 ID 认）；不在就去掉末尾的 [1m] 这类标记和 -20261015 这类日期再看；还不在就按规则找，第一条匹配的生效。</p>
+          <p>密钥的"允许的模型"按换过之后的模型判断；用量记录里的请求模型仍是客户端原来的名字。</p>
         </template>
-        <SettingRow label="启用预置规则" description="Claude Code 等客户端用的官方模型名" input-id="alias-presets">
+        <SettingRow v-if="presets.length" label="启用预置规则" description="Claude Code 等客户端用的官方模型名" input-id="alias-presets">
           <Popover>
             <PopoverTrigger as-child>
               <Button variant="link" size="xs" class="h-auto px-0 text-muted-foreground">看清单（{{ presets.length }}）</Button>
@@ -193,9 +173,9 @@ async function test() {
             rows="6"
             spellcheck="false"
             class="text-[13px]"
-            placeholder="claude-*haiku* => gemini-3.5-flash-lite&#10;# 旧版本统一用新模型：&#10;gemini-2.5-pro => gemini-4-neon"
+            placeholder="claude-3*haiku* => claude-haiku-4.5&#10;# 旧版本统一用新模型：&#10;claude-3-7-sonnet => claude-sonnet-4.5"
           />
-          <FieldDescription>每行一条 别名 =&gt; 目标，别名可以用 * 通配，# 开头是注释；排在预置规则前面</FieldDescription>
+          <FieldDescription>每行一条 别名 =&gt; 目标，别名可以用 * 通配，# 开头是注释</FieldDescription>
         </Field>
       </SettingCard>
 
@@ -218,7 +198,7 @@ async function test() {
 
       <SettingCard v-if="list" title="模型列表" description="下游获取模型列表时不列这些模型，按名字照样能调用">
         <template #info>
-          <p>对 Gemini、Anthropic、OpenAI 三种格式的模型列表都生效；按名字查单个模型和调用都不受影响，管理端照常显示全部模型。</p>
+          <p>只影响 /v1/models 的列表；按名字查单个模型和调用都不受影响，管理端照常显示全部模型。</p>
           <p>写通配规则（如 claude-*）时，以后上游新加的同类模型也一起隐藏。想让某个密钥用不了某些模型，在密钥的"允许的模型"里限制。</p>
         </template>
         <Field class="pb-4">
@@ -229,7 +209,7 @@ async function test() {
             rows="4"
             spellcheck="false"
             class="text-[13px]"
-            placeholder="claude-*&#10;gemini-3.1-flash-image"
+            placeholder="gpt-*&#10;claude-haiku-4.5"
           />
           <FieldDescription>每行一个完整模型名，或用 * 通配；# 开头是注释</FieldDescription>
         </Field>
@@ -264,16 +244,6 @@ async function test() {
             </template>
           </div>
         </div>
-      </SettingCard>
-
-      <SettingCard title="客户端兼容" description="把客户端 system 降为用户消息，绕过上游对 Claude Code、Codex 的拦截">
-        <template #info>
-          <p>上游会识别第三方客户端写在系统提示里的内容，返回伪装成额度耗尽的 429（与模型、措辞都无关，删改也躲不掉）。检测只看系统提示、不看对话内容，所以把客户端 system 降为开头的一条用户消息即可放行。</p>
-          <p>代价：客户端 system 从 system 级降到 user 级，可能略微改变模型遵循指令的方式。只作用于 Anthropic 接口和 OpenAI Responses 接口（Claude Code、Codex 走这两个），不影响 Gemini 和 OpenAI Chat Completions 接口。</p>
-        </template>
-        <SettingRow label="降客户端 system 为用户消息" description="关掉后 Claude Code、Codex 等会被上游拦截（429）" input-id="compat-sysuser">
-          <Switch id="compat-sysuser" :model-value="systemAsUser" :disabled="savingCompat" @update:model-value="setCompat(Boolean($event))" />
-        </SettingRow>
       </SettingCard>
     </SettingGrid>
 

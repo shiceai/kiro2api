@@ -10,7 +10,7 @@ import (
 const (
 	StrategyRoundRobin = "round_robin" // 轮询：按顺序轮流
 	StrategySmart      = "smart"       // 智能：按负载、剩余额度、近期失败率、首字延迟打分，分数接近的轮流
-	StrategyResetFirst = "reset_first" // 重置优先：先用这个模型额度最快重置的账号
+	StrategyResetFirst = "reset_first" // 重置优先：先用额度最快重置的账号
 )
 
 // 智能选号的系数和容差（固定不开放）：分数 = 负载×1 + 剩余额度×0.8 + 健康×1 + 延迟×0.5，
@@ -124,7 +124,7 @@ func (p *Pool) load(a *Account) float64 {
 // smartScore 是智能选号的分数，越高越好。调用方持有 p.mu。
 func (p *Pool) smartScore(c candidate, now time.Time) float64 {
 	quota := unknownQuotaScore
-	if rem, ok := p.QuotaLeft(c.account, c.model, now); ok {
+	if rem, ok := c.account.QuotaLeft(); ok {
 		quota = min(max(rem, 0), 1)
 	}
 	healthy, latency := 1.0, 1.0
@@ -156,23 +156,13 @@ func (p *Pool) smartLocked(candidates []candidate, now time.Time) candidate {
 	return p.rotate(top)
 }
 
-// resetAt 返回账号这个模型最早作废的额度的重置时间：5 小时额度和每周额度（开了时）里用过（剩余不到 100%）、
-// 重置时间还没到的取较早的。都没用过或没有数据时为零值：这样的账号排在后面，先把已经开始的窗口用完。
-// 调用方持有 p.mu。
+// resetAt 返回账号 credit 额度的重置时间：用过（剩余不到 100%）、重置时间还没到的才算。没用过或没有数据时为零值：
+// 这样的账号排在后面，先把已经开始用的额度用完。调用方持有 p.mu。
 func (p *Pool) resetAt(c candidate, now time.Time) time.Time {
-	var at time.Time
-	consider := func(t time.Time) {
-		if t.After(now) && (at.IsZero() || t.Before(at)) {
-			at = t
-		}
-	}
-	if m, ok := c.account.models[c.model]; ok && m.RemainingFraction != nil && *m.RemainingFraction < 1 && m.ResetTime != "" {
-		if t, err := time.Parse(time.RFC3339, m.ResetTime); err == nil {
-			consider(t)
-		}
-	}
-	if l, ok := p.weekly(c.account, c.model, now); ok && l.Remaining < 1 {
-		consider(l.Reset)
+	rem, ok := c.account.QuotaLeft()
+	at := c.account.CreditsResetAt()
+	if !ok || rem >= 1 || !at.After(now) {
+		return time.Time{}
 	}
 	return at
 }

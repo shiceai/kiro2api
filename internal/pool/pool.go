@@ -19,7 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/antigravity"
+	"github.com/shiceai/kiro2api/internal/kiro"
 	"github.com/shiceai/kiro2api/internal/store"
 )
 
@@ -47,165 +47,134 @@ func (e *UnavailableError) Error() string {
 // Is 让 errors.Is(err, ErrNoAccount) 成立。
 func (e *UnavailableError) Is(target error) bool { return target == ErrNoAccount }
 
-// TierConcurrency 是按套餐档次的默认并发上限：账号没单独设置时按它的档次取（见 Account.tier），认不出档次的
-// （还没检查过订阅等）按 Pro。
+// 套餐档次：按订阅名归成三档，决定账号没单独设置时的默认并发上限（见 PlanTier）。
+const (
+	TierFree  = "free"
+	TierPro   = "pro"
+	TierUltra = "ultra" // Pro+、Power 等更高的档
+)
+
+// PlanTier 把 Kiro 的订阅名（如 KIRO FREE、KIRO PRO、KIRO PRO+、KIRO POWER）归到档次；认不出（还没查过额度等）时为空。
+func PlanTier(title string) string {
+	t := strings.ToUpper(title)
+	switch {
+	case t == "":
+		return ""
+	case strings.Contains(t, "FREE"):
+		return TierFree
+	case strings.Contains(t, "PRO+"), strings.Contains(t, "PRO PLUS"), strings.Contains(t, "POWER"):
+		return TierUltra
+	}
+	return TierPro
+}
+
+// TierConcurrency 是按套餐档次的默认并发上限：账号没单独设置时按它的档次取（见 PlanTier），认不出档次的
+// （还没查过额度等）按 Pro。
 type TierConcurrency struct {
 	Free  int `json:"free"`
 	Pro   int `json:"pro"`
 	Ultra int `json:"ultra"`
 }
 
-// For 返回某档次（antigravity.Tier*）的默认上限，认不出的按 Pro。
+// For 返回某档次（Tier*）的默认上限，认不出的按 Pro。
 func (c TierConcurrency) For(tier string) int {
 	switch tier {
-	case antigravity.TierFree:
+	case TierFree:
 		return c.Free
-	case antigravity.TierUltra:
+	case TierUltra:
 		return c.Ultra
 	}
 	return c.Pro
 }
 
-// UniformConcurrency 返回三档相同的默认上限：升级前的设置只有一个统一的上限，读到时三档都用它。
+// UniformConcurrency 返回三档相同的默认上限。
 func UniformConcurrency(n int) TierConcurrency {
 	return TierConcurrency{Free: n, Pro: n, Ultra: n}
 }
 
 // DefaultConcurrency 是新安装时按档次的默认并发上限，可由 SetDefaultConcurrency 修改。
-var DefaultConcurrency = TierConcurrency{Free: 5, Pro: 10, Ultra: 20}
+var DefaultConcurrency = TierConcurrency{Free: 2, Pro: 5, Ultra: 10}
 
 // strikeReset：距离上一次瞬时限流超过这么久，连续次数从头算。
 const strikeReset = 10 * time.Minute
 
-// longCooldown：剩余超过这么久的额度耗尽冷却，是上游明确给出周额度重置时间的。单模型额度（fetchAvailableModels）
-// 在周额度没恢复时也可能显示有剩余（短窗口已重置），不能据此提前解除，否则会反复撞 429。
-const longCooldown = 24 * time.Hour
-
-// Account 是注册表里的账号快照：库里的账号加上解析好的模型目录。
+// Account 是注册表里的账号快照：库里的账号加上解析好的模型目录和额度。
 // 快照只读，账号变更时整体替换，持有旧快照的请求不受影响。
 type Account struct {
 	*store.Account
-	models map[string]antigravity.ModelInfo
-	// known 是有模型目录（哪怕目录里只有占位条目）；没有目录的账号视为未知，什么模型都放行。
+	models map[string]kiro.ModelInfo
+	// known 是有模型目录；没有目录的账号视为未知，什么模型都放行。
 	known bool
-	// weekly 是各模型所在组的每周额度（开了每周额度的账号拉到的分组额度，见 antigravity.WeeklyLimits）。
-	// 账号的每周额度开关是否生效由号池判断（见 Pool.WeeklyOn），关掉后库里留着的旧数据不起作用。
-	weekly map[string]antigravity.WeeklyLimit
-	// tier 是套餐档次（antigravity.Subscription.Tier），没单独设并发上限时按它取默认值；加载时算好，选号时不解析订阅。
+	// tier 是套餐档次（见 PlanTier），没单独设并发上限时按它取默认值；加载时算好，选号时不解析额度。
 	tier string
+	// credits 是加载时算好的 credit 额度（见 kiro.UsageLimits.Credits），hasCredits 为假表示不知道。
+	credits    kiro.Credits
+	hasCredits bool
 }
 
-// NewAccount 用库里的账号构造号池账号（解析模型目录）。号池只放启用的账号；检测停用的账号时直接用它构造。
-// 上游的占位条目（见 antigravity.IsUnavailablePlaceholder）不算这个账号的模型。
+// NewAccount 用库里的账号构造号池账号（解析模型目录和额度）。号池只放启用的账号；检测停用的账号时直接用它构造。
 func NewAccount(a *store.Account) *Account {
-	catalog := antigravity.UnmarshalModels(a.ModelsJSON)
-	models := make(map[string]antigravity.ModelInfo, len(catalog))
-	usable := make([]antigravity.ModelInfo, 0, len(catalog))
+	catalog := kiro.UnmarshalModels(a.ModelsJSON)
+	models := make(map[string]kiro.ModelInfo, len(catalog))
 	for _, m := range catalog {
-		if !antigravity.IsUnavailablePlaceholder(m.ID) {
-			models[m.ID] = m
-			usable = append(usable, m)
-		}
+		models[m.ID] = m
 	}
-	weekly := antigravity.WeeklyLimits(antigravity.UnmarshalQuotaSummary(a.QuotaSummaryJSON), usable)
-	tier := antigravity.UnmarshalSubscription(a.SubscriptionJSON).Tier()
-	return &Account{Account: a, models: models, known: len(catalog) > 0, weekly: weekly, tier: tier}
+	acc := &Account{Account: a, models: models, known: len(models) > 0}
+	if u := kiro.ParseUsageLimits(a.SubscriptionJSON); u != nil {
+		acc.tier = PlanTier(u.Subscription())
+		acc.credits, acc.hasCredits = u.Credits(time.Now())
+	}
+	return acc
 }
 
-// weeklyLimit 返回某模型所在组的每周额度；没有数据，或已过重置时间（还没拉到新数据，按已恢复算）时 ok 为 false。
-func (a *Account) weeklyLimit(model string, now time.Time) (antigravity.WeeklyLimit, bool) {
-	l, ok := a.weekly[model]
-	if !ok || (!l.Reset.IsZero() && !now.Before(l.Reset)) {
-		return antigravity.WeeklyLimit{}, false
-	}
-	return l, true
-}
+// Tier 返回账号的套餐档次（见 PlanTier），不知道时为空。
+func (a *Account) Tier() string { return a.tier }
 
 // Model 返回账号目录里某模型的信息。
-func (a *Account) Model(id string) (antigravity.ModelInfo, bool) {
+func (a *Account) Model(id string) (kiro.ModelInfo, bool) {
 	m, ok := a.models[id]
 	return m, ok
 }
 
-// resolve 在账号目录里解析请求的模型（见 antigravity.ResolveModel）。
+// Credential 返回调上游用的凭据（Key、设备标识、区域）。
+func (a *Account) Credential() kiro.Credential {
+	return kiro.Credential{APIKey: a.APIKey, MachineID: a.MachineID, Region: a.Region}
+}
+
+// resolve 在账号目录里找请求的模型（已规范化成 Kiro 的模型 ID，见 kiro.NormalizeModel）。
 // 目录为空时视为未知，原样放行，由上游兜底。
-func (a *Account) resolve(requested, tier string) (string, bool) {
+func (a *Account) resolve(requested string) (string, bool) {
 	if !a.known {
 		return requested, true
 	}
-	return antigravity.ResolveModel(a.hasModel, requested, tier)
+	_, ok := a.models[requested]
+	return requested, ok
 }
 
-// MissingEnum 判断目录里有该模型但缺枚举名：一般是升级前存下的旧目录，需要刷新。
-// 目录为空（未知）时返回 false，那种账号刷新了也拿不到。
-func (a *Account) MissingEnum(model string) bool {
-	if !a.known {
-		return false
-	}
-	m, ok := a.models[model]
-	return ok && m.Enum == ""
-}
-
-// remaining 返回账号目录里某模型的剩余额度比例；目录里没有该模型或没有额度信息时 ok 为 false。
-func (a *Account) remaining(model string) (float64, bool) {
-	m, ok := a.models[model]
-	if !ok || m.RemainingFraction == nil {
+// QuotaLeft 返回账号剩余 credit 的比例（订阅、有效的试用和奖励额度合计）；不知道额度或额度为 0 时 ok 为 false。
+func (a *Account) QuotaLeft() (float64, bool) {
+	if !a.hasCredits || a.credits.Limit <= 0 {
 		return 0, false
 	}
-	return *m.RemainingFraction, true
+	return max(a.credits.Limit-a.credits.Used, 0) / a.credits.Limit, true
 }
 
-// SharedQuota 返回和 model 共用同一个额度窗口的其它模型（剩余比例和重置时间都相同），按 ID 排序。
-// 上游按窗口算额度，一个模型额度耗尽，同窗口的模型也用不了。没有额度信息时返回 nil。
-// 剩余 100% 时也返回 nil：没用过的窗口都是 100%，重置时间也可能相同（实测新号所有窗口一样），推不出是否同窗口；
-// 这时额度耗尽说明目录数据已经过时，只冷却这一个模型。
-func (a *Account) SharedQuota(model string) []string {
-	m, ok := a.models[model]
-	if !ok || m.RemainingFraction == nil || m.ResetTime == "" || *m.RemainingFraction >= 1 {
-		return nil
+// CreditsResetAt 返回 credit 额度下次重置的时间，不知道时为零值。
+func (a *Account) CreditsResetAt() time.Time {
+	if !a.hasCredits {
+		return time.Time{}
 	}
-	var out []string
-	for id, o := range a.models {
-		if id != model && o.RemainingFraction != nil && *o.RemainingFraction == *m.RemainingFraction && o.ResetTime == m.ResetTime {
-			out = append(out, id)
-		}
-	}
-	sort.Strings(out)
-	return out
+	return a.credits.ResetAt
 }
 
-// Siblings 返回账号目录里和 model 同一个模型的其它档位：目录带官方分组时是同一家族的，旧目录没有分组信息时按去掉档位
-// 后缀的名字。同一模型的各档位共用额度，上游限流也按模型算，冷却时一起冷却（见 relay 的 applyDecision）。不分档的
-// 模型、目录里没有的模型返回空。
-func (a *Account) Siblings(model string) []string {
-	key := familyKey(model, a.models[model])
-	if key == "" {
-		return nil
+// ModelIDs 返回账号目录里的模型 ID，按 ID 排序。
+func (a *Account) ModelIDs() []string {
+	ids := make([]string, 0, len(a.models))
+	for id := range a.models {
+		ids = append(ids, id)
 	}
-	var out []string
-	for id, m := range a.models {
-		if id != model && familyKey(id, m) == key {
-			out = append(out, id)
-		}
-	}
-	sort.Strings(out)
-	return out
-}
-
-// familyKey 是模型所属的分档家族：官方分组的家族名，没有时按档位后缀去掉后的名字；不分档的为空。
-func familyKey(id string, m antigravity.ModelInfo) string {
-	if m.Family != "" {
-		return m.Family
-	}
-	if t := antigravity.TierOf(id); t != "" {
-		return strings.TrimSuffix(id, "-"+t)
-	}
-	return ""
-}
-
-func (a *Account) hasModel(id string) bool {
-	_, ok := a.models[id]
-	return ok
+	sort.Strings(ids)
+	return ids
 }
 
 type cooldownKey struct {
@@ -272,12 +241,10 @@ type Pool struct {
 
 	cursor       atomic.Uint64
 	defaultLimit atomic.Pointer[TierConcurrency]
-	// lowQuota 是避让阈值（math.Float64bits 存的比例）：剩余额度低于它的账号先不选，0 表示不避让。
+	// lowQuota 是避让阈值（math.Float64bits 存的比例）：剩余 credit 低于它的账号先不选，0 表示不避让。
 	lowQuota atomic.Uint64
 	// requireProxy 为 true 时没绑定代理的账号不参与调度。
 	requireProxy atomic.Bool
-	// weeklyQuota 是每周额度的全局开关，账号可以单独开、关（store.Account.WeeklyQuota）。
-	weeklyQuota atomic.Bool
 
 	mu        sync.Mutex
 	cooldowns map[cooldownKey]cooldown
@@ -318,7 +285,7 @@ func New(st *store.Store, enc store.Encryptor) *Pool {
 }
 
 // Reload 从库重新加载启用账号，整体替换快照。启动时和账号变更（导入、同步、启停、删除、
-// refresh token 轮换、修改并发上限）落库后调用。
+// 额度刷新、修改并发上限）落库后调用。
 func (p *Pool) Reload(ctx context.Context) error {
 	p.reloadMu.Lock()
 	defer p.reloadMu.Unlock()
@@ -371,43 +338,9 @@ func (p *Pool) SetDefaultConcurrency(c TierConcurrency) {
 	}
 }
 
-// SetLowQuota 设置避让阈值（0～1 的比例）：某账号对请求的模型剩余额度低于它时先不选；能选的都低于它时不避让。
+// SetLowQuota 设置避让阈值（0～1 的比例）：某账号剩余 credit 低于它时先不选；能选的都低于它时不避让。
 func (p *Pool) SetLowQuota(threshold float64) {
 	p.lowQuota.Store(math.Float64bits(threshold))
-}
-
-// SetWeeklyQuota 设置每周额度的全局开关。
-func (p *Pool) SetWeeklyQuota(on bool) {
-	p.weeklyQuota.Store(on)
-}
-
-// WeeklyOn 报告账号的每周额度是否生效：账号自己设了开、关就按它，否则跟随全局开关。只有生效的账号才拉每周额度，
-// 选号也只看生效账号的每周额度。
-func (p *Pool) WeeklyOn(a *store.Account) bool {
-	switch a.WeeklyQuota {
-	case store.WeeklyQuotaOn:
-		return true
-	case store.WeeklyQuotaOff:
-		return false
-	}
-	return p.weeklyQuota.Load()
-}
-
-// weekly 返回账号某模型生效中的每周额度（见 Account.weeklyLimit），账号没开每周额度时 ok 为 false。
-func (p *Pool) weekly(a *Account, model string, now time.Time) (antigravity.WeeklyLimit, bool) {
-	if !p.WeeklyOn(a.Account) {
-		return antigravity.WeeklyLimit{}, false
-	}
-	return a.weeklyLimit(model, now)
-}
-
-// QuotaLeft 返回账号某模型的剩余额度：5 小时额度（模型目录）和每周额度（开了每周额度时）取较低的；都没有时 ok 为 false。
-func (p *Pool) QuotaLeft(a *Account, model string, now time.Time) (float64, bool) {
-	rem, ok := a.remaining(model)
-	if l, wok := p.weekly(a, model, now); wok && (!ok || l.Remaining < rem) {
-		rem, ok = l.Remaining, true
-	}
-	return rem, ok
 }
 
 // Limit 返回账号的并发上限：单独设置的优先，否则按账号的套餐档次取默认值。
@@ -433,19 +366,18 @@ func (p *Pool) snapshot() []*Account {
 // 会话粘性的结果（Lease.Affinity）：选中了优先账号，或没选它的原因。
 const (
 	AffinityHit         = "hit"         // 选中了优先账号
-	AffinityUnavailable = "unavailable" // 不在号池里（停用、删除、没同步出项目、代理停用）或目录里没有这个模型
+	AffinityUnavailable = "unavailable" // 不在号池里（停用、删除、代理停用）或目录里没有这个模型
 	AffinityFailed      = "failed"      // 这次请求已经在它上面失败过
 	AffinityPaused      = "paused"      // 代理连不上，暂停调度中
 	AffinityCooldown    = "cooldown"    // 这个模型在冷却
 	AffinityBusy        = "busy"        // 并发已满（不等它，直接换号）
-	AffinityLowQuota    = "low_quota"   // 这个模型剩余额度低于避让阈值，而别的账号充足
+	AffinityLowQuota    = "low_quota"   // 剩余 credit 低于避让阈值，而别的账号充足
 )
 
 // Select 为请求的模型在 scope 里选一个可用账号，占用它的一个并发名额；不等待。
-// tier 用于家族名选档；exclude 是本次请求已经试过的账号，不再选；prefer 是优先的账号（会话粘性，0 表示没有）。
-// 冷却按解析后的模型判断。
-func (p *Pool) Select(scope Scope, requested, tier string, exclude map[int64]bool, prefer int64) (*Lease, error) {
-	lease, _, err := p.pick(scope, requested, tier, exclude, prefer, false)
+// exclude 是本次请求已经试过的账号，不再选；prefer 是优先的账号（会话粘性，0 表示没有）。
+func (p *Pool) Select(scope Scope, requested string, exclude map[int64]bool, prefer int64) (*Lease, error) {
+	lease, _, err := p.pick(scope, requested, exclude, prefer, false)
 	return lease, err
 }
 
@@ -455,10 +387,10 @@ const minRetryWake = 10 * time.Millisecond
 // Acquire 同 Select，但支持该模型的账号有因为并发已满或预热节奏未到而不可用的，就等名额释放或节奏放行，最多 wait。
 // waitPrefer 为 true 时（严格粘性）优先账号只是并发已满或节奏未到，就先等它，不借别的账号；等到 wait 用完还没空位，
 // 再按 Select 借别的账号。等不到时返回最后一次的 *UnavailableError；ctx 取消时返回 ctx.Err()。
-func (p *Pool) Acquire(ctx context.Context, scope Scope, requested, tier string, exclude map[int64]bool, prefer int64, waitPrefer bool, wait time.Duration) (*Lease, error) {
+func (p *Pool) Acquire(ctx context.Context, scope Scope, requested string, exclude map[int64]bool, prefer int64, waitPrefer bool, wait time.Duration) (*Lease, error) {
 	deadline := time.Now().Add(wait)
 	for {
-		lease, freed, err := p.pick(scope, requested, tier, exclude, prefer, waitPrefer)
+		lease, freed, err := p.pick(scope, requested, exclude, prefer, waitPrefer)
 		var ue *UnavailableError
 		if err == nil || !errors.As(err, &ue) || !ue.Busy {
 			return lease, err
@@ -495,7 +427,7 @@ func (p *Pool) Acquire(ctx context.Context, scope Scope, requested, tier string,
 // waitPrefer 为 true 且它只是并发已满（额度也不低）时不选别的，返回 preferBusy 的 *UnavailableError 让调用方等它。
 // 返回的 freed 是选号时刻的释放通道，并发已满时可等它，不会漏掉中间的释放。
 // scope 外的账号当作不在号池里：范围里一个可调度的账号都没有时返回 ErrNoAccount。
-func (p *Pool) pick(scope Scope, requested, tier string, exclude map[int64]bool, prefer int64, waitPrefer bool) (*Lease, <-chan struct{}, error) {
+func (p *Pool) pick(scope Scope, requested string, exclude map[int64]bool, prefer int64, waitPrefer bool) (*Lease, <-chan struct{}, error) {
 	// 解析模型不需要锁。
 	accounts := p.snapshot()
 	supported := make([]candidate, 0, len(accounts))
@@ -505,9 +437,6 @@ func (p *Pool) pick(scope Scope, requested, tier string, exclude map[int64]bool,
 		if !scope.Allows(a.Account) {
 			continue // 不在 Key 限定的分组里
 		}
-		if a.ProjectID == "" {
-			continue // 未同步出项目，不可调度
-		}
 		if requireProxy && a.ProxyURL == "" {
 			continue // 设置了只用绑定代理的账号
 		}
@@ -515,7 +444,7 @@ func (p *Pool) pick(scope Scope, requested, tier string, exclude map[int64]bool,
 			continue // 绑定的代理停用了，不改成直连
 		}
 		schedulable++
-		if model, ok := a.resolve(requested, tier); ok {
+		if model, ok := a.resolve(requested); ok {
 			supported = append(supported, candidate{a, model})
 		}
 	}
@@ -565,14 +494,6 @@ func (p *Pool) pick(scope Scope, requested, tier string, exclude map[int64]bool,
 			note(c.account.ID, AffinityCooldown)
 			continue
 		}
-		// 每周额度用完：重置前不选，和冷却一样对待（上游这时只会回 429）。
-		if l, ok := p.weekly(c.account, c.model, now); ok && l.Remaining <= 0 {
-			if !l.Reset.IsZero() && (retryAt.IsZero() || l.Reset.Before(retryAt)) {
-				retryAt = l.Reset
-			}
-			note(c.account.ID, AffinityCooldown)
-			continue
-		}
 		limit := p.Limit(c.account)
 		if wc := p.warmupCfg(); wc != nil {
 			// 请求节奏：距上次发起不足最小间隔，暂不可用，等到 nextFree。
@@ -604,19 +525,18 @@ func (p *Pool) pick(scope Scope, requested, tier string, exclude map[int64]bool,
 	threshold := math.Float64frombits(p.lowQuota.Load())
 	// 严格粘性：优先账号只是并发已满就等它，额度低于避让阈值的不等（空出来也会先避开它）。
 	if waitPrefer && preferBusy != nil {
-		if rem, ok := p.QuotaLeft(preferBusy.account, preferBusy.model, now); threshold <= 0 || !ok || rem >= threshold {
+		if rem, ok := preferBusy.account.QuotaLeft(); threshold <= 0 || !ok || rem >= threshold {
 			return nil, p.freed, &UnavailableError{RetryAt: retryAt, Busy: true, preferBusy: true}
 		}
 	}
 	if len(candidates) == 0 {
 		return nil, p.freed, &UnavailableError{RetryAt: retryAt, Busy: busy}
 	}
-	// 额度避让：先排除这个模型剩余额度低于阈值的账号；都低时不避让。没有额度信息的视为正常。
-	// 开了每周额度的账号按 5 小时和每周额度的较低值算。
+	// 额度避让：先排除剩余 credit 低于阈值的账号；都低时不避让。没有额度信息的视为正常。
 	if threshold > 0 {
 		healthy := candidates[:0:0]
 		for _, c := range candidates {
-			if rem, ok := p.QuotaLeft(c.account, c.model, now); !ok || rem >= threshold {
+			if rem, ok := c.account.QuotaLeft(); !ok || rem >= threshold {
 				healthy = append(healthy, c)
 			} else {
 				note(c.account.ID, AffinityLowQuota)
@@ -656,9 +576,9 @@ func (p *Pool) pick(scope Scope, requested, tier string, exclude map[int64]bool,
 const HoldWindow = 5 * time.Minute
 
 // Recoverable 报告账号能否在 within 内重新接这个模型的请求：还在号池里、能调度、目录里有这个模型，冷却和代理暂停
-// 在 within 内结束，每周额度没用完，额度不低于避让阈值。并发已满不影响（名额很快会释放）。会话粘性换号后据此
+// 在 within 内结束，额度不低于避让阈值。并发已满不影响（名额很快会释放）。会话粘性换号后据此
 // 决定临时借号（保留原绑定）还是改绑。不在 scope 里的账号（改了分组）不能再用，返回 false。
-func (p *Pool) Recoverable(scope Scope, accountID int64, requested, tier string, within time.Duration) bool {
+func (p *Pool) Recoverable(scope Scope, accountID int64, requested string, within time.Duration) bool {
 	var a *Account
 	for _, x := range p.snapshot() {
 		if x.ID == accountID {
@@ -666,10 +586,10 @@ func (p *Pool) Recoverable(scope Scope, accountID int64, requested, tier string,
 			break
 		}
 	}
-	if a == nil || !scope.Allows(a.Account) || a.ProjectID == "" || a.ProxyDisabled || (p.requireProxy.Load() && a.ProxyURL == "") {
+	if a == nil || !scope.Allows(a.Account) || a.ProxyDisabled || (p.requireProxy.Load() && a.ProxyURL == "") {
 		return false
 	}
-	model, ok := a.resolve(requested, tier)
+	model, ok := a.resolve(requested)
 	if !ok {
 		return false
 	}
@@ -683,11 +603,8 @@ func (p *Pool) Recoverable(scope Scope, accountID int64, requested, tier string,
 	if cd, ok := p.activeCooldownLocked(cooldownKey{accountID, model}, now); ok && cd.until.After(limit) {
 		return false
 	}
-	if l, ok := p.weekly(a, model, now); ok && l.Remaining <= 0 {
-		return false
-	}
 	if threshold := math.Float64frombits(p.lowQuota.Load()); threshold > 0 {
-		if rem, ok := p.QuotaLeft(a, model, now); ok && rem < threshold {
+		if rem, ok := a.QuotaLeft(); ok && rem < threshold {
 			return false
 		}
 	}
@@ -718,42 +635,33 @@ func (p *Pool) InFlightAll() map[int64]int {
 	return maps.Clone(p.inflight)
 }
 
-// Lookup 在 scope 里启用账号的目录里解析请求的模型，返回第一个解析成功的模型信息（ID 是解析后的）。
-func (p *Pool) Lookup(scope Scope, requested, tier string) (antigravity.ModelInfo, bool) {
+// Lookup 在 scope 里启用账号的目录里找请求的模型，返回第一个找到的模型信息。
+func (p *Pool) Lookup(scope Scope, requested string) (kiro.ModelInfo, bool) {
 	for _, a := range p.snapshot() {
 		if !a.known || !scope.Allows(a.Account) {
 			continue
 		}
-		if id, ok := antigravity.ResolveModel(a.hasModel, requested, tier); ok {
-			return a.models[id], true
+		if m, ok := a.models[requested]; ok {
+			return m, true
 		}
 	}
-	return antigravity.ModelInfo{}, false
+	return kiro.ModelInfo{}, false
 }
 
-// Models 返回 scope 里启用账号模型目录的并集，按 ID 排序。同一个模型取第一个账号的条目，对外列出的标记取并集：
-// 任一账号的目录列出它就列出（各账号的目录可能新旧不一，见 antigravity.PublicModels）。
-func (p *Pool) Models(scope Scope) []antigravity.ModelInfo {
-	seen := map[string]antigravity.ModelInfo{}
+// Models 返回 scope 里启用账号模型目录的并集，按 ID 排序。同一个模型取第一个账号的条目。
+func (p *Pool) Models(scope Scope) []kiro.ModelInfo {
+	seen := map[string]kiro.ModelInfo{}
 	for _, a := range p.snapshot() {
 		if !scope.Allows(a.Account) {
 			continue
 		}
 		for id, m := range a.models {
-			old, ok := seen[id]
-			if !ok {
+			if _, ok := seen[id]; !ok {
 				seen[id] = m
-				continue
 			}
-			old.Listed = old.Listed || m.Listed
-			old.WebSearch = old.WebSearch || m.WebSearch
-			if old.Family == "" {
-				old.Family, old.FamilyDisplayName = m.Family, m.FamilyDisplayName
-			}
-			seen[id] = old
 		}
 	}
-	out := make([]antigravity.ModelInfo, 0, len(seen))
+	out := make([]kiro.ModelInfo, 0, len(seen))
 	for _, m := range seen {
 		out = append(out, m)
 	}
@@ -832,11 +740,9 @@ func (p *Pool) RelaxCooldown(ctx context.Context, accountID int64, model string,
 	return true
 }
 
-// ReconcileCooldowns 按当前快照里的额度，提前解除已经恢复的"额度耗尽"冷却：冷却写入后刷新过额度，
-// 该账号这个模型剩余额度大于 0，且冷却剩余不超过 longCooldown；开了每周额度的账号还要每周额度没用完
-// （5 小时额度恢复了、每周额度还是 0 时上游照样回 429）。内存和库都删。返回解除的条数。刷新额度后调用。
+// ReconcileCooldowns 按当前快照里的额度，提前解除已经恢复的"额度耗尽"冷却：冷却写入后查过额度，
+// 该账号的 credit 还有剩余。内存和库都删。返回解除的条数。刷新额度后调用。
 func (p *Pool) ReconcileCooldowns(ctx context.Context) int {
-	now := time.Now()
 	accounts := map[int64]*Account{}
 	for _, a := range p.snapshot() {
 		accounts[a.ID] = a
@@ -844,20 +750,17 @@ func (p *Pool) ReconcileCooldowns(ctx context.Context) int {
 	var cleared []store.Cooldown
 	p.mu.Lock()
 	for key, cd := range p.cooldowns {
-		if cd.reason != string(antigravity.KindQuotaExhausted) || cd.until.Sub(now) > longCooldown {
+		if cd.reason != string(kiro.KindQuotaExhausted) {
 			continue
 		}
 		a := accounts[key.accountID]
 		if a == nil {
 			continue
 		}
-		if !time.UnixMilli(a.ModelsRefreshedAt).After(cd.set) {
-			continue // 额度是冷却之前取的，不能说明已恢复
+		if !time.UnixMilli(a.SubscriptionCheckedAt).After(cd.set) {
+			continue // 额度是冷却之前查的，不能说明已恢复
 		}
-		if l, ok := p.weekly(a, key.model, now); ok && l.Remaining <= 0 {
-			continue
-		}
-		if rem, ok := a.remaining(key.model); ok && rem > 0 {
+		if rem, ok := a.QuotaLeft(); ok && rem > 0 {
 			delete(p.cooldowns, key)
 			cleared = append(cleared, store.Cooldown{AccountID: key.accountID, Model: key.model})
 		}
@@ -961,4 +864,15 @@ func (p *Pool) NoteSuccess(accountID int64, firstByte time.Duration) {
 	if wc := p.warmupCfg(); wc != nil && wc.Successes > 0 && p.success[accountID] < wc.Successes {
 		p.success[accountID]++
 	}
+}
+
+// Label 返回账号在日志、用量详情、告警里的称呼：邮箱，没有时用名称，再没有用打码的 Key。
+func (a *Account) Label() string {
+	switch {
+	case a.Email != "":
+		return a.Email
+	case a.Name != "":
+		return a.Name
+	}
+	return kiro.MaskKey(a.APIKey)
 }

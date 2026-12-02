@@ -219,14 +219,6 @@ function fmtDate(ms: number): string {
           <AlertDescription>{{ view.failed.reason }}，现在运行的是 {{ view.version }}。</AlertDescription>
           <AlertAction><Button size="xs" variant="outline" :disabled="acting || busy" @click="revert">清除</Button></AlertAction>
         </Alert>
-        <Alert v-if="view.antigravity?.outdated">
-          <Info class="text-amber-600 dark:text-amber-400" />
-          <AlertTitle>声明的客户端版本还没跟上官方</AlertTitle>
-          <AlertDescription>
-            官方 Antigravity 已更新到 {{ view.antigravity.latest }}，请求对上游声明的是 {{ view.antigravity.shipped }}。构建表跟进后自动切换，通常不超过一天；设了
-            KIRO2API_UA_BUILDS=off 时需升级程序。
-          </AlertDescription>
-        </Alert>
 
         <!-- 两格摘要，每格固定三行（标签、版本、补充说明），高度一致 -->
         <div class="grid gap-2 sm:grid-cols-2">

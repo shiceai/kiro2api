@@ -2,12 +2,12 @@ package pool
 
 import (
 	"context"
-	"slices"
+	"fmt"
 	"testing"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/antigravity"
 	"github.com/shiceai/kiro2api/internal/cryptox"
+	"github.com/shiceai/kiro2api/internal/kiro"
 	"github.com/shiceai/kiro2api/internal/store"
 )
 
@@ -33,18 +33,18 @@ func newFixture(t *testing.T) *fixture {
 }
 
 // addAccount 入库一个账号；models 为空表示目录未知。
-func (f *fixture) addAccount(email, projectID, status string, models ...string) int64 {
+func (f *fixture) addAccount(email, status string, models ...string) int64 {
 	f.t.Helper()
-	catalog := make([]antigravity.ModelInfo, 0, len(models))
+	catalog := make([]kiro.ModelInfo, 0, len(models))
 	for _, m := range models {
-		catalog = append(catalog, antigravity.ModelInfo{ID: m})
+		catalog = append(catalog, kiro.ModelInfo{ID: m})
 	}
 	a := &store.Account{
-		Email:        email,
-		ProjectID:    projectID,
-		RefreshToken: "rt-" + email,
-		Status:       status,
-		ModelsJSON:   antigravity.MarshalModels(catalog),
+		Email:      email,
+		APIKey:     "ksk_" + email,
+		MachineID:  kiro.MachineID("ksk_" + email),
+		Status:     status,
+		ModelsJSON: kiro.MarshalModels(catalog),
 	}
 	if err := f.store.CreateAccount(context.Background(), f.enc, a); err != nil {
 		f.t.Fatalf("create account: %v", err)
@@ -60,9 +60,9 @@ func (f *fixture) reload() {
 }
 
 // pick 选一次号并立即归还名额，返回账号 ID 和解析出的模型。
-func (f *fixture) pick(model, tier string) (int64, string, error) {
+func (f *fixture) pick(model string) (int64, string, error) {
 	f.t.Helper()
-	lease, err := f.pool.Select(nil, model, tier, nil, 0)
+	lease, err := f.pool.Select(nil, model, nil, 0)
 	if err != nil {
 		return 0, "", err
 	}
@@ -75,7 +75,7 @@ func (f *fixture) selectIDs(model string, n int) map[int64]int {
 	f.t.Helper()
 	got := map[int64]int{}
 	for i := 0; i < n; i++ {
-		id, _, err := f.pick(model, "medium")
+		id, _, err := f.pick(model)
 		if err != nil {
 			f.t.Fatalf("select %s: %v", model, err)
 		}
@@ -88,32 +88,45 @@ func (f *fixture) cooldown(id int64, model string, d time.Duration) {
 	f.pool.Cooldown(context.Background(), id, time.Now().Add(d), "rate_limit", model)
 }
 
-// 并发上限按账号的套餐档次取默认值：免费账号（Starter，含降档的）按 Free，Ultra 按 Ultra，Pro 和还没检查过订阅的按 Pro；
-// 账号单独设了上限时用它。
+// setUsage 写入账号的额度快照（订阅名、已用和总 credit、重置时间），并重新加载。
+func (f *fixture) setUsage(id int64, title string, used, limit float64, reset time.Time) {
+	f.t.Helper()
+	raw := fmt.Sprintf(`{"subscriptionInfo":{"subscriptionTitle":%q},"nextDateReset":%d,
+		"usageBreakdownList":[{"resourceType":"CREDIT","currentUsageWithPrecision":%g,"usageLimitWithPrecision":%g}]}`,
+		title, reset.Unix(), used, limit)
+	if err := f.store.SetAccountSubscription(context.Background(), id, raw); err != nil {
+		f.t.Fatalf("set subscription: %v", err)
+	}
+	f.reload()
+}
+
+// 订阅名归档：FREE 归免费，PRO+、POWER 归高档，其余付费的归 Pro，空的认不出。
+func TestPlanTier(t *testing.T) {
+	for title, want := range map[string]string{"KIRO FREE": TierFree, "KIRO PRO": TierPro, "KIRO PRO+": TierUltra,
+		"KIRO POWER": TierUltra, "Q Developer Pro": TierPro, "": ""} {
+		if got := PlanTier(title); got != want {
+			t.Errorf("%q → %q，想要 %q", title, got, want)
+		}
+	}
+}
+
+// 并发上限按账号的套餐档次取默认值，还没查过额度的按 Pro；账号单独设了上限时用它。
 func TestLimitByTier(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
-	subs := map[string]antigravity.Subscription{
-		"free":  {PaidTier: "Antigravity Starter Quota", PaidTierID: "free-tier"},
-		"down":  {PaidTier: "Antigravity Starter Quota", PaidTierID: "free-tier", DowngradedFrom: "Google AI Pro"},
-		"pro":   {PaidTier: "Google AI Pro", PaidTierID: "g1-pro-tier"},
-		"ultra": {PaidTier: "Google AI Ultra", PaidTierID: "g1-ultra-tier"},
-	}
 	ids := map[string]int64{}
-	for name, s := range subs {
-		ids[name] = f.addAccount(name+"@example.com", "p-"+name, store.StatusEnabled, "m")
-		if err := f.store.SetAccountSubscription(ctx, ids[name], antigravity.MarshalSubscription(s)); err != nil {
-			t.Fatal(err)
-		}
+	for name, title := range map[string]string{"free": "KIRO FREE", "pro": "KIRO PRO", "power": "KIRO POWER"} {
+		ids[name] = f.addAccount(name+"@example.com", store.StatusEnabled, "m")
+		f.setUsage(ids[name], title, 0, 100, time.Now().Add(time.Hour))
 	}
-	ids["unknown"] = f.addAccount("unknown@example.com", "p-unknown", store.StatusEnabled, "m")
+	ids["unknown"] = f.addAccount("unknown@example.com", store.StatusEnabled, "m")
 	f.pool.SetDefaultConcurrency(TierConcurrency{Free: 2, Pro: 6, Ultra: 12})
 	f.reload()
 	limits := map[int64]int{}
 	for _, a := range f.pool.Accounts() {
 		limits[a.ID] = f.pool.Limit(a)
 	}
-	for name, want := range map[string]int{"free": 2, "down": 2, "pro": 6, "ultra": 12, "unknown": 6} {
+	for name, want := range map[string]int{"free": 2, "pro": 6, "power": 12, "unknown": 6} {
 		if got := limits[ids[name]]; got != want {
 			t.Errorf("%s 账号的上限应为 %d，实际 %d", name, want, got)
 		}
@@ -130,28 +143,8 @@ func TestLimitByTier(t *testing.T) {
 	}
 }
 
-// 同一模型的其它档位：带官方分组时按家族（自动分档、监控这类内部变体不算），旧目录按去掉档位后缀的名字；
-// 不分档的、目录里没有的为空。
-func TestSiblings(t *testing.T) {
-	a := NewAccount(&store.Account{ModelsJSON: antigravity.MarshalModels([]antigravity.ModelInfo{
-		{ID: "gemini-4-hydrogen-low", Family: "gemini-4-hydrogen", Listed: true},
-		{ID: "gemini-4-hydrogen-high", Family: "gemini-4-hydrogen", Listed: true},
-		{ID: "gemini-4-hydrogen-xhigh", Family: "gemini-4-hydrogen", Listed: true},
-		{ID: "gemini-4-hydrogen-tiered-high"},
-		{ID: "gemini-4-hydrogen-sonar"},
-		{ID: "gemini-3-flash", Listed: true},
-		{ID: "gemini-2.5-pro-low"},
-		{ID: "gemini-2.5-pro-high"},
-	})})
-	for model, want := range map[string][]string{
-		"gemini-4-hydrogen-low":   {"gemini-4-hydrogen-high", "gemini-4-hydrogen-xhigh"},
-		"gemini-2.5-pro-high":     {"gemini-2.5-pro-low"},
-		"gemini-4-hydrogen-sonar": nil,
-		"gemini-3-flash":          nil,
-		"gemini-9-low":            nil,
-	} {
-		if got := a.Siblings(model); !slices.Equal(got, want) {
-			t.Errorf("%s 的其它档位应为 %v，实际 %v", model, want, got)
-		}
-	}
+// setLeft 把账号剩余 credit 的比例设成 left（总额 100，重置在 10 天后）。
+func (f *fixture) setLeft(id int64, left float64) {
+	f.t.Helper()
+	f.setUsage(id, "KIRO PRO", 100*(1-left), 100, time.Now().Add(240*time.Hour))
 }

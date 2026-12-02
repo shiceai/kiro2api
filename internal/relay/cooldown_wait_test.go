@@ -22,10 +22,10 @@ func (e *env) withCooldownWait(wait, serverErr time.Duration) {
 func TestCooldownWaitRetriesAfterShortCooldown(t *testing.T) {
 	e := newEnv(t, "a")
 	e.withCooldownWait(2*time.Second, 300*time.Millisecond)
-	e.up.script["a"] = []int{500}
+	e.up.Script("a", 500)
 
 	start := time.Now()
-	resp, err := e.relay.Generate(logx.WithRequestID(context.Background(), "r-wait"), Request{Model: "m1", Body: map[string]any{}})
+	resp, err := e.relay.Generate(logx.WithRequestID(context.Background(), "r-wait"), Request{Messages: messages("m1")})
 	if err != nil {
 		t.Fatalf("等冷却后应成功，实际 %v", err)
 	}
@@ -33,7 +33,7 @@ func TestCooldownWaitRetriesAfterShortCooldown(t *testing.T) {
 	if elapsed := time.Since(start); elapsed < 300*time.Millisecond || elapsed > 2*time.Second {
 		t.Fatalf("应等约 300ms 再试，实际 %v", elapsed)
 	}
-	if _, gen := e.up.calls("a"); gen != 2 {
+	if gen := e.gen("a"); gen != 2 {
 		t.Fatalf("a 应被调用 2 次（失败一次、等完再试一次），实际 %d", gen)
 	}
 	rec, d := e.usageByRequest("r-wait")
@@ -47,7 +47,7 @@ func TestCooldownWaitRetriesAfterShortCooldown(t *testing.T) {
 func TestCooldownWaitSkipsLongCooldown(t *testing.T) {
 	e := newEnv(t, "a")
 	e.withCooldownWait(time.Second, 3*time.Second)
-	e.up.script["a"] = []int{500}
+	e.up.Script("a", 500)
 
 	start := time.Now()
 	_, _, _, err := e.generate("m1", false)
@@ -86,7 +86,7 @@ func TestCooldownWaitCanceled(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	_, err := e.relay.Generate(ctx, Request{Model: "m1", Body: map[string]any{}})
+	_, err := e.relay.Generate(ctx, Request{Messages: messages("m1")})
 	if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > time.Second {
 		t.Fatalf("取消后应立即结束，实际 %v（用了 %v）", err, time.Since(start))
 	}
@@ -96,12 +96,12 @@ func TestCooldownWaitCanceled(t *testing.T) {
 func TestCooldownWaitBoundedByMaxAttempts(t *testing.T) {
 	e := newEnv(t, "a")
 	e.withCooldownWait(5*time.Second, 100*time.Millisecond)
-	e.up.script["a"] = []int{500, 500, 500, 500, 500}
+	e.up.Script("a", 500, 500, 500, 500, 500)
 
 	if _, _, _, err := e.generate("m1", false); err == nil {
 		t.Fatal("一直 5xx 应失败")
 	}
-	if _, gen := e.up.calls("a"); gen != e.relay.Policy().MaxAttempts {
+	if gen := e.gen("a"); gen != e.relay.Policy().MaxAttempts {
 		t.Fatalf("应只尝试 %d 次，实际 %d", e.relay.Policy().MaxAttempts, gen)
 	}
 }

@@ -42,11 +42,10 @@ func (s *Service) pricesView(ctx context.Context) (*pricesView, error) {
 	book := s.prices.Book()
 	rows := map[string]*priceRow{}
 	for _, m := range s.relay.Models(nil) {
-		family := pricing.Family(m.ID)
-		row := rows[family]
+		row := rows[m.ID]
 		if row == nil {
-			row = &priceRow{Model: family}
-			rows[family] = row
+			row = &priceRow{Model: m.ID}
+			rows[m.ID] = row
 		}
 		row.IDs = append(row.IDs, m.ID)
 	}

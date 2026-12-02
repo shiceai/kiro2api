@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/antigravity"
+	"github.com/shiceai/kiro2api/internal/kiro"
 	"github.com/shiceai/kiro2api/internal/pool"
 )
 
@@ -16,38 +16,32 @@ func TestDecide(t *testing.T) {
 	p := DefaultPolicy()
 	cases := []struct {
 		name string
-		err  antigravity.UpstreamError
+		err  kiro.UpstreamError
 		want decision
 	}{
-		{"条款封禁：停用，不换号", antigravity.UpstreamError{Kind: antigravity.KindTOSViolation},
-			decision{action: actionReturn, disable: ReasonTOSViolation}},
-		{"需要验证：冷却，不换号", antigravity.UpstreamError{Kind: antigravity.KindValidationRequired},
-			decision{action: actionReturn, cooldown: p.ValidationCooldown}},
-		{"无权使用模型：冷却，不换号", antigravity.UpstreamError{Kind: antigravity.KindModelForbidden},
-			decision{action: actionReturn, cooldown: p.ModelForbiddenCooldown}},
-		{"原因不明的 403：不动账号，不换号", antigravity.UpstreamError{Kind: antigravity.KindForbidden},
-			decision{action: actionReturn}},
-		{"出口地区不受支持：停用，换号", antigravity.UpstreamError{Kind: antigravity.KindLocationUnsupported},
-			decision{action: actionRetry, disable: ReasonLocationUnsupported}},
-		{"额度耗尽带恢复时间：冷却到恢复，换号", antigravity.UpstreamError{Kind: antigravity.KindQuotaExhausted, ResetAt: now.Add(6 * time.Hour)},
-			decision{action: actionRetry, cooldown: 6 * time.Hour}},
-		{"恢复时间离谱：封顶 8 天", antigravity.UpstreamError{Kind: antigravity.KindQuotaExhausted, ResetAt: now.Add(30 * 24 * time.Hour)},
-			decision{action: actionRetry, cooldown: maxResetCooldown}},
-		{"恢复时间不足 1 秒：按 1 秒", antigravity.UpstreamError{Kind: antigravity.KindRateLimit, ResetAt: now.Add(100 * time.Millisecond)},
-			decision{action: actionRetry, cooldown: time.Second}},
-		{"瞬时限流不带时间：连续退避，换号", antigravity.UpstreamError{Kind: antigravity.KindRateLimit},
-			decision{action: actionRetry, backoff: true}},
-		{"额度耗尽不带时间：也按连续退避", antigravity.UpstreamError{Kind: antigravity.KindQuotaExhausted},
-			decision{action: actionRetry, backoff: true}},
-		{"容量不足：短暂退避，换号", antigravity.UpstreamError{Kind: antigravity.KindModelCapacity},
-			decision{action: actionRetry, cooldown: capacityCooldown}},
-		{"5xx：休息，换号", antigravity.UpstreamError{Kind: antigravity.KindServerError},
-			decision{action: actionRetry, cooldown: p.ServerErrorCooldown}},
-		{"刷新后仍 401：换号，不冷却", antigravity.UpstreamError{Kind: antigravity.KindUnauthorized},
+		{"账号被停用：停用，不换号", kiro.UpstreamError{Kind: kiro.KindTOSViolation},
+			decision{action: actionReturn, disable: ReasonSuspended}},
+		{"Key 无效：停用，换号", kiro.UpstreamError{Kind: kiro.KindUnauthorized},
+			decision{action: actionRetry, disable: ReasonInvalidKey}},
+		{"版本太旧：换号，不冷却", kiro.UpstreamError{Kind: kiro.KindVersionUnsupported},
 			decision{action: actionRetry}},
-		{"上游找不到模型：换号，刷新目录，不冷却", antigravity.UpstreamError{Kind: antigravity.KindNotFound},
-			decision{action: actionRetry, refreshCatalog: true}},
-		{"请求本身的错误：原样返回", antigravity.UpstreamError{Kind: antigravity.KindClientError},
+		{"原因不明的 403：不动账号，不换号", kiro.UpstreamError{Kind: kiro.KindForbidden},
+			decision{action: actionReturn}},
+		{"额度耗尽带恢复时间：冷却到恢复，换号", kiro.UpstreamError{Kind: kiro.KindQuotaExhausted, ResetAt: now.Add(6 * time.Hour)},
+			decision{action: actionRetry, cooldown: 6 * time.Hour}},
+		{"恢复时间离谱：封顶", kiro.UpstreamError{Kind: kiro.KindQuotaExhausted, ResetAt: now.Add(90 * 24 * time.Hour)},
+			decision{action: actionRetry, cooldown: maxResetCooldown}},
+		{"额度耗尽不带时间：先冷却 quotaCooldown", kiro.UpstreamError{Kind: kiro.KindQuotaExhausted},
+			decision{action: actionRetry, cooldown: quotaCooldown}},
+		{"恢复时间不足 1 秒：按 1 秒", kiro.UpstreamError{Kind: kiro.KindRateLimit, ResetAt: now.Add(100 * time.Millisecond)},
+			decision{action: actionRetry, cooldown: time.Second}},
+		{"限流不带时间：连续退避，换号", kiro.UpstreamError{Kind: kiro.KindRateLimit},
+			decision{action: actionRetry, backoff: true}},
+		{"容量不足：短暂退避，换号", kiro.UpstreamError{Kind: kiro.KindModelCapacity},
+			decision{action: actionRetry, cooldown: capacityCooldown}},
+		{"5xx：休息，换号", kiro.UpstreamError{Kind: kiro.KindServerError},
+			decision{action: actionRetry, cooldown: p.ServerErrorCooldown}},
+		{"请求本身的错误：原样返回", kiro.UpstreamError{Kind: kiro.KindClientError},
 			decision{action: actionReturn}},
 	}
 	for _, tc := range cases {
@@ -60,7 +54,7 @@ func TestDecide(t *testing.T) {
 
 	// 5xx 休息时间设成 0：不冷却。
 	p.ServerErrorCooldown = 0
-	if got := decide(antigravity.UpstreamError{Kind: antigravity.KindServerError}, p, now); got.cooldown != 0 || got.action != actionRetry {
+	if got := decide(kiro.UpstreamError{Kind: kiro.KindServerError}, p, now); got.cooldown != 0 || got.action != actionRetry {
 		t.Fatalf("5xx 休息为 0 时不应冷却：%+v", got)
 	}
 }
@@ -78,18 +72,18 @@ func TestRateLimitBackoff(t *testing.T) {
 func TestErrFromUpstream(t *testing.T) {
 	cases := []struct {
 		name         string
-		err          antigravity.UpstreamError
+		err          kiro.UpstreamError
 		status       int
 		code, msgHas string
 	}{
 		{"403 改写成 503，不带上游说明",
-			antigravity.UpstreamError{Status: 403, Kind: antigravity.KindTOSViolation, Message: "disabled for violation of Terms of Service"},
+			kiro.UpstreamError{Status: 403, Kind: kiro.KindTOSViolation, Message: "Your account is suspended. Terms"},
 			503, "UNAVAILABLE", "temporarily unavailable"},
 		{"400 保留状态和说明",
-			antigravity.UpstreamError{Status: 400, Kind: antigravity.KindClientError, Code: "INVALID_ARGUMENT", Message: "contents is required"},
-			400, "INVALID_ARGUMENT", "contents is required"},
-		{"404 没有 status 时补上",
-			antigravity.UpstreamError{Status: 404, Kind: antigravity.KindNotFound},
+			kiro.UpstreamError{Status: 400, Kind: kiro.KindClientError, Message: "Improperly formed request."},
+			400, "INVALID_ARGUMENT", "Improperly formed request."},
+		{"404 没有说明时补上",
+			kiro.UpstreamError{Status: 404, Kind: kiro.KindClientError},
 			404, "NOT_FOUND", "Not Found"},
 	}
 	for _, tc := range cases {
@@ -106,8 +100,8 @@ func TestErrFromUpstream(t *testing.T) {
 }
 
 func TestExhaustedError(t *testing.T) {
-	rateLimited := &failure{kind: antigravity.KindRateLimit, err: errors.New("429"), cooldown: 90 * time.Second}
-	serverError := &failure{kind: antigravity.KindServerError, err: errors.New("500")}
+	rateLimited := &failure{kind: kiro.KindRateLimit, err: errors.New("429"), cooldown: 90 * time.Second}
+	serverError := &failure{kind: kiro.KindServerError, err: errors.New("500")}
 	cases := []struct {
 		name       string
 		poolErr    error

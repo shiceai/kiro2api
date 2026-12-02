@@ -7,8 +7,6 @@ import (
 	"net/http"
 	"strings"
 	"sync"
-
-	"github.com/shiceai/kiro2api/internal/antigravity"
 )
 
 // 对外模型列表里隐藏的模型：下游获取模型列表（Gemini、Anthropic、OpenAI 三种格式，见 listModels）时不列出匹配的模型，
@@ -96,10 +94,10 @@ func (s *Service) adminGetModelList(w http.ResponseWriter, r *http.Request) {
 		adminError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	listed := antigravity.PublicModels(s.relay.Models(nil))
+	listed := s.relay.Models(nil)
 	models := make([]publicModelView, 0, len(listed))
 	for _, m := range listed {
-		name := m.DisplayName
+		name := m.Name
 		if name == "" {
 			name = m.ID
 		}

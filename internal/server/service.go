@@ -1,4 +1,4 @@
-// Package server 组装 HTTP 路由、鉴权中间件、Gemini 入站代理与管理端接口。
+// Package server 组装 HTTP 路由、鉴权中间件、Anthropic Messages 入站与管理端接口。
 package server
 
 import (
@@ -10,9 +10,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/shiceai/kiro2api/internal/antigravity"
 	"github.com/shiceai/kiro2api/internal/config"
 	"github.com/shiceai/kiro2api/internal/cryptox"
+	"github.com/shiceai/kiro2api/internal/kiro"
 	"github.com/shiceai/kiro2api/internal/notify"
 	"github.com/shiceai/kiro2api/internal/ops"
 	"github.com/shiceai/kiro2api/internal/pricing"
@@ -26,7 +26,7 @@ type Service struct {
 	cfg    config.Config
 	store  *store.Store
 	enc    *cryptox.Cipher
-	client *antigravity.Client
+	client *kiro.Client
 	relay  *relay.Relay
 	prices *pricing.Service
 	keys   *apiKeyCache
@@ -39,24 +39,15 @@ type Service struct {
 	build buildInfo
 	// upgrade 查新版本、执行在线升级（见 system.go）。
 	upgrade *upgrade.Manager
-	// notifier 把账号被封、令牌失效、没号可用等事件发到管理端配置的通知渠道（见 notify.go）。
+	// notifier 把账号被封、Key 失效、没号可用等事件发到管理端配置的通知渠道（见 notify.go）。
 	notifier *notify.Dispatcher
 	// aliases 是生效的模型别名规则（见 modelalias.go），零值可用。
 	aliases modelAliases
 	// hidden 是对外模型列表里隐藏的模型（见 modellist.go），零值可用。
 	hidden hiddenModels
-	// clientSystemAsUser 为真时把 Anthropic、Responses 入站客户端的 system 降为用户消息（见 anthropic_compat.go），默认开。
-	clientSystemAsUser atomic.Bool
-	// webSearch 为真时单独的联网搜索请求交给上游的搜索模型（见 anthropic_websearch.go），请求处理设置里的开关，默认开。
-	webSearch atomic.Bool
-	// oauth 是进行中的 Google 登录会话，零值可用。
-	oauth oauthSessions
-	// hubVersion 记官方 Antigravity 客户端的最新版本，后台定时查官方更新清单（见 hubversion.go），
-	// 落后于内置 UA 版本时在管理端提示；只在后台 goroutine 里写，systemView 读。
-	hubVersionMu sync.Mutex
-	hubVersion   string
-	hubVersionAt time.Time
-	// bgStop、bg 控制服务自己的后台任务：代理定时测试（egress.go）、用量记录清理（retention.go）、官方版本检查（hubversion.go）。
+	// kiroVersion 记最近一次取到官方 Kiro 版本号的时间（见 kiroversion.go）。
+	kiroVersion kiroVersionState
+	// bgStop、bg 控制服务自己的后台任务：代理定时测试（egress.go）、用量记录清理（retention.go）、Kiro 版本号（kiroversion.go）。
 	bgStop   chan struct{}
 	bg       sync.WaitGroup
 	stopOnce sync.Once
@@ -101,11 +92,10 @@ func NewService(ctx context.Context, cfg config.Config, st *store.Store, enc *cr
 	if err != nil {
 		return nil, err
 	}
-	client := antigravity.NewClient(antigravity.Options{
-		TokenURL:      cfg.TokenURL,
-		UserInfoURL:   cfg.UserInfoURL,
-		UserAgent:     cfg.UserAgent,
-		UpstreamBases: cfg.UpstreamBases,
+	client := kiro.NewClient(kiro.Options{
+		RuntimeBase:    cfg.RuntimeBase,
+		ManagementBase: cfg.ManagementBase,
+		VersionURL:     cfg.VersionURL,
 	})
 	svc = &Service{
 		cfg:      cfg,
@@ -133,7 +123,7 @@ func NewService(ctx context.Context, cfg config.Config, st *store.Store, enc *cr
 	svc.relay.SetUsageHook(func(rec *store.UsageRecord) { svc.keys.AddTokens(rec.APIKeyID, rec.TotalTokens) })
 	// 用量记录按记录时的模型价格算费用。
 	svc.relay.SetPricing(svc.prices)
-	// 账号被封、令牌失效、没号可用、号池暂停等发告警通知。
+	// 账号被封、Key 失效、没号可用、号池暂停等发告警通知。
 	svc.relay.SetEventHandler(svc.onRelayEvent)
 	if err := svc.prices.Load(ctx); err != nil {
 		return nil, err
@@ -150,19 +140,7 @@ func NewService(ctx context.Context, cfg config.Config, st *store.Store, enc *cr
 	if err := svc.keys.Reload(ctx); err != nil {
 		return nil, err
 	}
-	if err := svc.loadSettings(ctx); err != nil {
-		return nil, err
-	}
 	if err := svc.loadScheduling(ctx); err != nil {
-		return nil, err
-	}
-	if err := svc.loadClientFilter(ctx); err != nil {
-		return nil, err
-	}
-	if err := svc.loadSystemPrompt(ctx); err != nil {
-		return nil, err
-	}
-	if err := svc.loadRequestHandling(ctx); err != nil {
 		return nil, err
 	}
 	if err := svc.loadWarmup(ctx); err != nil {
@@ -171,34 +149,39 @@ func NewService(ctx context.Context, cfg config.Config, st *store.Store, enc *cr
 	if err := svc.loadRequestCapture(ctx); err != nil {
 		return nil, err
 	}
-	if err := svc.loadContextBlock(ctx); err != nil {
-		return nil, err
-	}
 	if err := svc.loadModelAliases(ctx); err != nil {
 		return nil, err
 	}
 	if err := svc.loadModelList(ctx); err != nil {
 		return nil, err
 	}
-	if err := svc.loadAnthropicCompat(ctx); err != nil {
-		return nil, err
-	}
 	if err := svc.loadNotify(ctx); err != nil {
 		return nil, err
 	}
 	svc.startOps(ctx)
+	if cfg.VersionCheck {
+		// 先取一次官方最新版本号再开始服务，取不到用内置的（后台会再取）。
+		vctx, cancel := context.WithTimeout(ctx, kiroVersionFetchTimeout)
+		if v, err := svc.relay.RefreshVersion(vctx); err != nil {
+			slog.Warn("启动时取 Kiro 最新版本号失败，先用内置版本号", "version", client.Version(), "err", err)
+		} else {
+			svc.kiroVersion.checkedAt = time.Now()
+			slog.Info("Kiro 版本号", "version", v)
+		}
+		cancel()
+	}
 	svc.relay.StartQuotaRefresh(svc.tasks.Get(taskQuotaRefresh))
 	if cfg.PriceSync {
 		svc.prices.Start()
 	}
 	svc.startEgressChecks()
 	svc.startUsagePurge()
-	svc.startHubVersionCheck()
+	svc.startKiroVersionCheck()
 	svc.upgrade.Start()
 	return svc, nil
 }
 
-// Close 释放服务持有的后台资源：停止后台额度刷新、价格同步、代理测试、用量清理和新版本检查，等密钥最近使用时间写完，
+// Close 释放服务持有的后台资源：停止后台额度刷新、价格同步、代理测试、用量清理、版本检查，等密钥最近使用时间写完，
 // 写完排队的用量记录。
 // 应在 HTTP 服务停止后调用。
 func (s *Service) Close(ctx context.Context) error {
@@ -244,35 +227,40 @@ func reloadSnapshot(ctx context.Context, name string, reload func(context.Contex
 	}
 }
 
-// syncAccount 同步一个账号并回写身份、项目、模型目录。
-func (s *Service) syncAccount(ctx context.Context, a *store.Account) (string, error) {
-	res, err := s.client.Sync(ctx, relay.Credential(a))
+// fetchAccountInfo 查账号的额度（订阅、credit、邮箱，确认能用的区域）和模型目录，填进 a（不落库）。
+// 目录为空时保留旧目录（空目录会让账号变成"放行任何模型"）。请求经账号绑定的代理（a.ProxyURL）出网。
+func (s *Service) fetchAccountInfo(ctx context.Context, a *store.Account) error {
+	cred := kiro.Credential{APIKey: a.APIKey, MachineID: a.MachineID, Region: a.Region}
+	u, err := s.client.UsageLimits(ctx, a.ProxyURL, cred)
 	if err != nil {
-		return "", err
+		return err
 	}
-	cred := res.Credential
-	a.Email = cred.Email
-	a.Name = cred.Name
-	a.ProjectID = cred.ProjectID
-	a.RefreshToken = cred.RefreshToken
-	a.ClientID = cred.ClientID
-	a.ClientSecret = cred.ClientSecret
-	a.Scope = cred.Scope
-	a.UserAgent = cred.UserAgent
-	a.ModelsJSON = antigravity.MarshalModels(res.Models)
-	a.SubscriptionJSON = antigravity.MarshalSubscription(antigravity.CarrySubscription(antigravity.UnmarshalSubscription(a.SubscriptionJSON), res.Subscription))
+	if u.Region != "" {
+		a.Region, cred.Region = u.Region, u.Region
+	}
+	models, err := s.client.ListModels(ctx, a.ProxyURL, cred)
+	if err != nil {
+		return err
+	}
+	if email := u.Email(); email != "" {
+		a.Email = email
+	}
+	if len(models) > 0 {
+		a.ModelsJSON = kiro.MarshalModels(models)
+	}
+	a.SubscriptionJSON = kiro.MarshalUsageLimits(u)
 	a.SyncedAt = time.Now().UnixMilli()
-	if err := s.store.UpdateAccountSync(ctx, s.enc, a); err != nil {
-		return "", err
+	return nil
+}
+
+// syncAccount 同步一个账号（见 fetchAccountInfo），回写后刷新号池。
+func (s *Service) syncAccount(ctx context.Context, a *store.Account) error {
+	if err := s.fetchAccountInfo(ctx, a); err != nil {
+		return err
 	}
-	// refresh token 可能已轮换，清掉缓存的 access token，下次请求用新凭据刷新。
-	s.relay.InvalidateToken(a.ID)
-	// 开了每周额度的账号顺带拉一次分组额度，失败不影响同步结果。
-	if s.relay.SyncQuotaSummary(ctx, a) {
-		if fresh, err := s.store.GetAccount(ctx, s.enc, a.ID); err == nil {
-			*a = *fresh
-		}
+	if err := s.store.UpdateAccountSync(ctx, a); err != nil {
+		return err
 	}
 	s.reloadAccounts(ctx)
-	return res.Warning, nil
+	return nil
 }

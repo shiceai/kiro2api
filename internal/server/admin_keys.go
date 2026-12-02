@@ -225,19 +225,15 @@ func (s *Service) adminKeyStats(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"models": models})
 }
 
-// adminModelNames 返回号池里能请求的模型名（Key 的允许模型联想用）：各账号目录里的模型 ID 和家族名，排好序。
+// adminModelNames 返回号池里能请求的模型名（Key 的允许模型联想用）：各账号目录里的模型 ID，排好序。
+// families 恒为空数组（保留字段）。
 func (s *Service) adminModelNames(w http.ResponseWriter, _ *http.Request) {
 	models := []string{}
 	for _, m := range s.relay.Models(nil) {
 		models = append(models, m.ID)
 	}
-	families := []string{}
-	for f := range s.relay.Families() {
-		families = append(families, f)
-	}
 	sort.Strings(models)
-	sort.Strings(families)
-	writeJSON(w, http.StatusOK, map[string]any{"models": models, "families": families})
+	writeJSON(w, http.StatusOK, map[string]any{"models": models, "families": []string{}})
 }
 
 func (s *Service) adminSetKeyStatus(status string) http.HandlerFunc {
