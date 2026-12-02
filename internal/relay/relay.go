@@ -832,6 +832,10 @@ func (r *Relay) recordUsage(resp *Response) {
 	}
 	if usage != nil {
 		fillUsage(rec, usage)
+		// 上游原始的计量（上下文占用百分比、credit）是缓存计量校准要用的数据，进调试日志。
+		slog.DebugContext(logx.WithRequestID(context.Background(), resp.requestID), "上游计量",
+			"model", c.lease.Model, "context_percent", usage.ContextPercent, "credits", usage.Credits, "estimated", usage.Estimated,
+			"input", usage.InputTokens, "output", usage.OutputTokens)
 	}
 	cost := r.cost(rec)
 	if cost != nil {
