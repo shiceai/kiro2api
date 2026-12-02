@@ -54,7 +54,8 @@ const (
 	TierUltra = "ultra" // Pro+、Power 等更高的档
 )
 
-// PlanTier 把 Kiro 的订阅名（如 KIRO FREE、KIRO PRO、KIRO PRO+、KIRO POWER）归到档次；认不出（还没查过额度等）时为空。
+// PlanTier 把 Kiro 的订阅名（如 KIRO FREE、KIRO PRO、KIRO PRO+、KIRO PRO MAX、KIRO POWER）归到档次；认不出
+// （还没查过额度等）时为空。PRO MAX 是实测见到的（每月 5000 credit，介于 PRO+ 和 POWER 之间）。
 func PlanTier(title string) string {
 	t := strings.ToUpper(title)
 	switch {
@@ -62,7 +63,7 @@ func PlanTier(title string) string {
 		return ""
 	case strings.Contains(t, "FREE"):
 		return TierFree
-	case strings.Contains(t, "PRO+"), strings.Contains(t, "PRO PLUS"), strings.Contains(t, "POWER"):
+	case strings.Contains(t, "PRO+"), strings.Contains(t, "PRO PLUS"), strings.Contains(t, "MAX"), strings.Contains(t, "POWER"):
 		return TierUltra
 	}
 	return TierPro

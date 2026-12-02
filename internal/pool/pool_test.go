@@ -100,10 +100,10 @@ func (f *fixture) setUsage(id int64, title string, used, limit float64, reset ti
 	f.reload()
 }
 
-// 订阅名归档：FREE 归免费，PRO+、POWER 归高档，其余付费的归 Pro，空的认不出。
+// 订阅名归档：FREE 归免费，PRO+、PRO MAX、POWER 归高档，其余付费的归 Pro，空的认不出。
 func TestPlanTier(t *testing.T) {
 	for title, want := range map[string]string{"KIRO FREE": TierFree, "KIRO PRO": TierPro, "KIRO PRO+": TierUltra,
-		"KIRO POWER": TierUltra, "Q Developer Pro": TierPro, "": ""} {
+		"KIRO PRO MAX": TierUltra, "KIRO POWER": TierUltra, "Q Developer Pro": TierPro, "": ""} {
 		if got := PlanTier(title); got != want {
 			t.Errorf("%q → %q，想要 %q", title, got, want)
 		}
