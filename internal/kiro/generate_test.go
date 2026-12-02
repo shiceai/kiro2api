@@ -186,10 +186,10 @@ func TestGenerateNonStream(t *testing.T) {
 	raw, _ := io.ReadAll(resp.Body)
 	m := gjson.ParseBytes(raw)
 	if m.Get("type").String() != "message" || m.Get("content.#").Int() != 1 || m.Get("content.0.text").String() != "hmm. Answer." ||
-		m.Get("stop_reason").String() != "max_tokens" || m.Get("usage.input_tokens").Int() != 25000 {
-		t.Fatalf("消息：%s", raw)
+		m.Get("stop_reason").String() != "max_tokens" || m.Get("usage.input_tokens").Int()+m.Get("usage.output_tokens").Int() != 25000 {
+		t.Fatalf("消息（上下文占用含输出，输入 = 2.5%% × 1M − 输出）：%s", raw)
 	}
-	if resp.Usage == nil || !resp.Usage.Estimated || resp.Usage.Credits != 0.5 || resp.Usage.OutputTokens <= 0 {
+	if resp.Usage == nil || !resp.Usage.Estimated || resp.Usage.Credits != 0.5 || resp.Usage.OutputTokens <= 0 || resp.Usage.ContextPercent != 2.5 {
 		t.Fatalf("用量：%+v", resp.Usage)
 	}
 }

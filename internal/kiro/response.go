@@ -27,6 +27,9 @@ type Usage struct {
 	Estimated bool
 	// Credits 是上游计量的消耗（meteringEvent 累加），Kiro 真实的计费口径。
 	Credits float64
+	// ContextPercent 是 contextUsageEvent 的原始百分比：生成结束后整段上下文（Kiro 注入的系统提示、本轮输入和输出）
+	// 占模型窗口的比例；没收到时为 0。
+	ContextPercent float64
 }
 
 // block 是一个输出内容块。
@@ -55,6 +58,7 @@ type assembler struct {
 	stop     string // 已确定的结束原因（refusal、max_tokens 等）
 	native   string // metadataEvent.stopReason
 	tokens   *tokenUsage
+	ctxPct   float64
 	ctxInput int
 	ctxFull  bool
 	credits  float64
@@ -153,6 +157,7 @@ func (a *assembler) handle(f frame) bool {
 			if window <= 0 {
 				window = 200_000
 			}
+			a.ctxPct = e.Percentage
 			a.ctxInput = int(e.Percentage * float64(window) / 100)
 			a.ctxFull = e.Percentage >= 100
 		}
@@ -322,7 +327,7 @@ func (a *assembler) stopReason() string {
 }
 
 func (a *assembler) usage() Usage {
-	u := Usage{Credits: a.credits}
+	u := Usage{Credits: a.credits, ContextPercent: a.ctxPct}
 	if t := a.tokens; t != nil {
 		u.InputTokens = max(t.UncachedInputTokens, 0)
 		u.OutputTokens = max(t.OutputTokens, 0)
@@ -331,16 +336,18 @@ func (a *assembler) usage() Usage {
 		return u
 	}
 	u.Estimated = true
-	u.InputTokens = int64(a.req.InputEstimate)
-	if a.ctxInput > 0 {
-		u.InputTokens = int64(a.ctxInput)
-	}
 	var out strings.Builder
 	for _, b := range a.blocks {
 		out.WriteString(b.text.String())
 		out.WriteString(b.input.String())
 	}
 	u.OutputTokens = int64(estimateTokens(out.String()))
+	u.InputTokens = int64(a.req.InputEstimate)
+	if a.ctxInput > 0 {
+		// 上下文占用含本轮输出，扣掉才是输入，否则输出算了两遍（2026-12-02 实测：输出变长时
+		// 占用涨的量和输出相当，和模型窗口大小无关）。
+		u.InputTokens = max(int64(a.ctxInput)-u.OutputTokens, 0)
+	}
 	return u
 }
 
