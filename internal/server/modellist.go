@@ -1,0 +1,120 @@
+package server
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"strings"
+	"sync"
+
+	"github.com/shiceai/agy2api/internal/antigravity"
+)
+
+// 对外模型列表里隐藏的模型：下游获取模型列表（Gemini、Anthropic、OpenAI 三种格式，见 listModels）时不列出匹配的模型，
+// 按名字照样能调用，按名字查单个模型也照样返回。规则每行一条：完整的模型名（家族名，或 Key 只允许某些档位时列出的
+// 档位名）只隐藏这一个，带 * 的按通配匹配（如 claude-*，以后上游新加的同类模型也一起隐藏），# 开头是注释，不分大小写。
+
+// modelListView 是模型列表设置的读写形态。Hidden 是隐藏规则的文本。
+type modelListView struct {
+	Hidden string `json:"hidden"`
+}
+
+// modelListSetting 存在 settings 的 model_list 键，默认不隐藏任何模型。
+var modelListSetting = jsonSetting[modelListView]{
+	key:      "model_list",
+	name:     "模型列表设置",
+	limit:    1 << 16,
+	defaults: func() modelListView { return modelListView{} },
+	validate: func(v modelListView) error {
+		_, err := parseHiddenRules(v.Hidden)
+		return err
+	},
+}
+
+// parseHiddenRules 解析隐藏规则文本，返回小写的模式；一行里有空白时报出第几行。
+func parseHiddenRules(text string) ([]string, error) {
+	var out []string
+	for i, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if strings.ContainsAny(line, " \t") {
+			return nil, fmt.Errorf("第 %d 行不能有空格：每行写一个模型名或通配规则", i+1)
+		}
+		out = append(out, strings.ToLower(line))
+	}
+	return out, nil
+}
+
+// hiddenModels 是内存里生效的隐藏规则，下游获取模型列表时只读它，不读库。
+type hiddenModels struct {
+	mu       sync.RWMutex
+	patterns []string
+}
+
+func (h *hiddenModels) set(patterns []string) {
+	h.mu.Lock()
+	h.patterns = patterns
+	h.mu.Unlock()
+}
+
+// hides 报告模型名是否被某条规则隐藏（不分大小写）。
+func (h *hiddenModels) hides(model string) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	model = strings.ToLower(model)
+	for _, p := range h.patterns {
+		if globMatch(p, model) {
+			return true
+		}
+	}
+	return false
+}
+
+// loadModelList 启动时从库加载模型列表设置并生效。
+func (s *Service) loadModelList(ctx context.Context) error {
+	v, err := modelListSetting.load(ctx, s.store)
+	if err != nil {
+		return err
+	}
+	patterns, _ := parseHiddenRules(v.Hidden) // 已校验过
+	s.hidden.set(patterns)
+	return nil
+}
+
+// publicModelView 是号池对外列出的一个模型（不管隐藏规则），管理端按它预览、点选要隐藏的模型。
+type publicModelView struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+func (s *Service) adminGetModelList(w http.ResponseWriter, r *http.Request) {
+	v, err := modelListSetting.load(r.Context(), s.store)
+	if err != nil {
+		adminError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	listed := antigravity.PublicModels(s.relay.Models(nil))
+	models := make([]publicModelView, 0, len(listed))
+	for _, m := range listed {
+		name := m.DisplayName
+		if name == "" {
+			name = m.ID
+		}
+		models = append(models, publicModelView{ID: m.ID, Name: name})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"settings": v, "models": models})
+}
+
+func (s *Service) adminUpdateModelList(w http.ResponseWriter, r *http.Request) {
+	v, ok := modelListSetting.update(w, r, s.store, modelListSetting.defaults())
+	if !ok {
+		return
+	}
+	patterns, _ := parseHiddenRules(v.Hidden)
+	s.hidden.set(patterns)
+	slog.InfoContext(r.Context(), "已修改模型列表设置", "hidden_rules", len(patterns))
+	s.adminGetModelList(w, r)
+}
