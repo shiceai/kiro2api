@@ -14,8 +14,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/shiceai/agy2api/internal/ops"
-	"github.com/shiceai/agy2api/internal/store"
+	"github.com/shiceai/kiro2api/internal/ops"
+	"github.com/shiceai/kiro2api/internal/store"
 )
 
 const (
@@ -274,7 +274,7 @@ func (s *Service) fetch(ctx context.Context, src source) ([]Entry, []Skip, error
 	}
 	// Google 按这个请求头返回 Markdown；Anthropic 的地址本身就是 .md。
 	req.Header.Set("Accept", "text/markdown")
-	req.Header.Set("User-Agent", "agy2api")
+	req.Header.Set("User-Agent", "kiro2api")
 	resp, err := s.client.Do(req)
 	if err != nil {
 		return nil, nil, fmt.Errorf("读取价格页失败：%w", err)

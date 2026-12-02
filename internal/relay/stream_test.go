@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shiceai/agy2api/internal/antigravity"
-	"github.com/shiceai/agy2api/internal/logx"
+	"github.com/shiceai/kiro2api/internal/antigravity"
+	"github.com/shiceai/kiro2api/internal/logx"
 )
 
 // 流式中途上游不再发数据：超过空闲超时就断开，读响应体得到 ErrStreamIdle，已收到的内容保留；

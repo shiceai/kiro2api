@@ -40,7 +40,7 @@ const ranges: { value: RangeKey; label: string; ms?: number }[] = [
   { value: '30d', label: '30 天', ms: 30 * 86400_000 },
 ]
 // 每页条数：见 lib/pagination，记在浏览器本地。
-const pageSize = usePageSize('agy2api_usage_page_size')
+const pageSize = usePageSize('kiro2api_usage_page_size')
 
 // 宽屏表格的列；顺序和显示与否由用户在"显示列"里设置，存在浏览器本地。
 // 默认顺序：先看调用本身（时间、状态、模型、推理强度），再看结果（Token、耗时、速率），最后是来源和标识。
@@ -68,7 +68,7 @@ const rightAligned = new Set(['token', 'cost', 'latency', 'rate'])
 // 状态、推理强度是窄徽章，表头比内容宽，居中。
 const centered = new Set(['status', 'reasoning'])
 // v3：调整默认列顺序、IP 和客户端默认隐藏，换键让已保存的设置按新默认重置一次。
-const prefsKey = 'agy2api_usage_columns_v3'
+const prefsKey = 'kiro2api_usage_columns_v3'
 const columnPrefs = useColumnPrefs(prefsKey, columnDefs)
 const labelOf = Object.fromEntries(columnDefs.map((d) => [d.key, d.label]))
 

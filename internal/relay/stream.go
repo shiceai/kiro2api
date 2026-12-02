@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/shiceai/agy2api/internal/antigravity"
+	"github.com/shiceai/kiro2api/internal/antigravity"
 )
 
 // 上游调用的时间限制：

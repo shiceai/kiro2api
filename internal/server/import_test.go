@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/shiceai/agy2api/internal/mockupstream"
-	"github.com/shiceai/agy2api/internal/relay"
-	"github.com/shiceai/agy2api/internal/store"
+	"github.com/shiceai/kiro2api/internal/mockupstream"
+	"github.com/shiceai/kiro2api/internal/relay"
+	"github.com/shiceai/kiro2api/internal/store"
 )
 
 type importResponse struct {

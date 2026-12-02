@@ -68,7 +68,7 @@ async function submit() {
               v-model="pw"
               type="password"
               autocomplete="current-password"
-              placeholder="AGY2API_ADMIN_PASSWORD"
+              placeholder="KIRO2API_ADMIN_PASSWORD"
               :aria-invalid="!!error || undefined"
               aria-describedby="admin-password-error"
               @input="error = ''"

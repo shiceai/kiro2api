@@ -19,8 +19,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/shiceai/agy2api/internal/antigravity"
-	"github.com/shiceai/agy2api/internal/store"
+	"github.com/shiceai/kiro2api/internal/antigravity"
+	"github.com/shiceai/kiro2api/internal/store"
 )
 
 // ErrNoAccount 表示当前没有可用账号。没有任何可调度账号时直接返回它；支持该模型的账号暂时都不可用

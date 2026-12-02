@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shiceai/agy2api/internal/mockupstream"
-	"github.com/shiceai/agy2api/internal/store"
+	"github.com/shiceai/kiro2api/internal/mockupstream"
+	"github.com/shiceai/kiro2api/internal/store"
 )
 
 // 假流式：上游用非流式请求（这里的上游只在 generateContent 上可调延迟和失败），结果按一个 SSE 事件返回。

@@ -164,7 +164,7 @@ const base = computed(() => {
       return {
         short: '镜像',
         noun: '镜像',
-        hint: '想让镜像也是新版本：把 .env 里的 AGY2API_IMAGE 改成新版本，再执行 docker compose pull 和 docker compose up -d；或重新运行安装脚本加 --docker。',
+        hint: '想让镜像也是新版本：把 .env 里的 KIRO2API_IMAGE 改成新版本，再执行 docker compose pull 和 docker compose up -d；或重新运行安装脚本加 --docker。',
       }
     case 'systemd':
       return { short: '原程序', noun: '安装的程序', hint: '想让安装的程序也是新版本：重新运行一次安装脚本。' }
@@ -224,7 +224,7 @@ function fmtDate(ms: number): string {
           <AlertTitle>声明的客户端版本还没跟上官方</AlertTitle>
           <AlertDescription>
             官方 Antigravity 已更新到 {{ view.antigravity.latest }}，请求对上游声明的是 {{ view.antigravity.shipped }}。构建表跟进后自动切换，通常不超过一天；设了
-            AGY2API_UA_BUILDS=off 时需升级程序。
+            KIRO2API_UA_BUILDS=off 时需升级程序。
           </AlertDescription>
         </Alert>
 

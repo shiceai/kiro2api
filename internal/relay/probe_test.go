@@ -6,9 +6,9 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/shiceai/agy2api/internal/antigravity"
-	"github.com/shiceai/agy2api/internal/logx"
-	"github.com/shiceai/agy2api/internal/store"
+	"github.com/shiceai/kiro2api/internal/antigravity"
+	"github.com/shiceai/kiro2api/internal/logx"
+	"github.com/shiceai/kiro2api/internal/store"
 )
 
 func TestProbe(t *testing.T) {

@@ -5,7 +5,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/shiceai/agy2api/internal/store"
+	"github.com/shiceai/kiro2api/internal/store"
 )
 
 // Router 构造完整的 HTTP 路由。
@@ -37,7 +37,7 @@ func (s *Service) Router() http.Handler {
 		r.Post("/v1/responses", s.handleResponses)
 	})
 
-	// 管理端：先按 IP 白名单（AGY2API_ADMIN_ALLOW），再校验静态口令。
+	// 管理端：先按 IP 白名单（KIRO2API_ADMIN_ALLOW），再校验静态口令。
 	r.Route("/api/admin", func(r chi.Router) {
 		r.Use(s.adminAllowlist, s.adminAuth)
 

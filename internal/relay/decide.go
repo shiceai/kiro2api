@@ -3,7 +3,7 @@ package relay
 import (
 	"time"
 
-	"github.com/shiceai/agy2api/internal/antigravity"
+	"github.com/shiceai/kiro2api/internal/antigravity"
 )
 
 const (

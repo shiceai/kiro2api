@@ -15,14 +15,14 @@ import (
 	"path/filepath"
 )
 
-// 数据目录下的文件：upgrade/agy2api 是新程序，upgrade/state.json 是它的记录，
-// backups/agy2api-before-<版本>.db 是升级前的数据库备份（只留最近一份）。
+// 数据目录下的文件：upgrade/kiro2api 是新程序，upgrade/state.json 是它的记录，
+// backups/kiro2api-before-<版本>.db 是升级前的数据库备份（只留最近一份）。
 const (
 	dirName    = "upgrade"
-	binName    = "agy2api"
+	binName    = "kiro2api"
 	stateName  = "state.json"
 	backupDir  = "backups"
-	backupGlob = "agy2api-before-*.db"
+	backupGlob = "kiro2api-before-*.db"
 )
 
 // State 是数据目录里新程序的记录。

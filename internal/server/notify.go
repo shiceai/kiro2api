@@ -10,10 +10,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/shiceai/agy2api/internal/notify"
-	"github.com/shiceai/agy2api/internal/relay"
-	"github.com/shiceai/agy2api/internal/store"
-	"github.com/shiceai/agy2api/internal/upgrade"
+	"github.com/shiceai/kiro2api/internal/notify"
+	"github.com/shiceai/kiro2api/internal/relay"
+	"github.com/shiceai/kiro2api/internal/store"
+	"github.com/shiceai/kiro2api/internal/upgrade"
 )
 
 // 告警通知（"设置 → 通知"）：渠道存在 notify_channels 表（配置加密），哪些事件要通知、实例名称、时区存在

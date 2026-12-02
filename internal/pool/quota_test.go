@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shiceai/agy2api/internal/antigravity"
+	"github.com/shiceai/kiro2api/internal/antigravity"
 )
 
 // setQuota 把账号目录里各模型的剩余额度改成给定值（nil 表示没有额度信息），并更新刷新时间，然后重新加载。

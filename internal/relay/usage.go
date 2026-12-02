@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/shiceai/agy2api/internal/store"
+	"github.com/shiceai/kiro2api/internal/store"
 )
 
 const (

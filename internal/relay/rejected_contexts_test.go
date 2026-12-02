@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shiceai/agy2api/internal/antigravity"
-	"github.com/shiceai/agy2api/internal/logx"
-	"github.com/shiceai/agy2api/internal/store"
+	"github.com/shiceai/kiro2api/internal/antigravity"
+	"github.com/shiceai/kiro2api/internal/logx"
+	"github.com/shiceai/kiro2api/internal/store"
 )
 
 // chatBody 是一段对话：texts 依次是 user、model、user……

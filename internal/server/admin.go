@@ -11,10 +11,10 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/shiceai/agy2api/internal/antigravity"
-	"github.com/shiceai/agy2api/internal/pool"
-	"github.com/shiceai/agy2api/internal/relay"
-	"github.com/shiceai/agy2api/internal/store"
+	"github.com/shiceai/kiro2api/internal/antigravity"
+	"github.com/shiceai/kiro2api/internal/pool"
+	"github.com/shiceai/kiro2api/internal/relay"
+	"github.com/shiceai/kiro2api/internal/store"
 )
 
 // --- 账号 ---

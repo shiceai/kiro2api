@@ -3,7 +3,7 @@ package server
 import (
 	"testing"
 
-	"github.com/shiceai/agy2api/internal/antigravity"
+	"github.com/shiceai/kiro2api/internal/antigravity"
 )
 
 // 模板为空时回退到内置官方基线，非空时用自定义。

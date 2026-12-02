@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shiceai/agy2api/internal/pool"
-	"github.com/shiceai/agy2api/internal/store"
+	"github.com/shiceai/kiro2api/internal/pool"
+	"github.com/shiceai/kiro2api/internal/store"
 )
 
 func TestPercentile(t *testing.T) {

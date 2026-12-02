@@ -3,7 +3,7 @@ package pricing
 import (
 	"strings"
 
-	"github.com/shiceai/agy2api/internal/antigravity"
+	"github.com/shiceai/kiro2api/internal/antigravity"
 )
 
 // 价格来源和官方来源的厂商。

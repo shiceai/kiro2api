@@ -10,8 +10,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/shiceai/agy2api/internal/mockupstream"
-	"github.com/shiceai/agy2api/internal/store"
+	"github.com/shiceai/kiro2api/internal/mockupstream"
+	"github.com/shiceai/kiro2api/internal/store"
 )
 
 // webSearchBody 是 Claude Code 的 WebSearch 工具发的请求形态。

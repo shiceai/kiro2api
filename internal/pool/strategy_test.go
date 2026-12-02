@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shiceai/agy2api/internal/antigravity"
+	"github.com/shiceai/kiro2api/internal/antigravity"
 )
 
 // setReset 把账号某模型的剩余额度和重置时间写进目录，然后重新加载。

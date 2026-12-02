@@ -6,10 +6,10 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/shiceai/agy2api/internal/antigravity"
-	"github.com/shiceai/agy2api/internal/ops"
-	"github.com/shiceai/agy2api/internal/pool"
-	"github.com/shiceai/agy2api/internal/store"
+	"github.com/shiceai/kiro2api/internal/antigravity"
+	"github.com/shiceai/kiro2api/internal/ops"
+	"github.com/shiceai/kiro2api/internal/pool"
+	"github.com/shiceai/kiro2api/internal/store"
 )
 
 // 后台额度刷新：按 Policy.QuotaRefresh 的间隔给每个启用账号拉一次模型目录（含单模型剩余额度），

@@ -1,16 +1,16 @@
-// 更新演示站用的目录快照 web/src/demo/catalog.json：从运行中的 agy2api 取模型目录、思考档位家族、价格表、
+// 更新演示站用的目录快照 web/src/demo/catalog.json：从运行中的 kiro2api 取模型目录、思考档位家族、价格表、
 // 可选模型名和客户端过滤的预置名单。这些都是公开信息；不取账号、Key、代理、用量，写入前还会自检。
 //
 // 用法（服务里要有已同步的启用账号）：
-//   AGY2API_ADMIN_PASSWORD=<口令> node scripts/demo-catalog.mjs [http://127.0.0.1:8249]
+//   KIRO2API_ADMIN_PASSWORD=<口令> node scripts/demo-catalog.mjs [http://127.0.0.1:8250]
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const base = (process.argv[2] ?? 'http://127.0.0.1:8249').replace(/\/$/, '') + '/api/admin'
-const password = process.env.AGY2API_ADMIN_PASSWORD
+const base = (process.argv[2] ?? 'http://127.0.0.1:8250').replace(/\/$/, '') + '/api/admin'
+const password = process.env.KIRO2API_ADMIN_PASSWORD
 if (!password) {
-  console.error('先设置 AGY2API_ADMIN_PASSWORD')
+  console.error('先设置 KIRO2API_ADMIN_PASSWORD')
   process.exit(1)
 }
 const get = async (p) => {

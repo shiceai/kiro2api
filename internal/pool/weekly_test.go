@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shiceai/agy2api/internal/antigravity"
-	"github.com/shiceai/agy2api/internal/store"
+	"github.com/shiceai/kiro2api/internal/antigravity"
+	"github.com/shiceai/kiro2api/internal/store"
 )
 
 // setWeekly 给账号设每周额度开关（空串跟随全局、on、off）和 Gemini 组的每周额度（remaining 为 nil 表示上游省略了比例），

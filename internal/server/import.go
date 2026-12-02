@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shiceai/agy2api/internal/antigravity"
-	"github.com/shiceai/agy2api/internal/relay"
-	"github.com/shiceai/agy2api/internal/store"
+	"github.com/shiceai/kiro2api/internal/antigravity"
+	"github.com/shiceai/kiro2api/internal/relay"
+	"github.com/shiceai/kiro2api/internal/store"
 )
 
 // importTimeout 是一次导入（确认身份、取项目、取模型目录）的上限。

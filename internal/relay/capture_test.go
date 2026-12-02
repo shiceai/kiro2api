@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shiceai/agy2api/internal/logx"
-	"github.com/shiceai/agy2api/internal/store"
+	"github.com/shiceai/kiro2api/internal/logx"
+	"github.com/shiceai/kiro2api/internal/store"
 )
 
 // captureBody 是带各种 part 的请求体：两轮对话（含一张内联图片、一个文件引用、函数调用和结果）、系统提示、工具、生成参数。

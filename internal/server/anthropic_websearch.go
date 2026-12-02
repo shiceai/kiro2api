@@ -5,9 +5,9 @@ import (
 	"log/slog"
 	"net/http"
 
-	"github.com/shiceai/agy2api/internal/anthropic"
-	"github.com/shiceai/agy2api/internal/antigravity"
-	"github.com/shiceai/agy2api/internal/relay"
+	"github.com/shiceai/kiro2api/internal/anthropic"
+	"github.com/shiceai/kiro2api/internal/antigravity"
+	"github.com/shiceai/kiro2api/internal/relay"
 )
 
 // 联网搜索（Anthropic 入站）：Claude Code 的 WebSearch 工具发的单独搜索请求（见 anthropic.Request.WebSearch）

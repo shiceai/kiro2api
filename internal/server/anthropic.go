@@ -10,9 +10,9 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/shiceai/agy2api/internal/anthropic"
-	"github.com/shiceai/agy2api/internal/antigravity"
-	"github.com/shiceai/agy2api/internal/relay"
+	"github.com/shiceai/kiro2api/internal/anthropic"
+	"github.com/shiceai/kiro2api/internal/antigravity"
+	"github.com/shiceai/kiro2api/internal/relay"
 )
 
 // Anthropic Messages 入站：/v1/messages、/v1/messages/count_tokens，以及带 anthropic-version 头的 /v1/models。

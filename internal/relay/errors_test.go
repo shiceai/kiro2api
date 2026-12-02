@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shiceai/agy2api/internal/antigravity"
-	"github.com/shiceai/agy2api/internal/pool"
+	"github.com/shiceai/kiro2api/internal/antigravity"
+	"github.com/shiceai/kiro2api/internal/pool"
 )
 
 // 给客户端的错误信息不透露号池的内部情况（账号、号池、封禁），这些只进日志和用量（见 Error）。

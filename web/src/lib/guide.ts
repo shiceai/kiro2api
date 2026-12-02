@@ -9,7 +9,7 @@ export const guideKey = ref('')
 // 没有带过来 Key 时示例里的占位，和 README 一致。
 export const keyPlaceholder = 'agy-xxxxxxxx'
 
-const baseStorageKey = 'agy2api_guide_base'
+const baseStorageKey = 'kiro2api_guide_base'
 
 // 接口地址：客户端访问网关用的地址。反向代理或内网访问时可能和打开管理端的地址不同，可以改，改过的记在浏览器。
 export function defaultBase(): string {
@@ -58,12 +58,12 @@ export function buildClients(base: string, key: string, model: string): GuideCli
     {
       id: 'codex',
       label: 'Codex',
-      intro: '把 Key 放进环境变量 AGY2API_KEY，再在 ~/.codex/config.toml 里加一个服务商。',
+      intro: '把 Key 放进环境变量 KIRO2API_KEY，再在 ~/.codex/config.toml 里加一个服务商。',
       snippets: [
-        { label: 'bash / zsh', code: `export AGY2API_KEY=${k}` },
+        { label: 'bash / zsh', code: `export KIRO2API_KEY=${k}` },
         {
           label: '~/.codex/config.toml',
-          code: `model = "${model}"\nmodel_provider = "agy2api"\n\n[model_providers.agy2api]\nname = "AGY2API"\nbase_url = "${base}/v1"\nenv_key = "AGY2API_KEY"\nwire_api = "responses"`,
+          code: `model = "${model}"\nmodel_provider = "kiro2api"\n\n[model_providers.kiro2api]\nname = "KIRO2API"\nbase_url = "${base}/v1"\nenv_key = "KIRO2API_KEY"\nwire_api = "responses"`,
         },
       ],
       notes: [

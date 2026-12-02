@@ -7,9 +7,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/shiceai/agy2api/internal/antigravity"
-	"github.com/shiceai/agy2api/internal/pool"
-	"github.com/shiceai/agy2api/internal/store"
+	"github.com/shiceai/kiro2api/internal/antigravity"
+	"github.com/shiceai/kiro2api/internal/pool"
+	"github.com/shiceai/kiro2api/internal/store"
 )
 
 // 会话粘性：同一对话优先用上次的账号。上游的隐式缓存按账号，换号就命中不了；账号变了派生出的会话 ID

@@ -5,7 +5,7 @@ import (
 	"sort"
 	"unicode/utf8"
 
-	"github.com/shiceai/agy2api/internal/store"
+	"github.com/shiceai/kiro2api/internal/store"
 )
 
 // 失败请求的结构摘要（store.UsageRequestSummary）：从发给上游的 Gemini 请求体里数出轮数、文字长度、图片文件、

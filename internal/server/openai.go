@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shiceai/agy2api/internal/openai"
-	"github.com/shiceai/agy2api/internal/relay"
-	"github.com/shiceai/agy2api/internal/store"
+	"github.com/shiceai/kiro2api/internal/openai"
+	"github.com/shiceai/kiro2api/internal/relay"
+	"github.com/shiceai/kiro2api/internal/store"
 )
 
 // OpenAI Chat Completions 入站：/v1/chat/completions，以及不带 Gemini、Anthropic 区分头的 GET /v1/models。

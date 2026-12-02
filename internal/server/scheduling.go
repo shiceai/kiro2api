@@ -9,9 +9,9 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/shiceai/agy2api/internal/antigravity"
-	"github.com/shiceai/agy2api/internal/pool"
-	"github.com/shiceai/agy2api/internal/relay"
+	"github.com/shiceai/kiro2api/internal/antigravity"
+	"github.com/shiceai/kiro2api/internal/pool"
+	"github.com/shiceai/kiro2api/internal/relay"
 )
 
 // schedulingView 是调度与容错设置的读写形态，时长都以秒为单位，LowQuota 是百分比。

@@ -7,10 +7,10 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/shiceai/agy2api/internal/antigravity"
-	"github.com/shiceai/agy2api/internal/openai"
-	"github.com/shiceai/agy2api/internal/relay"
-	"github.com/shiceai/agy2api/internal/store"
+	"github.com/shiceai/kiro2api/internal/antigravity"
+	"github.com/shiceai/kiro2api/internal/openai"
+	"github.com/shiceai/kiro2api/internal/relay"
+	"github.com/shiceai/kiro2api/internal/store"
 )
 
 // OpenAI Responses 入站：POST /v1/responses（Codex 等）。只做无状态的部分，不存响应（见 internal/openai 的

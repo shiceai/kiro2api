@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shiceai/agy2api/internal/mockupstream"
-	"github.com/shiceai/agy2api/internal/pool"
-	"github.com/shiceai/agy2api/internal/relay"
-	"github.com/shiceai/agy2api/internal/store"
+	"github.com/shiceai/kiro2api/internal/mockupstream"
+	"github.com/shiceai/kiro2api/internal/pool"
+	"github.com/shiceai/kiro2api/internal/relay"
+	"github.com/shiceai/kiro2api/internal/store"
 )
 
 // scriptedUpstream 让生成接口返回给定的状态和错误体，其它接口（令牌、导入用的控制面）交给 mock。

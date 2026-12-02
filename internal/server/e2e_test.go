@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shiceai/agy2api/internal/config"
-	"github.com/shiceai/agy2api/internal/cryptox"
-	"github.com/shiceai/agy2api/internal/mockupstream"
-	"github.com/shiceai/agy2api/internal/store"
+	"github.com/shiceai/kiro2api/internal/config"
+	"github.com/shiceai/kiro2api/internal/cryptox"
+	"github.com/shiceai/kiro2api/internal/mockupstream"
+	"github.com/shiceai/kiro2api/internal/store"
 )
 
 // newTestService 用 mock 上游和临时数据库构造一个服务。

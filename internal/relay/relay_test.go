@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shiceai/agy2api/internal/antigravity"
-	"github.com/shiceai/agy2api/internal/cryptox"
-	"github.com/shiceai/agy2api/internal/logx"
-	"github.com/shiceai/agy2api/internal/store"
+	"github.com/shiceai/kiro2api/internal/antigravity"
+	"github.com/shiceai/kiro2api/internal/cryptox"
+	"github.com/shiceai/kiro2api/internal/logx"
+	"github.com/shiceai/kiro2api/internal/store"
 )
 
 // 假上游脚本里的特殊状态：dropConn 直接断开连接，模拟传输失败；其余是带特定错误体的 403、429。

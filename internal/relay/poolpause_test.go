@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shiceai/agy2api/internal/logx"
+	"github.com/shiceai/kiro2api/internal/logx"
 )
 
 // eventLog 收集执行层发出的告警事件。

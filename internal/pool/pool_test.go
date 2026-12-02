@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shiceai/agy2api/internal/antigravity"
-	"github.com/shiceai/agy2api/internal/cryptox"
-	"github.com/shiceai/agy2api/internal/store"
+	"github.com/shiceai/kiro2api/internal/antigravity"
+	"github.com/shiceai/kiro2api/internal/cryptox"
+	"github.com/shiceai/kiro2api/internal/store"
 )
 
 type fixture struct {

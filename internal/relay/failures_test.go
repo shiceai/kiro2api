@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shiceai/agy2api/internal/antigravity"
-	"github.com/shiceai/agy2api/internal/logx"
+	"github.com/shiceai/kiro2api/internal/antigravity"
+	"github.com/shiceai/kiro2api/internal/logx"
 )
 
 // 没拿到上游响应的失败也记一条用量：状态码是返回给客户端的，账号是最后尝试的那个，详情里有原因。

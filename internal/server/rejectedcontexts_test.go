@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shiceai/agy2api/internal/mockupstream"
+	"github.com/shiceai/kiro2api/internal/mockupstream"
 )
 
 // 被拒上下文拦截：默认开；两个账号都对一个请求回了不带原因的 429 后记下它，原样重试在本地返回 400、不再发上游；

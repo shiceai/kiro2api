@@ -1,6 +1,6 @@
-# agy2api 镜像：前端（Node + pnpm）→ Go 单二进制（无 CGO，嵌入前端）→ 运行镜像（Alpine，非 root）。
+# kiro2api 镜像：前端（Node + pnpm）→ Go 单二进制（无 CGO，嵌入前端）→ 运行镜像（Alpine，非 root）。
 #
-#   docker build --build-arg VERSION=$(git describe --tags --always --dirty) -t agy2api .
+#   docker build --build-arg VERSION=$(git describe --tags --always --dirty) -t kiro2api .
 #
 # 多架构（发布时 linux/amd64、linux/arm64）：前端和 Go 两段在构建机的架构上跑（$BUILDPLATFORM），Go 交叉编译到目标架构，
 # 只有最后的运行镜像按目标架构生成，不用在模拟器里编译。
@@ -28,19 +28,19 @@ COPY --from=web /src/internal/server/webdist ./internal/server/webdist
 ARG VERSION=dev
 # TARGETOS、TARGETARCH 由 BuildKit 按目标平台自动填，单架构本地构建时就是本机。
 ARG TARGETOS TARGETARCH
-RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags "-X main.version=${VERSION}" -o /out/agy2api .
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags "-X main.version=${VERSION}" -o /out/kiro2api .
 
 FROM alpine:3.24
 # ca-certificates：连上游和代理用 TLS；tzdata：设 TZ 后日志按本地时间；wget（busybox 自带）给健康检查用。
 RUN apk add --no-cache ca-certificates tzdata \
-    && adduser -D -H -u 10001 agy2api \
-    && mkdir /data && chown agy2api:agy2api /data
-COPY --from=build /out/agy2api /usr/local/bin/agy2api
-USER agy2api
-ENV AGY2API_ADDR=:8249 \
-    AGY2API_DATA_DIR=/data
+    && adduser -D -H -u 10001 kiro2api \
+    && mkdir /data && chown kiro2api:kiro2api /data
+COPY --from=build /out/kiro2api /usr/local/bin/kiro2api
+USER kiro2api
+ENV KIRO2API_ADDR=:8250 \
+    KIRO2API_DATA_DIR=/data
 VOLUME /data
-EXPOSE 8249
+EXPOSE 8250
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
-    CMD wget -qO- http://127.0.0.1:8249/healthz >/dev/null || exit 1
-ENTRYPOINT ["agy2api"]
+    CMD wget -qO- http://127.0.0.1:8250/healthz >/dev/null || exit 1
+ENTRYPOINT ["kiro2api"]

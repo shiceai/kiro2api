@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shiceai/agy2api/internal/logx"
-	"github.com/shiceai/agy2api/internal/relay"
+	"github.com/shiceai/kiro2api/internal/logx"
+	"github.com/shiceai/kiro2api/internal/relay"
 )
 
 // 假流式：模型名带 假流式/ 前缀的流式请求，上游改用非流式（官方客户端也会发的普通 generateContent），

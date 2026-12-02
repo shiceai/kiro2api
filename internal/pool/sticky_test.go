@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/shiceai/agy2api/internal/store"
+	"github.com/shiceai/kiro2api/internal/store"
 )
 
 // 严格粘性：优先账号并发已满时先等它的名额，不借别的账号；等不到再借。不等时（waitPrefer 为 false）直接借。

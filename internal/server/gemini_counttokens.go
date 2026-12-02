@@ -5,8 +5,8 @@ import (
 	"log/slog"
 	"net/http"
 
-	"github.com/shiceai/agy2api/internal/antigravity"
-	"github.com/shiceai/agy2api/internal/relay"
+	"github.com/shiceai/kiro2api/internal/antigravity"
+	"github.com/shiceai/kiro2api/internal/relay"
 )
 
 // handleCountTokens 处理 :countTokens。优先走上游；模型不存在返回 404，其它失败回退本地估算。

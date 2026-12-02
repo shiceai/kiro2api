@@ -10,7 +10,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/shiceai/agy2api/internal/antigravity"
+	"github.com/shiceai/kiro2api/internal/antigravity"
 )
 
 // settings 表里的键。

@@ -142,7 +142,7 @@ function sourceText(row: PriceRow): string {
       <p v-if="view && !sources.length" class="text-muted-foreground">
         还没有同步过{{ view.auto_sync ? '，服务启动后会自动同步' : '' }}。
       </p>
-      <p v-if="view && !view.auto_sync" class="text-xs text-muted-foreground">自动同步已关闭（AGY2API_PRICE_SYNC=off），需要时点"立即同步"。</p>
+      <p v-if="view && !view.auto_sync" class="text-xs text-muted-foreground">自动同步已关闭（KIRO2API_PRICE_SYNC=off），需要时点"立即同步"。</p>
     </SettingCard>
 
     <SettingCard title="模型价格" description="单价为美元每百万 token" raw content-class="px-0">

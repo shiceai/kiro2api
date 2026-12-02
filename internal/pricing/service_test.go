@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/shiceai/agy2api/internal/store"
+	"github.com/shiceai/kiro2api/internal/store"
 )
 
 // newTestService 用临时库和假价格页构造服务：Google 页返回 google 的内容，Anthropic 页返回 anthropic 的内容

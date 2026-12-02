@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/shiceai/agy2api/internal/antigravity"
+	"github.com/shiceai/kiro2api/internal/antigravity"
 )
 
 // 官方 Antigravity 客户端版本监控与 UA 构建表刷新：后台定时先从仓库拉 ua-builds.json 刷新对外声明的

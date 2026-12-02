@@ -4,8 +4,8 @@ import (
 	"maps"
 	"strings"
 
-	"github.com/shiceai/agy2api/internal/antigravity"
-	"github.com/shiceai/agy2api/internal/pool"
+	"github.com/shiceai/kiro2api/internal/antigravity"
+	"github.com/shiceai/kiro2api/internal/pool"
 )
 
 // runtimeConfig 是执行层的运行时配置：管理端可调的调度与容错策略、档位、客户端名称过滤、系统提示词伪装和

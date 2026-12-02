@@ -793,7 +793,7 @@ const systemView = (): SystemView => ({
   deployment: 'docker',
   can_check: true,
   can_upgrade: true,
-  latest: { version: demoVersion, notes: '', url: 'https://github.com/shiceai/agy2api/releases', published_at: start - DAY },
+  latest: { version: demoVersion, notes: '', url: 'https://github.com/shiceai/kiro2api/releases', published_at: start - DAY },
   update_available: false,
   checked_at: start,
   progress: {},
@@ -1418,7 +1418,7 @@ on('GET', '/ops/status', (): OpsStatus => {
     checks: demoChecks(),
     service: {
       version: demoVersion, deployment: 'docker', started_at: start - 3 * DAY - 5 * HOUR, go_version: 'go1.27.4', os: 'linux', arch: 'amd64', pid: 1,
-      data_dir: '/data', addrs: [':8249'], gomaxprocs: 2,
+      data_dir: '/data', addrs: [':8250'], gomaxprocs: 2,
     },
     metrics: {
       at: p.at,

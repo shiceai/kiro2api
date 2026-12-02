@@ -3,8 +3,8 @@ package relay
 import (
 	"context"
 
-	"github.com/shiceai/agy2api/internal/antigravity"
-	"github.com/shiceai/agy2api/internal/pool"
+	"github.com/shiceai/kiro2api/internal/antigravity"
+	"github.com/shiceai/kiro2api/internal/pool"
 )
 
 // 联网搜索（见 Request.WebSearchQuery）：入站协议识别出单独的搜索请求后，用 antigravity.WebSearchRequest 构造请求体
