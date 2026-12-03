@@ -211,6 +211,8 @@ const detail = ref<Account | null>(null)
 const modelsOf = ref<Account | null>(null)
 const emailLink =
   'cursor-pointer rounded-sm underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/50'
+// 停用的账号：除勾选框、状态和操作外整体变淡，一眼和启用的分开。
+const dimmed = (a: Account) => (a.status === 'enabled' ? undefined : 'opacity-60')
 
 
 async function loadProxies() {
@@ -465,13 +467,17 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
           @update:model-value="(v) => check(a.id, v)"
         />
         <div class="min-w-0 flex-1 space-y-1.5">
-          <div class="flex min-w-0 items-center gap-2">
+          <div :class="['flex min-w-0 items-center gap-2', dimmed(a)]">
             <button type="button" :class="['min-w-0 truncate text-left text-sm', emailLink]" @click="detail = a">{{ accountLabel(a) }}</button>
             <PlanBadge :subscription="a.subscription" compact />
           </div>
-          <AccountTagsPicker :account="a" :suggestions="tags" @changed="load" />
-          <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-            <StatusBadge :enabled="a.status === 'enabled'" />
+          <!-- 停用的账号：状态徽章提到标签前面（邮箱那行放不下），其余内容变淡 -->
+          <div class="flex min-w-0 flex-wrap items-center gap-2">
+            <StatusBadge v-if="a.status !== 'enabled'" :enabled="false" :reason="a.disabled_reason" />
+            <AccountTagsPicker :account="a" :suggestions="tags" :class="dimmed(a)" @changed="load" />
+          </div>
+          <div :class="['flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground', dimmed(a)]">
+            <StatusBadge v-if="a.status === 'enabled'" :enabled="true" />
             <WarmupBadge v-if="warmupOf(a)" :state="warmupOf(a)!" />
             <CooldownBadge :account="a" />
             <span class="inline-flex min-w-0 items-center gap-0.5"><span v-if="a.group_id" class="shrink-0">分组</span><AccountGroupPicker :account="a" :groups="groups" @changed="load" /></span>
@@ -495,8 +501,10 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
             <span>{{ a.synced_at ? `同步于 ${fmtAgo(a.synced_at)}` : '未同步' }}</span>
             <span class="inline-flex min-w-0 items-center gap-0.5"><span class="shrink-0">代理</span><AccountProxyPicker :account="a" :proxies="proxies" @changed="load" /></span>
           </div>
-          <CreditSummary :account="a" :low-quota="lowQuota" :quota-refresh="quotaRefresh" row />
-          <!-- 手机上没有悬停，停用原因直接显示 -->
+          <div :class="dimmed(a)">
+            <CreditSummary :account="a" :low-quota="lowQuota" :quota-refresh="quotaRefresh" row />
+          </div>
+          <!-- 手机上没有悬停，停用原因直接显示（不变淡） -->
           <div v-if="a.status !== 'enabled' && a.disabled_reason" class="text-xs text-muted-foreground">停用原因：{{ a.disabled_reason }}</div>
         </div>
         <div class="-mr-1 flex shrink-0">
@@ -552,8 +560,8 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
             <TableCell class="pr-0 pl-4">
               <Checkbox :model-value="selected.has(a.id)" :aria-label="`选择 ${accountLabel(a)}`" @update:model-value="(v) => check(a.id, v)" />
             </TableCell>
-            <!-- 账号：邮箱和套餐胶囊，下面是标签（点击修改） -->
-            <TableCell class="py-1.5">
+            <!-- 账号：邮箱和套餐胶囊，下面是标签（点击修改）。停用的账号除勾选框、状态和操作外的单元格都变淡 -->
+            <TableCell class="py-1.5" :class="dimmed(a)">
               <div class="flex items-center gap-2">
                 <button type="button" :class="['text-left', emailLink]" @click="detail = a">{{ accountLabel(a) }}</button>
                 <PlanBadge :subscription="a.subscription" compact />
@@ -561,22 +569,22 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
               <AccountTagsPicker :account="a" :suggestions="tags" class="mt-1" @changed="load" />
             </TableCell>
             <template v-for="key in columns.visible" :key="key">
-              <TableCell v-if="key === 'name'" class="text-muted-foreground">{{ a.name || '—' }}</TableCell>
+              <TableCell v-if="key === 'name'" class="text-muted-foreground" :class="dimmed(a)">{{ a.name || '—' }}</TableCell>
               <!-- 分组：点击修改 -->
-              <TableCell v-else-if="key === 'group'" class="max-w-40 text-center">
+              <TableCell v-else-if="key === 'group'" class="max-w-40 text-center" :class="dimmed(a)">
                 <AccountGroupPicker :account="a" :groups="groups" @changed="load" />
               </TableCell>
-              <TableCell v-else-if="key === 'quota'" class="py-1.5">
+              <TableCell v-else-if="key === 'quota'" class="py-1.5" :class="dimmed(a)">
                 <div class="flex justify-center"><CreditSummary :account="a" :low-quota="lowQuota" :quota-refresh="quotaRefresh" /></div>
               </TableCell>
               <!-- 模型：点数字打开模型弹窗；没有模型目录（没同步过）时不能点 -->
-              <TableCell v-else-if="key === 'models'" class="text-center tabular-nums">
+              <TableCell v-else-if="key === 'models'" class="text-center tabular-nums" :class="dimmed(a)">
                 <button v-if="a.models?.length" type="button" :class="emailLink" title="查看能用的模型" @click="modelsOf = a">{{ modelCount(a.models) }}</button>
                 <span v-else class="text-muted-foreground">0</span>
               </TableCell>
               <!-- 并发：当前进行中 / 生效中的上限（新号预热中是压低后的上限）；当前为 0 时灰色，上限始终灰色。点击修改上限，
                    面板里写出现状（预热中的正常上限、跟随全局） -->
-              <TableCell v-else-if="key === 'concurrency'" class="text-center">
+              <TableCell v-else-if="key === 'concurrency'" class="text-center" :class="dimmed(a)">
                 <AccountConcurrencyPicker
                   :account="a"
                   :in-flight="inFlightOf(a)"
@@ -596,8 +604,8 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
                 </div>
               </TableCell>
               <!-- 代理：点击改绑 -->
-              <TableCell v-else-if="key === 'proxy'" class="text-center"><AccountProxyPicker :account="a" :proxies="proxies" @changed="load" /></TableCell>
-              <TableCell v-else-if="key === 'synced'" class="text-center text-muted-foreground">{{ fmtAgo(a.synced_at) }}</TableCell>
+              <TableCell v-else-if="key === 'proxy'" class="text-center" :class="dimmed(a)"><AccountProxyPicker :account="a" :proxies="proxies" @changed="load" /></TableCell>
+              <TableCell v-else-if="key === 'synced'" class="text-center text-muted-foreground" :class="dimmed(a)">{{ fmtAgo(a.synced_at) }}</TableCell>
             </template>
             <TableCell :class="['px-4', stickyActionCell]">
               <div class="flex justify-center gap-0.5">
