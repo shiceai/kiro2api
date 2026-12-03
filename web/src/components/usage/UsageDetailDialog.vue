@@ -281,7 +281,7 @@ async function downloadBody() {
               <div class="mt-2 space-y-0.5 text-xs text-muted-foreground">
                 <p v-if="record.detail?.system_tokens">输入已扣除 Kiro 系统提示 {{ fmtNum(record.detail.system_tokens) }}</p>
                 <p v-if="record.detail?.cache?.aligned">
-                  缓存读写按 credit 对齐，模拟值：读取 {{ fmtNum(record.detail.cache.sim_read ?? 0) }}、写入
+                  缓存读写按 credit 对齐<template v-if="record.detail.cache.align_rate">（对齐倍率 {{ record.detail.cache.align_rate }}、${{ record.detail.cache.credit_price }}/credit）</template>，模拟值：读取 {{ fmtNum(record.detail.cache.sim_read ?? 0) }}、写入
                   {{ fmtNum(record.detail.cache.sim_write ?? 0) }}<template v-if="record.detail.cache.capped">；已调到极限，没有完全对齐</template>
                 </p>
                 <p v-else-if="record.detail?.cache?.simulated">缓存读写按官方规则模拟</p>

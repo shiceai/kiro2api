@@ -63,8 +63,8 @@ type Relay struct {
 	// promptCache 是提示缓存模拟的缓存表，cacheOn 是开关（见 promptcache.go）。
 	promptCache *promptcache.Cache
 	cacheOn     atomic.Bool
-	// alignRatio 是按 credit 对齐的比例（float64 的位，见 creditalign.go），0 表示不对齐。
-	alignRatio atomic.Uint64
+	// alignment 是按 credit 对齐的设置（见 creditalign.go），nil 表示不对齐。
+	alignment atomic.Pointer[creditAlignment]
 
 	// onEvent 是值得告警的事件回调（见 events.go），SetEventHandler 在开始服务前设置；为 nil 时不通知。
 	onEvent func(Event)
@@ -857,6 +857,7 @@ func (r *Relay) recordUsage(resp *Response) {
 			if a := resp.req.align; a != nil && a.done {
 				c := resp.trace.cache
 				c.Aligned, c.SimRead, c.SimWrite, c.Capped = true, a.simRead, a.simWrite, !a.full
+				c.AlignRate, c.CreditPrice = a.cfg.Rate, a.cfg.Price
 			}
 		}
 		// 上游原始的计量（上下文占用百分比、credit）是缓存计量校准要用的数据，进调试日志。

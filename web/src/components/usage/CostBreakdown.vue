@@ -13,6 +13,8 @@ const props = defineProps<{ record: UsageRecord }>()
 
 const cost = computed(() => props.record.detail?.cost)
 const rate = useDownstreamRate()
+// 对齐过的记录按当时的对齐倍率算一遍，应等于 credit 折算。
+const alignRate = computed(() => (props.record.detail?.cache?.aligned ? (props.record.detail.cache.align_rate ?? 0) : 0))
 const rows = computed(() => {
   const r = props.record
   const c = cost.value
@@ -58,6 +60,10 @@ const reason = computed(() =>
       <div v-if="rate > 0" class="flex justify-between gap-3">
         <dt class="text-muted-foreground">下游计费（{{ fmtMultiplier(rate) }}）</dt>
         <dd>{{ fmtCost(downstreamCost(cost.nanos, rate), true) }}</dd>
+      </div>
+      <div v-if="alignRate" class="flex justify-between gap-3">
+        <dt class="text-muted-foreground">按对齐倍率（{{ fmtMultiplier(alignRate) }}）</dt>
+        <dd>{{ fmtCost(downstreamCost(cost.nanos, alignRate), true) }}</dd>
       </div>
     </dl>
     <p class="text-muted-foreground">

@@ -11,8 +11,8 @@ import (
 	"github.com/shiceai/kiro2api/internal/store"
 )
 
-// 按 credit 对齐：模拟的缓存读写按 credit 调整，记录的官方价费用 = credit × 比例；回给客户端的用量三项相加不变；
-// 详情里记对齐前的模拟值。目标超出能调的范围时调到极限、标记没对齐；关掉后不调整。
+// 按 credit 对齐：模拟的缓存读写按 credit 调整，记录的官方价费用 × 对齐倍率 = credit × 单价；回给客户端的用量三项
+// 相加不变；详情里记对齐时的倍率、单价和对齐前的模拟值。目标超出能调的范围时调到极限、标记没对齐；关掉后不调整。
 func TestCreditAlign(t *testing.T) {
 	ctx := context.Background()
 	e := newEnv(t, "a")
@@ -39,12 +39,12 @@ func TestCreditAlign(t *testing.T) {
 		}
 		return u
 	}
-	// 模拟上游每次扣 0.25 credit、总输入约 3000：比例 0.05 时目标 $0.0125，在全读（$0.0015）和全写（$0.019）之间。
-	e.relay.SetCreditAlign(0.05)
+	// 模拟上游每次扣 0.25 credit、总输入约 3000：单价 $0.02、对齐倍率 0.4 时目标 $0.0125，在全读（$0.0015）和全写（$0.019）之间。
+	e.relay.SetCreditAlign(0.4, 0.02)
 	aligned := send()
-	e.relay.SetCreditAlign(10) // 目标 $2.5，全写也不够
+	e.relay.SetCreditAlign(0.002, 0.02) // 目标 $2.5，全写也不够
 	capped := send()
-	e.relay.SetCreditAlign(0)
+	e.relay.SetCreditAlign(0, 0.02) // 没设对齐倍率：不对齐
 	plain := send()
 	sum := func(u usageBody) int64 { return u.Usage.Input + u.Usage.CacheRead + u.Usage.CacheCreation }
 	if sum(aligned) != sum(plain) || sum(capped) != sum(plain) || aligned.Usage.Input < 1 {
@@ -67,7 +67,7 @@ func TestCreditAlign(t *testing.T) {
 		return d.Cache
 	}
 	off, over, ok := records[0], records[1], records[2]
-	if c := detail(ok); c == nil || !c.Aligned || c.Capped || c.SimWrite == 0 || ok.CostNanos == nil ||
+	if c := detail(ok); c == nil || !c.Aligned || c.Capped || c.SimWrite == 0 || c.AlignRate != 0.4 || c.CreditPrice != 0.02 || ok.CostNanos == nil ||
 		*ok.CostNanos < 12_490_000 || *ok.CostNanos > 12_510_000 {
 		t.Fatalf("对齐后的费用应约 $0.0125：%v %+v", ok.CostNanos, detail(ok))
 	}

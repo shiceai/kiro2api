@@ -48,6 +48,9 @@ type UsageCache struct {
 	SimRead  int64 `json:"sim_read,omitempty"`
 	SimWrite int64 `json:"sim_write,omitempty"`
 	Capped   bool  `json:"capped,omitempty"`
+	// AlignRate、CreditPrice 是对齐时用的对齐倍率和 credit 单价（之后改了设置，这条记录仍按当时的值对齐）。
+	AlignRate   float64 `json:"align_rate,omitempty"`
+	CreditPrice float64 `json:"credit_price,omitempty"`
 }
 
 // UsageWebSearch 是一次联网搜索：Query 是发给上游搜索模型的搜索词（客户端最后一条用户消息，过长截断）。
