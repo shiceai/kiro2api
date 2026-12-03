@@ -11,8 +11,7 @@
 *.db-shm
 *.key
 
-# 导入的真实凭据，绝不入库
-*antigravity-*.json
+# 真实凭据，绝不入库
 secret*.json
 
 # 前端

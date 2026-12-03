@@ -9,7 +9,6 @@
 *.db
 *.db-*
 *.key
-*antigravity-*.json
 secret*.json
 data
 bin
