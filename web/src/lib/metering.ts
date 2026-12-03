@@ -3,7 +3,7 @@
 //     credit、官方价费用对比成本；0 表示没设，不显示。
 //   - credit 单价（美元/credit）：显示 credit 的地方悬停给出折合的美元金额；0 表示不折合。
 import { ref } from 'vue'
-import { api, type Metering, type MeteringView } from '@/api/client'
+import { api, type Metering, type MeteringView, type UsageRecord } from '@/api/client'
 import { fmtCost } from '@/lib/cost'
 
 const rate = ref(0)
@@ -40,6 +40,30 @@ export function setMetering(s: Metering) {
 // downstreamCost 是下游计费（十亿分之一美元）：官方价费用 × 倍率；没设倍率或没算费用时为 null。
 export function downstreamCost(nanos: number | null | undefined, r: number): number | null {
   return r > 0 && nanos != null ? Math.round(nanos * r) : null
+}
+
+// AlignGap 是按 credit 对齐没对齐上的差距：nanos 是按对齐倍率的费用减 credit 折算（十亿分之一美元，负数是少算），
+// reason 是原因；老记录没存对齐倍率和单价时两项都为空。
+export interface AlignGap {
+  nanos: number | null
+  reason: string
+}
+
+// alignGap 返回调到极限仍没对齐的记录的差距，对齐上了或没对齐过时为 null。原因按差距的方向和输入大小推断：
+// 少算时输入不超过扣掉的 Kiro 系统提示，说明 credit 主要花在系统提示上；否则是这轮新增的内容多。
+export function alignGap(r: UsageRecord): AlignGap | null {
+  const c = r.detail?.cache
+  if (!c?.aligned || !c.capped) return null
+  if (!c.align_rate || !c.credit_price || r.cost_nanos == null || r.credits == null) return { nanos: null, reason: '' }
+  const nanos = Math.round(r.cost_nanos * c.align_rate - r.credits * c.credit_price * 1e9)
+  let reason = '输出多，全记成缓存读取仍高于 credit 折算'
+  if (nanos < 0) {
+    reason =
+      r.prompt_tokens <= (r.detail?.system_tokens ?? 0)
+        ? '输入太少，credit 主要花在 Kiro 自带的系统提示上'
+        : '这轮新增的内容远多于已缓存的部分，全记成缓存写入也不够'
+  }
+  return { nanos, reason }
 }
 
 // fmtMultiplier 是倍率的写法，如 0.2 倍。

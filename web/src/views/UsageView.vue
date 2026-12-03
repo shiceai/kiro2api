@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { RefreshCw, X, Database, FileText } from '@lucide/vue'
+import { CircleAlert, RefreshCw, X, Database, FileText } from '@lucide/vue'
 import { api, errorMessage, type UsageLog } from '@/api/client'
 import { cn, fmtDuration, fmtNum, fmtShortTime, fmtTime, fmtTokens, todayStart } from '@/lib/utils'
 import { fmtCost } from '@/lib/cost'
-import { creditTip, useCreditPrice } from '@/lib/metering'
+import { alignGap, creditTip, useCreditPrice } from '@/lib/metering'
 import { fmtCreditUsage } from '@/lib/quota'
 import { stickyActionCell, stickyActionHead, useColumnPrefs, type ColumnDef } from '@/lib/columns'
 import { Badge } from '@/components/ui/badge'
@@ -377,7 +377,9 @@ const protocolLabel = (p: string) => protocolLabels[p] ?? 'Gemini'
             <span v-if="r.cached_tokens">缓存 {{ fmtTokens(r.cached_tokens) }}</span>
             <span v-if="r.cache_write_tokens">写入 {{ fmtTokens(r.cache_write_tokens) }}</span>
             <span v-if="r.thoughts_tokens">推理 {{ fmtTokens(r.thoughts_tokens) }}</span>
-            <span v-if="r.cost_nanos != null">{{ fmtCost(r.cost_nanos) }}</span>
+            <span v-if="r.cost_nanos != null" class="inline-flex items-center gap-1">
+              <CircleAlert v-if="alignGap(r)" class="size-3 text-amber-600 dark:text-amber-400" aria-label="没有完全对齐" />{{ fmtCost(r.cost_nanos) }}
+            </span>
             <span v-if="r.credits != null">{{ fmtCreditUsage(r.credits) }} credit</span>
             <span>耗时 <template v-if="r.first_token_ms != null">{{ fmtDuration(r.first_token_ms) }} / </template>{{ fmtDuration(r.latency_ms) }}</span>
             <span :class="rateOf(r).tone">{{ rateOf(r).text }}</span>
@@ -494,14 +496,18 @@ const protocolLabel = (p: string) => protocolLabels[p] ?? 'Gemini'
                   </HoverCardContent>
                 </HoverCard>
 
-                <!-- 费用：没有 Token 的失败请求不计费，直接显示 —；其余悬停看算式或没算的原因 -->
+                <!-- 费用：没有 Token 的失败请求不计费，直接显示 —；其余悬停看算式或没算的原因。按 credit 对齐调到极限仍没对齐的，
+                     金额前加琥珀色图标，悬停里有差额和原因 -->
                 <span v-else-if="key === 'cost' && !r.total_tokens" class="text-muted-foreground">—</span>
                 <HoverCard v-else-if="key === 'cost'" :open-delay="150" :close-delay="80">
                   <HoverCardTrigger as-child>
                     <span
                       tabindex="0"
-                      :class="cn('cursor-default border-b border-dashed border-muted-foreground/40 outline-none focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-ring/50', r.cost_nanos == null && 'text-muted-foreground')"
-                    >{{ fmtCost(r.cost_nanos) }}</span>
+                      :class="cn('inline-flex cursor-default items-center gap-1 outline-none focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-ring/50', r.cost_nanos == null && 'text-muted-foreground')"
+                    >
+                      <CircleAlert v-if="alignGap(r)" class="size-3.5 text-amber-600 dark:text-amber-400" aria-label="没有完全对齐" />
+                      <span class="border-b border-dashed border-muted-foreground/40">{{ fmtCost(r.cost_nanos) }}</span>
+                    </span>
                   </HoverCardTrigger>
                   <HoverCardContent align="end" class="w-72">
                     <div class="mb-2 text-sm font-semibold">费用（按官方价估算）</div>

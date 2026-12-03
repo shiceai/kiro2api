@@ -2,13 +2,14 @@
 import { computed } from 'vue'
 import type { UsageRecord } from '@/api/client'
 import { cacheRates, fmtCost, fmtRate } from '@/lib/cost'
-import { downstreamCost, fmtMultiplier, useCreditPrice, useDownstreamRate } from '@/lib/metering'
+import { alignGap, downstreamCost, fmtMultiplier, useCreditPrice, useDownstreamRate } from '@/lib/metering'
 import { fmtCreditUsage } from '@/lib/quota'
 import { fmtNum } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
 
 // 一条用量的费用算法：按哪个价格（型号、官方或手动），各部分 token × 单价，合计；设了下游倍率时再加一行下游计费，
-// 对齐过的记录加一行按对齐倍率的费用；最后是这条记录的 credit 和折合的美元，几种成本放在一起对比。费用悬浮和详情弹窗共用。
+// 对齐过的记录加一行按对齐倍率的费用；最后是这条记录的 credit 和折合的美元，几种成本放在一起对比；调到极限仍没对齐的，
+// 再用琥珀色标出差额和原因。费用悬浮和详情弹窗共用。
 // 没算费用时说明原因：没有 token（失败的请求），或记录时还没有这个模型的价格（有了价格后会补算）。
 const props = defineProps<{ record: UsageRecord }>()
 
@@ -16,6 +17,7 @@ const cost = computed(() => props.record.detail?.cost)
 const rate = useDownstreamRate()
 // 对齐过的记录按当时的对齐倍率算一遍，应等于 credit 折算。
 const alignRate = computed(() => (props.record.detail?.cache?.aligned ? (props.record.detail.cache.align_rate ?? 0) : 0))
+const gap = computed(() => alignGap(props.record))
 const rows = computed(() => {
   const r = props.record
   const c = cost.value
@@ -81,7 +83,12 @@ const reason = computed(() =>
         <dt class="text-muted-foreground">{{ credit.label }}</dt>
         <dd>{{ credit.value }}</dd>
       </div>
+      <div v-if="gap && gap.nanos != null" class="flex justify-between gap-3 text-amber-600 dark:text-amber-400">
+        <dt>比 credit 折算{{ gap.nanos < 0 ? '少' : '多' }}</dt>
+        <dd>{{ fmtCost(Math.abs(gap.nanos), true) }}</dd>
+      </div>
     </dl>
+    <p v-if="gap" class="text-amber-600 dark:text-amber-400">没有完全对齐<template v-if="gap.reason">：{{ gap.reason }}</template>。</p>
     <p class="text-muted-foreground">
       单价为美元每百万 token<template v-if="cost.backfilled">；记录时还没有价格，按当时有效的价格补算</template>。
     </p>
