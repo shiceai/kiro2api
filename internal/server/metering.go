@@ -14,7 +14,8 @@ import (
 // 用量口径（设置 → 价格）：扣除 Kiro 系统提示（默认开，见 relay/overhead.go）、模拟提示缓存（默认开，见
 // internal/promptcache；缓存表关停时存进数据目录，启动时读回）、下游计费倍率（默认不设）和 credit 单价（默认 0.02 美元，
 // Kiro 付费套餐里 credit 的价格）。下游计费 = 官方价费用 × 倍率，credit 折合美元 = credit × 单价，都只在管理端显示、
-// 按当前设置算（改了以后历史记录也按新值显示）。
+// 按当前设置算（改了以后历史记录也按新值显示）。按 credit 对齐（默认关，见 relay/creditalign.go）用下游倍率和 credit
+// 单价之比当目标，改的是报给下游、记进用量的缓存读写分配。
 
 // meteringSettings 是用量口径的设置。
 type meteringSettings struct {
@@ -26,6 +27,17 @@ type meteringSettings struct {
 	DownstreamRate float64 `json:"downstream_rate"`
 	// CreditPrice 是每个 credit 折合多少美元，0 表示不折合（管理端不显示折合金额）。
 	CreditPrice float64 `json:"credit_price"`
+	// AlignToCredit 为真时，缓存读写的分配按 credit 调整，让下游计费（官方价费用 × 倍率）等于 credit 折算；
+	// 要先设下游倍率和 credit 单价。
+	AlignToCredit bool `json:"align_to_credit"`
+}
+
+// alignRatio 是按 credit 对齐的比例：每个 credit 对应多少美元的官方价费用（credit 单价 ÷ 下游倍率），不对齐时为 0。
+func (v meteringSettings) alignRatio() float64 {
+	if !v.AlignToCredit || v.DownstreamRate <= 0 || v.CreditPrice <= 0 {
+		return 0
+	}
+	return v.CreditPrice / v.DownstreamRate
 }
 
 // maxDownstreamRate 是下游计费倍率的上限，maxCreditPrice 是 credit 单价的上限（美元）。
@@ -49,6 +61,9 @@ var meteringSetting = jsonSetting[meteringSettings]{
 		if math.IsNaN(v.CreditPrice) || v.CreditPrice < 0 || v.CreditPrice > maxCreditPrice {
 			return errors.New("credit 单价应在 0～100 美元，0 表示不折合")
 		}
+		if v.AlignToCredit && (v.DownstreamRate <= 0 || v.CreditPrice <= 0) {
+			return errors.New("按 credit 对齐要先设下游倍率和 credit 单价")
+		}
 		return nil
 	},
 }
@@ -70,6 +85,7 @@ func (s *Service) loadMetering(ctx context.Context) error {
 	}
 	s.relay.SetDeductSystemPrompt(v.DeductSystemPrompt)
 	s.relay.SetSimulateCache(v.SimulateCache)
+	s.relay.SetCreditAlign(v.alignRatio())
 	if s.cfg.DataDir != "" {
 		path := filepath.Join(s.cfg.DataDir, promptCacheFile)
 		if n, err := s.relay.PromptCache().Load(path); err != nil {
@@ -119,7 +135,9 @@ func (s *Service) adminUpdateMetering(w http.ResponseWriter, r *http.Request) {
 	}
 	s.relay.SetDeductSystemPrompt(v.DeductSystemPrompt)
 	s.relay.SetSimulateCache(v.SimulateCache)
+	s.relay.SetCreditAlign(v.alignRatio())
 	slog.InfoContext(r.Context(), "已修改用量口径设置", "deduct_system_prompt", v.DeductSystemPrompt,
-		"simulate_cache", v.SimulateCache, "downstream_rate", v.DownstreamRate, "credit_price", v.CreditPrice)
+		"simulate_cache", v.SimulateCache, "downstream_rate", v.DownstreamRate, "credit_price", v.CreditPrice,
+		"align_to_credit", v.AlignToCredit)
 	s.writeMetering(w, r, v)
 }

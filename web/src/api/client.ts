@@ -449,8 +449,9 @@ export interface UsageDetail {
   web_search?: { query: string }
   // system_tokens 是从输入里扣掉的 Kiro 系统提示（设置 → 价格的"扣除 Kiro 系统提示"）。
   system_tokens?: number
-  // cache 是模拟的提示缓存（设置 → 价格的"模拟提示缓存"）：write_1h 是缓存写入里 1 小时档的部分。
-  cache?: { simulated: boolean; write_1h?: number }
+  // cache 是模拟的提示缓存（设置 → 价格的"模拟提示缓存"）：write_1h 是缓存写入里 1 小时档的部分；aligned 表示按 credit
+  // 对齐过，sim_read、sim_write 是对齐前的模拟值，capped 表示调到了极限仍没对齐。
+  cache?: { simulated: boolean; write_1h?: number; aligned?: boolean; sim_read?: number; sim_write?: number; capped?: boolean }
 }
 // UsageRequestSummary 是发给上游的请求的结构摘要：bytes 请求体（含信封）字节数，turns 对话条数、roles 按角色，
 // text_chars、system_chars 文字字符数，media 按 MIME 类型的内联数据（count、bytes）和文件引用（files），
@@ -676,6 +677,8 @@ export interface Metering {
   downstream_rate: number
   // credit_price 是每个 credit 折合多少美元（0 表示不折合）。
   credit_price: number
+  // align_to_credit 是按 credit 调整缓存读写的分配，让下游计费等于 credit 折算（要先设下游倍率和 credit 单价）。
+  align_to_credit: boolean
 }
 // SystemOverhead 是一个模型测出的 Kiro 系统提示（token），measured_at 是测量时间。
 export interface SystemOverhead {

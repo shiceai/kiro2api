@@ -371,6 +371,9 @@ func (a *assembler) usage() Usage {
 		u.InputTokens, u.CacheReadTokens, u.CacheWriteTokens, u.CacheWrite1hTokens = s.split(u.InputTokens)
 		u.CacheSimulated = true
 	}
+	if a.req.usageAdjust != nil {
+		a.req.usageAdjust(&u)
+	}
 	return u
 }
 

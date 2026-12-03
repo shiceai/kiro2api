@@ -42,6 +42,12 @@ type UsageDetail struct {
 type UsageCache struct {
 	Simulated bool  `json:"simulated"`
 	Write1h   int64 `json:"write_1h,omitempty"`
+	// Aligned 表示按 credit 对齐过（设置 → 价格的"缓存读写按 credit 对齐"）：SimRead、SimWrite 是对齐前的缓存读取、
+	// 写入；Capped 表示调到了极限仍没对齐（下游计费和 credit 折算还有差距）。
+	Aligned  bool  `json:"aligned,omitempty"`
+	SimRead  int64 `json:"sim_read,omitempty"`
+	SimWrite int64 `json:"sim_write,omitempty"`
+	Capped   bool  `json:"capped,omitempty"`
 }
 
 // UsageWebSearch 是一次联网搜索：Query 是发给上游搜索模型的搜索词（客户端最后一条用户消息，过长截断）。

@@ -132,3 +132,47 @@ func TestBookFind(t *testing.T) {
 		t.Fatalf("Official: %+v %v", e, ok)
 	}
 }
+
+// 按目标费用调整输入的分配：偏高时写入改读取、再普通输入改读取，偏低时读取改写入、再普通输入改写入；
+// 总量不变，普通输入至少留 1；到了极限还差时 full 为假。
+func TestAlign(t *testing.T) {
+	// Sonnet 5.5：输入 $2、5 分钟写入 $2.5、1 小时写入 $4、读取 $0.1、输出 $10（每百万 token）。
+	r := Rates{Input: 2_000_000, Output: 10_000_000, CacheRead: i64(100_000), CacheWrite: i64(2_500_000), CacheWrite1h: i64(4_000_000)}
+	check := func(name string, u Usage, target int64, wantFull bool) Usage {
+		t.Helper()
+		out, full := r.Align(u, target)
+		plain := out.Prompt - out.Cached - out.CacheWrite
+		if out.Prompt != u.Prompt || out.Output != u.Output || plain < 1 || out.Cached < 0 || out.CacheWrite < out.CacheWrite1h || out.CacheWrite1h < 0 {
+			t.Fatalf("%s：分配不合法 %+v", name, out)
+		}
+		if full != wantFull {
+			t.Fatalf("%s：full = %v，费用 %d，目标 %d", name, full, r.Nanos(out), target)
+		}
+		if full && abs(r.Nanos(out)-target) > 2500 {
+			t.Fatalf("%s：费用 %d，目标 %d", name, r.Nanos(out), target)
+		}
+		return out
+	}
+	// 模拟成全部写入（$0.2505），目标 $0.08：写入大部分改成读取。
+	out := check("调低", Usage{Prompt: 100_000, CacheWrite: 100_000, Output: 50}, 80_000_000, true)
+	if out.Cached < 70_000 || out.CacheWrite > 30_000 {
+		t.Fatalf("调低：%+v", out)
+	}
+	// 几乎全部读取（$0.0129），目标 $0.02：一部分读取改成写入。
+	out = check("调高", Usage{Prompt: 100_000, Cached: 99_000, CacheWrite: 1_000, Output: 50}, 20_000_000, true)
+	if out.CacheWrite < 3_000 {
+		t.Fatalf("调高：%+v", out)
+	}
+	// 没有缓存断点（全是普通输入，$0.02），目标 $0.005：普通输入改成读取。
+	check("普通输入改读取", Usage{Prompt: 10_000}, 5_000_000, true)
+	// 1 小时写入先改：$0.04 → $0.03。
+	if out := check("1 小时写入先改", Usage{Prompt: 10_000, CacheWrite: 10_000, CacheWrite1h: 10_000}, 30_000_000, true); out.CacheWrite1h >= 10_000 {
+		t.Fatalf("应先改 1 小时写入：%+v", out)
+	}
+	// 目标太高：全部改成写入（普通输入留 1）仍不够。
+	if out := check("太高", Usage{Prompt: 1_000, Cached: 1_000}, 1_000_000_000, false); out.CacheWrite != 999 {
+		t.Fatalf("太高：%+v", out)
+	}
+	// 目标太低：全部改成读取仍高（输出的费用改不了）。
+	check("太低", Usage{Prompt: 1_000, Output: 1_000}, 0, false)
+}

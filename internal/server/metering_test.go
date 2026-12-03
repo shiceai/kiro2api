@@ -21,7 +21,8 @@ func TestMeteringEndpoints(t *testing.T) {
 		len(v.Overheads) != 0 {
 		t.Fatalf("默认值：%+v", v)
 	}
-	for _, body := range []string{`{"downstream_rate":-1}`, `{"downstream_rate":101}`, `{"credit_price":-0.01}`, `{"credit_price":101}`} {
+	for _, body := range []string{`{"downstream_rate":-1}`, `{"downstream_rate":101}`, `{"credit_price":-0.01}`, `{"credit_price":101}`,
+		`{"align_to_credit":true}`} { // 没设下游倍率时不能按 credit 对齐
 		if resp := doReq(t, srv, http.MethodPut, "/api/admin/settings/metering", nil, body); resp.StatusCode != http.StatusBadRequest {
 			t.Fatalf("%s 应返回 400，实际 %d", body, resp.StatusCode)
 		}
@@ -29,6 +30,10 @@ func TestMeteringEndpoints(t *testing.T) {
 	decode(t, doReq(t, srv, http.MethodPut, "/api/admin/settings/metering", nil, `{"downstream_rate":0.2}`), &v)
 	if !v.Settings.DeductSystemPrompt || v.Settings.DownstreamRate != 0.2 || v.Settings.CreditPrice != 0.02 {
 		t.Fatalf("只改倍率：%+v", v.Settings)
+	}
+	decode(t, doReq(t, srv, http.MethodPut, "/api/admin/settings/metering", nil, `{"align_to_credit":true}`), &v)
+	if r := v.Settings.alignRatio(); !v.Settings.AlignToCredit || r < 0.0999 || r > 0.1001 {
+		t.Fatalf("设了倍率后能按 credit 对齐，比例 = 0.02 ÷ 0.2：%+v", v.Settings)
 	}
 
 	readBody(doReq(t, srv, http.MethodPost, "/v1/messages", auth,

@@ -63,6 +63,8 @@ type Relay struct {
 	// promptCache 是提示缓存模拟的缓存表，cacheOn 是开关（见 promptcache.go）。
 	promptCache *promptcache.Cache
 	cacheOn     atomic.Bool
+	// alignRatio 是按 credit 对齐的比例（float64 的位，见 creditalign.go），0 表示不对齐。
+	alignRatio atomic.Uint64
 
 	// onEvent 是值得告警的事件回调（见 events.go），SetEventHandler 在开始服务前设置；为 nil 时不通知。
 	onEvent func(Event)
@@ -310,6 +312,8 @@ type Request struct {
 
 	// built 是转换好的上游请求（Generate 里生成，换号重试时复用）。
 	built *kiro.Request
+	// align 是按 credit 对齐的结果（见 creditalign.go），不对齐时为 nil。
+	align *alignState
 }
 
 // model 返回请求的模型名（别名解析后）。
@@ -403,6 +407,7 @@ func (r *Relay) Generate(ctx context.Context, req Request) (*Response, error) {
 	scope := pool.Scope(req.Groups)
 	model := req.built.Model
 	cachePlan := r.planCache(req, model, start)
+	req.align = r.alignFor(req, model)
 	p := cfg.policy
 	refreshed := false
 	tried := map[int64]bool{}
@@ -849,6 +854,10 @@ func (r *Relay) recordUsage(resp *Response) {
 		resp.trace.systemTokens = usage.SystemTokens
 		if usage.CacheSimulated {
 			resp.trace.cache = &store.UsageCache{Simulated: true, Write1h: usage.CacheWrite1hTokens}
+			if a := resp.req.align; a != nil && a.done {
+				c := resp.trace.cache
+				c.Aligned, c.SimRead, c.SimWrite, c.Capped = true, a.simRead, a.simWrite, !a.full
+			}
 		}
 		// 上游原始的计量（上下文占用百分比、credit）是缓存计量校准要用的数据，进调试日志。
 		slog.DebugContext(logx.WithRequestID(context.Background(), resp.requestID), "上游计量",

@@ -56,17 +56,24 @@ interface MeteringForm {
   cache: boolean
   rate: number
   creditPrice: number
+  align: boolean
 }
 const metering = ref<MeteringView | null>(null)
 const form = ref<MeteringForm | null>(null)
 const saved = ref('')
 const saving = ref(false)
 const dirty = computed(() => !!form.value && JSON.stringify(form.value) !== saved.value)
+// 按 credit 对齐要先有下游倍率和 credit 单价（对齐的目标是两者之比）。
+const canAlign = computed(() => {
+  const f = form.value
+  return !!f && f.rate > 0 && f.creditPrice > 0
+})
 const problem = computed(() => {
   const f = form.value
   if (!f) return ''
   if (!Number.isNaN(f.rate) && !(f.rate >= 0 && f.rate <= 100)) return '下游倍率应在 0～100，留空表示不设'
   if (!Number.isNaN(f.creditPrice) && !(f.creditPrice >= 0 && f.creditPrice <= 100)) return 'Credit 单价应在 0～100 美元，留空表示不折合'
+  if (f.align && !canAlign.value) return '按 credit 对齐要先设下游倍率和 Credit 单价'
   return ''
 })
 function applyMetering(v: MeteringView) {
@@ -78,6 +85,7 @@ function applyMetering(v: MeteringView) {
     cache: v.settings.simulate_cache,
     rate: r > 0 ? r : NaN,
     creditPrice: price > 0 ? price : NaN,
+    align: v.settings.align_to_credit,
   }
   saved.value = JSON.stringify(form.value)
   setMetering(v.settings)
@@ -93,6 +101,7 @@ async function saveMetering() {
         simulate_cache: f.cache,
         downstream_rate: Number.isNaN(f.rate) ? 0 : f.rate,
         credit_price: Number.isNaN(f.creditPrice) ? 0 : f.creditPrice,
+        align_to_credit: f.align,
       }),
     )
   } catch (e) {
@@ -218,6 +227,7 @@ function sourceText(row: PriceRow): string {
           <p>每个模型第一次用到时，用号池里的账号发一条极短的请求测出系统提示的大小，之后每天重测。测量请求记进用量，密钥显示为"系统提示测量"。</p>
           <p>Kiro 上游自己做缓存，但不报 Claude 模型的缓存读写数。模拟提示缓存按官方规则（客户端的缓存断点、5 分钟或 1 小时过期、按 API Key 共享）算出缓存读取和写入，报给下游、按缓存价算费用；客户端没写缓存断点的请求按官方规则不缓存。</p>
           <p>下游计费 = 官方价费用 × 倍率，只在管理端显示，不扣费；按当前倍率算，改倍率后历史记录也按新倍率显示。</p>
+          <p>按 credit 对齐：请求结束后按实际扣的 credit 调整缓存读取、写入和普通输入的分配（总量不变），让官方价费用 × 下游倍率 = credit × 单价，下游按倍率计费时每条记录都和 credit 折算一致。开着时报给下游的缓存读写不再是官方口径，缓存命中率也跟着变；新增内容远多于已缓存部分的少数请求调到极限也对不齐，详情里会标出来。</p>
           <p>Credit 单价用来把 credit 折合成美元，悬停 credit 时显示。Kiro 付费套餐里的 credit 是 $0.02（如 Pro $20 含 1000），加购的是 $0.04；加购用得多的可以设成两者之间。同样按当前单价算。</p>
         </template>
         <SettingRow label="扣除 Kiro 系统提示" description="输入 token 不含 Kiro 自带的系统提示" input-id="mt-deduct">
@@ -244,6 +254,13 @@ function sourceText(row: PriceRow): string {
         </SettingRow>
         <SettingRow label="Credit 单价" description="悬停 credit 时折合成美元，留空不折合" input-id="mt-credit-price">
           <UnitInput id="mt-credit-price" v-model="form.creditPrice" unit="美元" :min="0" :max="100" :step="0.001" label="Credit 单价" />
+        </SettingRow>
+        <SettingRow
+          label="缓存读写按 credit 对齐"
+          :description="canAlign ? '每条记录的下游计费等于 credit 折算' : '要先设下游倍率和 Credit 单价'"
+          input-id="mt-align"
+        >
+          <Switch id="mt-align" v-model="form.align" :disabled="!canAlign && !form.align" />
         </SettingRow>
       </SettingCard>
     </SettingGrid>

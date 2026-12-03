@@ -149,6 +149,17 @@ func costOf(b *Book, model string, at time.Time, u Usage) *store.UsageCost {
 		Input: a.Input, CacheRead: read, CacheWrite: write, CacheWrite1h: write1h, Output: a.Output, Tier: a.Tier, Promo: a.Promo}
 }
 
+// Align 按 at 时刻有效的价格调整用量里输入的分配，让费用尽量等于 targetNanos（见 Rates.Align）。
+// 没有这个模型的价格时 ok 为假，用量原样返回。
+func (s *Service) Align(model string, at time.Time, u Usage, targetNanos int64) (out Usage, full, ok bool) {
+	e, found := s.Book().Find(model)
+	if !found {
+		return u, false, false
+	}
+	out, full = e.Price.At(u.Prompt, at).Align(u, targetNanos)
+	return out, full, true
+}
+
 // Status 返回最近一次同步的结果，还没同步过时为零值。
 func (s *Service) Status(ctx context.Context) (Status, error) {
 	var st Status

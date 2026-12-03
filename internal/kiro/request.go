@@ -35,7 +35,13 @@ type Request struct {
 	systemOverhead int
 	// cacheShares 是模拟的提示缓存在输入里的占比，零值表示不模拟。
 	cacheShares CacheShares
+	// usageAdjust 是最终用量的调整（见 SetUsageAdjust），nil 表示不调整。
+	usageAdjust func(*Usage)
 }
+
+// SetUsageAdjust 设置最终用量的调整：上游没报 token 用量时，在扣掉系统提示、拆好缓存读写之后、回给客户端之前
+// 调用一次，可以改输入和缓存读写的分配（如按 credit 对齐，见 relay），输入总量要不变。
+func (r *Request) SetUsageAdjust(f func(*Usage)) { r.usageAdjust = f }
 
 // CacheShares 是模拟的提示缓存（见 internal/promptcache）在输入里的占比，按本地估算算出：缓存读取、5 分钟写入、
 // 1 小时写入各占整个输入的比例，其余是普通输入。On 为真表示模拟了（各占比可以都是 0：请求里没有断点）。

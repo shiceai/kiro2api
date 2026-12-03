@@ -468,7 +468,7 @@ function logView(r: UsageRecord): UsageLog {
 }
 
 // 新号预热与请求节奏的设置（接口在下面"设置"一节）。放在这里是因为加载时 tickLive 就要用。
-let metering: Metering = { deduct_system_prompt: true, simulate_cache: true, downstream_rate: 0, credit_price: 0.02 }
+let metering: Metering = { deduct_system_prompt: true, simulate_cache: true, downstream_rate: 0, credit_price: 0.02, align_to_credit: false }
 let warmup: Warmup = { enabled: false, initial_concurrency: 1, successes: 20, age_minutes: 120, initial_interval_ms: 1500, min_interval_ms: 0 }
 
 // demoWarmup 按演示站的预热设置和账号导入时间模拟预热情况（成功数按导入后每 5 分钟一次估），
