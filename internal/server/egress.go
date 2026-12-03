@@ -21,17 +21,17 @@ import (
 
 // 代理测试：都从服务器发起。经代理取出口信息，再测两个延迟。两个第三方都只看到代理的出口 IP。
 //   - 出口：ipinfo.io 给 IP、国家、地区、城市和运营商；取不到时（如被限流）退回 Cloudflare 的 trace，只有 IP 和国家。
-//     这是"这一刻经代理访问它们看到的出口"，按域名分流的代理访问 Google 时可能不同。
-//   - 延迟：新建连接经代理请求两次 Google 的 generate_204（Chrome、Android 检测联网用的地址，返回空的 204）。
-//     到代理是服务器和代理建立 TCP 连接的耗时；到 Google 是第二次请求在已建好的连接上的往返，不含建连和握手，
-//     约等于连接复用时每个请求经代理多出的网络延迟。只到 Google 的接入点，不含 Google 内部到 Cloud Code 后端的一段：
-//     不碰 Cloud Code 接口，不带账号信息，避免用账号的出口发官方客户端不会发的请求。
+//     这是"这一刻经代理访问它们看到的出口"，按域名分流的代理访问 Kiro 时可能不同。
+//   - 延迟：新建连接经代理请求两次 Kiro 数据面（us-east-1）的 /ping（AWS 服务的健康检查地址，返回 200 和几个字节）。
+//     到代理是服务器和代理建立 TCP 连接的耗时；到 Kiro 是第二次请求在已建好的连接上的往返，不含建连和握手，
+//     约等于连接复用时每个请求经代理多出的网络延迟。只到 AWS 的接入点：不碰生成和额度接口，不带账号信息，
+//     避免用账号的出口发官方客户端不会发的请求。账号在其他区域时实际延迟会不同。
 
 // 测试用的地址，测试时替换。
 var (
 	egressGeoURL   = "https://ipinfo.io/json"
 	egressTraceURL = "https://www.cloudflare.com/cdn-cgi/trace"
-	latencyURL     = "https://www.google.com/generate_204"
+	latencyURL     = "https://q.us-east-1.amazonaws.com/ping"
 )
 
 const (
@@ -83,7 +83,7 @@ func testProxy(ctx context.Context, proxyURL string) store.ProxyCheck {
 	connect, rtt, err := latency(ctx, proxyURL)
 	c.ConnectMs = connect
 	if err != nil {
-		c.Error = "出口正常，但经代理连不上 Google：" + err.Error()
+		c.Error = "出口正常，但经代理连不上 Kiro：" + err.Error()
 		return c
 	}
 	c.LatencyMs = rtt
@@ -144,8 +144,8 @@ func proxyGet(ctx context.Context, client *http.Client, target string) ([]byte, 
 	return io.ReadAll(io.LimitReader(resp.Body, 1<<16))
 }
 
-// latency 经代理新建连接请求两次 Google 的 generate_204。connect 是第一次请求里和代理建立 TCP 连接的耗时（到代理），
-// rtt 是第二次请求复用这条连接的往返（到 Google），都是毫秒，测出来时至少 1。连上了代理、但请求失败时 connect 仍有值。
+// latency 经代理新建连接请求两次 Kiro 的 /ping。connect 是第一次请求里和代理建立 TCP 连接的耗时（到代理），
+// rtt 是第二次请求复用这条连接的往返（到 Kiro），都是毫秒，测出来时至少 1。连上了代理、但请求失败时 connect 仍有值。
 func latency(ctx context.Context, proxyURL string) (connect, rtt int64, err error) {
 	client, err := proxyClient(proxyURL)
 	if err != nil {

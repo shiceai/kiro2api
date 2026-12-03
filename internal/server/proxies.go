@@ -43,7 +43,7 @@ type proxyView struct {
 	Username string `json:"username,omitempty"`
 	Status   string `json:"status"`
 	// Egress* 是最近一次测试拿到的出口（IP、国家两位代码、地区、城市、运营商）；ConnectMs 是服务器和代理建立 TCP
-	// 连接的耗时，LatencyMs 是经代理连上 Google 后复用连接的往返，0 表示没测出来；CheckError 是最近一次测试的失败原因。
+	// 连接的耗时，LatencyMs 是经代理连上 Kiro 后复用连接的往返，0 表示没测出来；CheckError 是最近一次测试的失败原因。
 	EgressIP        string         `json:"egress_ip"`
 	EgressCountry   string         `json:"egress_country"`
 	EgressRegion    string         `json:"egress_region"`
@@ -359,7 +359,7 @@ func (s *Service) adminDeleteProxy(w http.ResponseWriter, r *http.Request) {
 	s.writeProxies(w, r)
 }
 
-// adminCheckProxies 测试代理（出口信息和到 Google 的延迟，ids 为空时测试全部），返回测试后的代理列表。
+// adminCheckProxies 测试代理（出口信息和到 Kiro 的延迟，ids 为空时测试全部），返回测试后的代理列表。
 func (s *Service) adminCheckProxies(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		IDs []int64 `json:"ids"`

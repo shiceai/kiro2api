@@ -231,7 +231,7 @@ func TestProxyDownPausesAccount(t *testing.T) {
 	}
 }
 
-// testEndpoints 把测试用的三个地址换成本地服务：ipinfo（geoStatus 不是 200 时失败）、Cloudflare trace、generate_204。
+// testEndpoints 把测试用的三个地址换成本地服务：ipinfo（geoStatus 不是 200 时失败）、Cloudflare trace、Kiro 的 /ping。
 func testEndpoints(t *testing.T, geoStatus int) {
 	t.Helper()
 	geo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -281,7 +281,7 @@ func checkOneProxy(t *testing.T, geoStatus int) (testCheckView, int64) {
 	return out.Proxies[0], through.Load()
 }
 
-// 测试代理：经代理取 ipinfo 的出口信息，再测到代理和到 Google 的延迟（经代理请求两次 generate_204）。
+// 测试代理：经代理取 ipinfo 的出口信息，再测到代理和到 Kiro 的延迟（经代理请求两次 /ping）。
 func TestTestProxy(t *testing.T) {
 	v, through := checkOneProxy(t, http.StatusOK)
 	if v.EgressIP != "203.0.113.9" || v.EgressCountry != "JP" || v.EgressCity != "Tokyo" || v.EgressOrg != "AS64500 Example" ||
@@ -298,7 +298,7 @@ func TestTestProxyFallsBackToTrace(t *testing.T) {
 	}
 }
 
-// 测延迟：第二次请求复用第一次的连接（代理只收到一条新连接），所以到 Google 不含建连；
+// 测延迟：第二次请求复用第一次的连接（代理只收到一条新连接），所以到 Kiro 不含建连；
 // 代理连得上、经代理请求失败时，到代理的耗时仍然记下。
 func TestLatency(t *testing.T) {
 	testEndpoints(t, http.StatusOK)
@@ -325,7 +325,7 @@ func TestLatency(t *testing.T) {
 	l.Close()
 	connect, rtt, err = latency(context.Background(), proxy.URL)
 	if err == nil || connect <= 0 || rtt != 0 {
-		t.Fatalf("google down: connect=%d rtt=%d err=%v", connect, rtt, err)
+		t.Fatalf("kiro down: connect=%d rtt=%d err=%v", connect, rtt, err)
 	}
 }
 
