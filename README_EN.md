@@ -4,27 +4,149 @@
 
 <p align="center"><a href="README.md">简体中文</a> | English</p>
 
-> **In development and not usable yet.** The code starts from [agy2api](https://github.com/shiceai/agy2api)
-> (an Antigravity account pool gateway) and its upstream is being replaced with Kiro. Until that is done the program
-> still behaves like agy2api, and the documents in `docs/` have not been updated.
-
-Goal: manage multiple Kiro accounts (Kiro API keys first) with account selection, cooldown recovery, failover and quota
-avoidance, expose the Anthropic Messages API (Claude Code and similar clients connect directly), and ship with an admin console.
+Manages multiple Kiro accounts (Kiro API keys) with account selection, cooldown recovery, failover and quota avoidance,
+and exposes the Anthropic Messages API so Claude Code and similar clients connect directly. Usage is recorded and reported
+to downstream clients the way the official API would report it, and it ships with an admin console.
 
 > **Risk notice**: this project reaches AWS's Kiro / Amazon Q APIs through Kiro accounts. This may violate Kiro's terms
 > of service, and accounts may be restricted or banned. For learning and technical research only; use at your own risk.
 
+## Features
+
+- **Anthropic API**: `/v1/messages` (streaming and non-streaming), `count_tokens` and the model list, with tool use, images and
+  thinking (signatures round-trip unchanged); official model names sent by Claude Code map to the pool's models automatically
+- **Usage the official way**: input tokens exclude Kiro's own system prompt (measured per model automatically); prompt caching is
+  simulated by the official rules and reported as cache reads and writes, so long sessions are not overbilled downstream at official
+  prices; optional alignment to credits makes every request billed at a fixed downstream rate equal its credit cost
+- **Scheduling**: round robin, smart scoring or reset-first selection, cooldown per account and model, automatic failover,
+  avoiding accounts low on credits, keeping a conversation on the same account (recognizes Claude Code sessions and `X-Session-Id`),
+  and a per-account concurrency limit (defaults by plan tier)
+- **Accounts**: paste or drop Kiro API keys to import in bulk, checking credits and the model catalog before adding; shows credit usage
+  (plan, trial, bonus) and the reset time, disables accounts automatically when a key becomes invalid or the account is suspended,
+  and tests accounts individually
+- **Lower risk**: a fixed machine ID per key, and the declared client version follows Kiro's official releases automatically;
+  optional warm-up for new accounts (gradual ramp-up) and request pacing; optional ban protection that pauses the whole pool for a
+  while after an account is suspended
+- **Egress proxies**: a fixed egress proxy per account (http, https, socks5), with egress and latency-to-Kiro tests
+- **API keys**: expiry, token cap, allowed models, allowed account groups
+- **Overview**: today's requests, tokens, official-price cost and credits with day-over-day change; hourly request, token and latency
+  trends, pool status, and usage per account and per model
+- **Usage and cost**: per-call details: estimated cost at official prices (including cache reads and writes), the credits the
+  upstream actually charged with their dollar value, and optional downstream billing; failures say whether the error came from the
+  upstream or the gateway, with a request summary and the raw upstream error, and request bodies can optionally be saved
+- **Alerts**: suspended accounts, invalid keys, no available account, pool pause, failed proxy checks, low disk space and more, sent to
+  a generic webhook, DingTalk, Feishu, WeCom or Telegram
+- **Operations**: a health check listing what needs attention, background task results, process and host metrics, disk and database usage
+- **Admin console**: works on desktop and mobile, light and dark themes; brute-force protection for the admin password and an IP allowlist
+- **Online upgrade**: one click in the admin console to the latest release, kept after Docker containers are recreated
+
+## Architecture
+
+```mermaid
+flowchart LR
+    claude["Claude Code and other<br/>Anthropic clients"] -->|Anthropic Messages| auth
+    subgraph gw["KIRO2API"]
+        auth["API key auth and limits"] --> pool["Scheduling<br/>cooldown · failover · quota avoidance"]
+        pool -.-> usage["Usage and cost<br/>system prompt deduction · cache simulation"]
+        admin["Admin console"] -.->|accounts · keys · proxies| pool
+    end
+    pool -->|fixed egress proxy per account| kiro["Kiro<br/>(AWS)"]
+```
+
+## Quick start
+
+One-line install (Linux, installed as a systemd service with a generated admin password; run it again to upgrade). The program,
+configuration and data go into a new `kiro2api` directory under the current directory; `--dir` picks another location:
+
+```bash
+curl -fsSL https://github.com/shiceai/kiro2api/releases/latest/download/install.sh | sudo bash
+```
+
+With Docker (images for linux/amd64 and linux/arm64), also in a `kiro2api` directory under the current directory:
+
+```bash
+curl -fsSL https://github.com/shiceai/kiro2api/releases/latest/download/install.sh | bash -s -- --docker
+```
+
+The script downloads and verifies SHA256 checksums; `--help` lists all options (version, listen address, uninstall and more).
+While the repository is private, downloads need authentication; see the [deployment guide](docs/deploy.md#docker-compose) (Chinese).
+
+Open `http://127.0.0.1:8250`, sign in with the admin password, add Kiro API keys on the Accounts page, create an API key on the
+Keys page, and call the gateway (the admin console's Connect page gives ready-to-copy configurations):
+
+```bash
+curl http://127.0.0.1:8250/v1/messages \
+  -H "x-api-key: kiro-xxxxx" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"claude-sonnet-5.5","max_tokens":1024,"messages":[{"role":"user","content":"Hello"}]}'
+```
+
+Before going public, read the [deployment guide](docs/deploy.md) (Chinese): HTTPS reverse proxy, admin access restrictions,
+backups and upgrades, uninstalling, and manual deployment. API details and usage accounting are in the [API notes](docs/api.md) (Chinese).
+
+## Using with Claude Code
+
+Create an API key on the Keys page, then:
+
+```bash
+export ANTHROPIC_BASE_URL=http://127.0.0.1:8250
+export ANTHROPIC_AUTH_TOKEN=kiro-xxxxx
+claude
+```
+
+- Put the key in `ANTHROPIC_AUTH_TOKEN`: with `ANTHROPIC_API_KEY`, a Claude Code that has never signed in reports Not logged in.
+- Model names sent by Claude Code (such as `claude-sonnet-5-5`) map to the pool's models automatically, no aliases needed; to use
+  another model: `claude --model claude-opus-5.5`.
+- Thinking content and signatures round-trip unchanged; Anthropic's server tools (such as WebSearch) are not supported yet.
+- Cache reads and writes in usage are simulated by the official rules (Kiro does not report them); turn this off under
+  Settings → Prices → Usage metering.
+
+## Upgrading
+
+- **Online upgrade**: when a new release is out, the version number in the admin sidebar turns green with an up arrow; open it to read
+  the release notes and upgrade in one click. The service verifies the release package, backs up the database and restarts in place
+  within seconds. The new program lives in the data directory, so it survives Docker container recreation and systemd restarts; a new
+  version that fails to start rolls back automatically, and you can also undo it manually. `KIRO2API_UPDATE=off` disables it.
+- **Manual upgrade**: run the install script again (add `--docker` for Docker); with your own compose file, run
+  `docker compose pull && docker compose up -d`.
+
+See the [deployment guide](docs/deploy.md#在线升级) (Chinese).
+
+## Configuration
+
+Common environment variables, set in `.env`; the full list is in the [deployment guide](docs/deploy.md#环境变量) (Chinese).
+
+| Variable | Description | Default |
+| --- | --- | --- |
+| `KIRO2API_ADMIN_PASSWORD` | Admin password, required | — |
+| `KIRO2API_ADDR` | Listen addresses, comma-separated (such as localhost plus a WireGuard address) | `:8250` |
+| `KIRO2API_DATA_DIR` | Data directory (database and encryption key) | `./data` |
+| `KIRO2API_ADMIN_ALLOW` | Only these IPs may reach the admin console (IPs or CIDRs, comma-separated) | Unrestricted |
+| `KIRO2API_TRUSTED_PROXIES` | Trusted reverse proxies; client IPs are taken only from what they forward | Loopback and private addresses |
+| `KIRO2API_LOG_LEVEL` | Log level: `debug`, `info`, `warn`, `error` | `info` |
+| `KIRO2API_UPDATE` | Online upgrade: check for new versions daily and when the admin console opens; `off` disables it (no GitHub access) | On |
+
+## Building from source
+
+```bash
+cd web && pnpm install && pnpm build && cd ..
+CGO_ENABLED=0 go build -o bin/kiro2api .
+```
+
+Or use `./scripts/build.sh`, which also builds the frontend, injects the version and supports cross-compiling
+(such as `./scripts/build.sh linux/amd64`).
+
 ## Development
 
 ```bash
-# Full check (gofmt, go vet, staticcheck, go test, frontend type check)
-bash scripts/check.sh
+# Use the built-in mock upstream, no real account needed; skip admin authentication
+KIRO2API_EMBED_MOCK=true KIRO2API_ALLOW_NO_ADMIN_AUTH=true KIRO2API_DATA_DIR=./data_dev go run .
 
-# Build (frontend + backend, outputs bin/kiro2api)
-bash scripts/build.sh
+cd web && pnpm dev       # frontend hot reload, /api and /v1 proxied to :8250
+bash scripts/check.sh    # pre-commit checks
 ```
 
-Listens on `127.0.0.1:8250` by default; environment variables use the `KIRO2API_` prefix.
+Development conventions are in [AGENTS.md](AGENTS.md).
 
 ## License
 
