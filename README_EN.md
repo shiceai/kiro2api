@@ -17,7 +17,7 @@ to downstream clients the way the official API would report it, and it ships wit
   thinking (signatures round-trip unchanged); official model names sent by Claude Code map to the pool's models automatically
 - **Usage the official way**: input tokens exclude Kiro's own system prompt (measured per model automatically); prompt caching is
   simulated by the official rules and reported as cache reads and writes, so long sessions are not overbilled downstream at official
-  prices; optional alignment to credits makes every request billed at a fixed downstream rate equal its credit cost
+  prices; optional alignment to credits makes nearly every request billed at a fixed downstream rate equal its credit cost
 - **Scheduling**: round robin, smart scoring or reset-first selection, cooldown per account and model, automatic failover,
   avoiding accounts low on credits, keeping a conversation on the same account (recognizes Claude Code sessions and `X-Session-Id`),
   and a per-account concurrency limit (defaults by plan tier)
@@ -69,7 +69,6 @@ curl -fsSL https://github.com/shiceai/kiro2api/releases/latest/download/install.
 ```
 
 The script downloads and verifies SHA256 checksums; `--help` lists all options (version, listen address, uninstall and more).
-While the repository is private, downloads need authentication; see the [deployment guide](docs/deploy.md#docker-compose) (Chinese).
 
 Open `http://127.0.0.1:8250`, sign in with the admin password, add Kiro API keys on the Accounts page, create an API key on the
 Keys page, and call the gateway (the admin console's Connect page gives ready-to-copy configurations):

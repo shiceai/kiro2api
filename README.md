@@ -15,7 +15,7 @@ Claude Code 等客户端可以直接接入；用量按官方口径记录和报�
 - **Anthropic 接口**：`/v1/messages`（流式和非流式）、`count_tokens` 和模型列表，支持工具调用、图片和思考（签名原样往返）；
   Claude Code 发来的官方模型名自动对应到号池里的模型
 - **按官方口径报用量**：输入 token 扣掉 Kiro 自带的系统提示（按模型自动测量）；按官方规则模拟提示缓存，报缓存读取和写入，
-  下游按官方价计费时长会话的费用不会虚高；可选按 credit 对齐，让下游按固定倍率计费时每条请求都等于 credit 成本
+  下游按官方价计费时长会话的费用不会虚高；可选按 credit 对齐，让下游按固定倍率计费时绝大多数请求都等于 credit 成本
 - **号池调度**：轮询、智能打分或重置优先选号，按账号和模型冷却，失败自动换号，credit 快用完的账号避让，同一对话优先用同一账号
   （认 Claude Code 的会话和 `X-Session-Id`），每个账号有并发上限（按套餐档次分别设默认值）
 - **账号管理**：粘贴或拖入 Kiro API Key 批量导入，导入时先查额度和模型目录确认能用；显示 credit 用量（套餐、试用、奖励）和重置时间，
@@ -61,8 +61,7 @@ curl -fsSL https://github.com/shiceai/kiro2api/releases/latest/download/install.
 curl -fsSL https://github.com/shiceai/kiro2api/releases/latest/download/install.sh | bash -s -- --docker
 ```
 
-脚本会下载并校验 SHA256，`--help` 查看全部选项（指定版本、监听地址、卸载等）。仓库私有期间下载要登录，部署方法见
-[部署说明](docs/deploy.md#docker-compose)。
+脚本会下载并校验 SHA256，`--help` 查看全部选项（指定版本、监听地址、卸载等）。
 
 打开 `http://127.0.0.1:8250`，用管理口令登录，在"账号"页添加 Kiro API Key，在"密钥"页新建 API Key，然后调用
 （管理端"接入"页给出填好地址的配置，可直接复制）：

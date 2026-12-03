@@ -62,11 +62,6 @@ kiro2api/
 
 用发布的镜像（`ghcr.io/shiceai/kiro2api`，linux/amd64、linux/arm64），只需要 `compose.yaml` 和 `.env`。
 
-> **仓库私有期间**：镜像也是私有的，`raw.githubusercontent.com` 和一键安装脚本也下载不了。先在服务器上用 GitHub 令牌
-> （classic 令牌勾 `read:packages`；下载文件还要 `repo`）登录 ghcr：`echo <令牌> | docker login ghcr.io -u <GitHub 用户名> --password-stdin`；
-> `compose.yaml` 和 `deploy/env.example` 从本机复制上去，或在下面的 curl 里加 `-H "Authorization: Bearer <令牌>"`。
-> 在线升级也查不到新版本（GitHub 的接口要登录），升级用 `docker compose pull && docker compose up -d`。
-
 ```bash
 mkdir kiro2api && cd kiro2api
 curl -fsSLO https://raw.githubusercontent.com/shiceai/kiro2api/main/compose.yaml
