@@ -27,7 +27,7 @@ func TestGenerateFailureHidesInternalError(t *testing.T) {
 	srv := httptest.NewServer(svc.Router())
 	defer srv.Close()
 
-	resp := doReq(t, srv, http.MethodPost, "/api/admin/accounts/import", nil, `{"api_key":"mock-refresh-token"}`)
+	resp := doReq(t, srv, http.MethodPost, "/api/admin/accounts/import", nil, `{"api_key":"ksk_mock-key"}`)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("import account: status %d body %s", resp.StatusCode, readBody(resp))
 	}

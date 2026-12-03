@@ -20,8 +20,8 @@ var (
 	anthropicPrice = regexp.MustCompile(`^\$([0-9][0-9,]*(?:\.[0-9]+)?) / MTok$`)
 )
 
-// parseAnthropic 解析 Anthropic 价格页。型号 ID 按显示名换算（"Claude Opus 5.5" → claude-opus-5-5），
-// 与 Antigravity 的命名一致；已退役（retired）的型号不读；"for prompts up to / over N tokens" 两行合成一档分档价。
+// parseAnthropic 解析 Anthropic 价格页。型号 ID 按显示名换算（"Claude Opus 5.5" → claude-opus-5-5，
+// Kiro 的 claude-opus-5.5 查价时换成这个写法，见 Candidates）；已退役（retired）的型号不读；"for prompts up to / over N tokens" 两行合成一档分档价。
 func parseAnthropic(data []byte) ([]Entry, []Skip, error) {
 	text := strings.ReplaceAll(string(data), "\r", "")
 	_, section, found := strings.Cut(text, "\n## Model pricing")

@@ -23,10 +23,10 @@ func usageFixture(t *testing.T) (*Store, int64, int64) {
 		t.Fatal(err)
 	}
 	recs := []*UsageRecord{
-		{RequestID: "r1", AccountID: acc.ID, APIKeyID: key.ID, RequestModel: "gemini-2.5-flash", StatusCode: 200, PromptTokens: 10, OutputTokens: 5, TotalTokens: 15, LatencyMs: 100},
-		{RequestID: "r2", AccountID: acc.ID, APIKeyID: key.ID, RequestModel: "gemini-2.5-flash", StatusCode: 429, LatencyMs: 50, Stream: true},
+		{RequestID: "r1", AccountID: acc.ID, APIKeyID: key.ID, RequestModel: "claude-sonnet-4.5", StatusCode: 200, PromptTokens: 10, OutputTokens: 5, TotalTokens: 15, LatencyMs: 100},
+		{RequestID: "r2", AccountID: acc.ID, APIKeyID: key.ID, RequestModel: "claude-sonnet-4.5", StatusCode: 429, LatencyMs: 50, Stream: true},
 		{RequestID: "r3", AccountID: acc.ID, APIKeyID: key.ID, RequestModel: "claude-opus-5-5", StatusCode: 200, TotalTokens: 30, LatencyMs: 300, Stream: true},
-		{RequestID: "r4", AccountID: 99, APIKeyID: 98, RequestModel: "gemini-2.5-flash", StatusCode: 200, TotalTokens: 7, LatencyMs: 200},
+		{RequestID: "r4", AccountID: 99, APIKeyID: 98, RequestModel: "claude-sonnet-4.5", StatusCode: 200, TotalTokens: 7, LatencyMs: 200},
 	}
 	for i, r := range recs {
 		r.CreatedAt = int64(i+1) * 1000
@@ -101,11 +101,11 @@ func TestUsageDetailFields(t *testing.T) {
 	defer s.Close()
 	ctx := context.Background()
 	i64 := func(v int64) *int64 { return &v }
-	full := &UsageRecord{RequestID: "full", RequestModel: "gemini-3.8-flash", ResolvedModel: "gemini-3.8-flash-high",
-		UpstreamModel: "gemini-3.8-flash-n", Reasoning: "high", PromptTokens: 100, CachedTokens: i64(60),
+	full := &UsageRecord{RequestID: "full", RequestModel: "claude-sonnet-4-5-20250929", ResolvedModel: "claude-sonnet-4-5",
+		UpstreamModel: "claude-sonnet-4.5", Reasoning: "high", PromptTokens: 100, CachedTokens: i64(60),
 		ThoughtsTokens: i64(30), OutputTokens: 10, TotalTokens: 140, StatusCode: 200, Stream: true,
 		FirstTokenMs: i64(250), LatencyMs: 1200}
-	bare := &UsageRecord{RequestID: "bare", RequestModel: "gemini-2.5-flash", StatusCode: 200}
+	bare := &UsageRecord{RequestID: "bare", RequestModel: "claude-sonnet-4.5", StatusCode: 200}
 	if err := s.InsertUsage(ctx, full, bare); err != nil {
 		t.Fatal(err)
 	}

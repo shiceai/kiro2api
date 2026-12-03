@@ -20,7 +20,7 @@ func newCipher(t *testing.T, key string) *Cipher {
 // 加密后能解回原文；空串原样进出；同一明文每次密文不同（随机 nonce）。
 func TestEncryptDecryptRoundTrip(t *testing.T) {
 	c := newCipher(t, "key-material")
-	for _, plain := range []string{"1//refresh-token", "带中文的 secret", ""} {
+	for _, plain := range []string{"ksk_example-key", "带中文的 secret", ""} {
 		enc, err := c.Encrypt(plain)
 		if err != nil {
 			t.Fatal(err)

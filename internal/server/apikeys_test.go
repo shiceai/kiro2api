@@ -216,14 +216,14 @@ func TestGlobMatch(t *testing.T) {
 		pattern, s string
 		want       bool
 	}{
-		{"gemini-3-pro-high", "gemini-3-pro-high", true},
-		{"gemini-3-pro-high", "gemini-3-pro-low", false},
-		{"gemini-*", "gemini-2.5-flash", true},
-		{"gemini-*", "claude-sonnet-5-5", false},
+		{"claude-opus-4.5", "claude-opus-4.5", true},
+		{"claude-opus-4.5", "claude-opus-4.6", false},
+		{"gpt-*", "gpt-5.6-sol", true},
+		{"gpt-*", "claude-sonnet-5-5", false},
 		{"*", "anything", true},
-		{"*-flash", "gemini-3.8-flash", true},
-		{"gemini-*-flash", "gemini-3.8-flash", true},
-		{"gemini-*-flash", "gemini-3.8-flash-high", false},
+		{"*-sol", "gpt-5.6-sol", true},
+		{"gpt-*-sol", "gpt-5.6-sol", true},
+		{"gpt-*-sol", "gpt-5.6-sol-thinking", false},
 		{"claude-*-5-5*", "claude-opus-5-5-high", true},
 		{"ab*b", "ab", false},
 	}

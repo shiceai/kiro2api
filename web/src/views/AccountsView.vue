@@ -201,7 +201,7 @@ function onTagChanged(from: string, to: string) {
   load()
 }
 // 同步时 Key 已失效或账号被上游停用（账号已被停用），提示多停留一会儿。
-function reauthAction(e: unknown): ExternalToast {
+function revokedToast(e: unknown): ExternalToast {
   if (!(e instanceof ApiError) || (e.code !== 'invalid_key' && e.code !== 'suspended')) return {}
   return { duration: 15000 }
 }
@@ -255,7 +255,7 @@ async function act(a: Account, what: string, fn: () => Promise<unknown>) {
   try {
     await fn()
   } catch (e) {
-    toastError(`${what}失败：${accountLabel(a)}`, e, reauthAction(e))
+    toastError(`${what}失败：${accountLabel(a)}`, e, revokedToast(e))
   } finally {
     busy.value = null
   }
@@ -367,7 +367,7 @@ async function batchSync() {
   await load()
   toastBatchSync(list.length, failed)
 }
-// 汇总提示：全部成功只报数量；有失败的逐个列出原因（最多 5 个），有 refresh token 失效的给"重新授权"。
+// 汇总提示：全部成功只报数量；有失败的逐个列出原因（最多 5 个），有 Key 失效或账号停用的提示多停留一会儿。
 function toastBatchSync(total: number, failed: { email: string; error: unknown }[]) {
   if (!failed.length) {
     toast.success(`已同步 ${total} 个账号`)
@@ -380,7 +380,7 @@ function toastBatchSync(total: number, failed: { email: string; error: unknown }
     description: lines.join('\n'),
     duration: 12000,
     classes: { description: 'whitespace-pre-line' },
-    ...(revoked ? reauthAction(revoked.error) : {}),
+    ...(revoked ? revokedToast(revoked.error) : {}),
   }
   if (failed.length === total) toast.error(`${total} 个账号同步失败`, options)
   else toast.warning(`同步完成：成功 ${total - failed.length} 个，失败 ${failed.length} 个`, options)

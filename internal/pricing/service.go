@@ -99,7 +99,7 @@ func New(st *store.Store) *Service {
 	return s
 }
 
-// Load 从库读入价格表。已不再同步的来源（如早先同步的 Google 价格）的官方价留在库里，不读。
+// Load 从库读入价格表。已不再同步的来源的官方价留在库里，不读。
 func (s *Service) Load(ctx context.Context) error {
 	rows, err := s.store.ListModelPrices(ctx)
 	if err != nil {

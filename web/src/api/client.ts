@@ -13,7 +13,7 @@ export function clearAdminPassword() {
 
 export class ApiError extends Error {
   status: number
-  // 部分接口在错误里带机器可读的原因，如同步时 refresh token 已失效为 invalid_grant。
+  // 部分接口在错误里带机器可读的原因，如同步时 Kiro API Key 已失效为 invalid_key。
   code?: string
   constructor(status: number, message: string, code?: string) {
     super(message)

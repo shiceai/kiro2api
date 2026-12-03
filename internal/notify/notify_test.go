@@ -24,12 +24,12 @@ func TestRender(t *testing.T) {
 	loc, _ := time.LoadLocation("Asia/Shanghai")
 	at := time.Date(2026, 11, 27, 10, 52, 3, 0, time.UTC)
 	m := Message{Event: EventNoAccount, Title: "没有可用账号", At: at, Fields: []Field{
-		{Label: "模型", Value: "gemini-3.5-flash"},
+		{Label: "模型", Value: "claude-sonnet-5.5"},
 		{Label: "最早恢复", Time: at.Add(90 * time.Second)},
 		{Label: "申诉", Value: ""}, // 空值不写
 	}}
 	r := render(m, Settings{Instance: "生产"}, loc)
-	want := "【Kiro2API】没有可用账号\n实例：生产\n模型：gemini-3.5-flash\n最早恢复：2026-11-27 18:53:33（UTC+08:00）\n时间：2026-11-27 18:52:03（UTC+08:00）"
+	want := "【Kiro2API】没有可用账号\n实例：生产\n模型：claude-sonnet-5.5\n最早恢复：2026-11-27 18:53:33（UTC+08:00）\n时间：2026-11-27 18:52:03（UTC+08:00）"
 	if r.text != want {
 		t.Fatalf("渲染结果不对：\n%s\n期望：\n%s", r.text, want)
 	}

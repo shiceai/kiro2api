@@ -33,41 +33,41 @@ func TestHealthDecay(t *testing.T) {
 // 智能：近期失败多、额度少、延迟高、负载高的账号分数低，少选；分数接近的轮流。
 func TestSmartStrategy(t *testing.T) {
 	f := newFixture(t)
-	a := f.addAccount("a@example.com", "enabled", "gemini-3-flash")
-	b := f.addAccount("b@example.com", "enabled", "gemini-3-flash")
+	a := f.addAccount("a@example.com", "enabled", "claude-haiku-4.5")
+	b := f.addAccount("b@example.com", "enabled", "claude-haiku-4.5")
 	f.reload()
 	f.pool.SetStrategy(StrategySmart)
 
-	if got := f.selectIDs("gemini-3-flash", 4); got[a] != 2 || got[b] != 2 {
+	if got := f.selectIDs("claude-haiku-4.5", 4); got[a] != 2 || got[b] != 2 {
 		t.Fatalf("分数相同应轮流：%v", got)
 	}
 	for range 3 {
 		f.pool.NoteFailure(a)
 	}
-	if got := f.selectIDs("gemini-3-flash", 4); got[b] != 4 {
+	if got := f.selectIDs("claude-haiku-4.5", 4); got[b] != 4 {
 		t.Fatalf("近期失败多的 a 应少选：%v", got)
 	}
 
 	g := newFixture(t)
-	c := g.addAccount("c@example.com", "enabled", "gemini-3-flash")
-	d := g.addAccount("d@example.com", "enabled", "gemini-3-flash")
+	c := g.addAccount("c@example.com", "enabled", "claude-haiku-4.5")
+	d := g.addAccount("d@example.com", "enabled", "claude-haiku-4.5")
 	g.setLeft(c, 0.2)
 	g.setLeft(d, 0.9)
 	g.pool.SetStrategy(StrategySmart)
-	if got := g.selectIDs("gemini-3-flash", 4); got[d] != 4 {
+	if got := g.selectIDs("claude-haiku-4.5", 4); got[d] != 4 {
 		t.Fatalf("额度多的 d 应优先：%v", got)
 	}
 	// d 的首字延迟 60 秒：延迟分 0.14，比 c 低 0.43，盖过额度的差（0.56）还差一点，仍选 d；再加上负载就轮到 c。
 	g.pool.NoteSuccess(d, 60*time.Second)
-	if got := g.selectIDs("gemini-3-flash", 2); got[d] != 2 {
+	if got := g.selectIDs("claude-haiku-4.5", 2); got[d] != 2 {
 		t.Fatalf("额度差更大时仍选 d：%v", got)
 	}
 	g.pool.SetDefaultConcurrency(UniformConcurrency(2))
-	held, err := g.pool.Select(nil, "gemini-3-flash", map[int64]bool{c: true}, 0)
+	held, err := g.pool.Select(nil, "claude-haiku-4.5", map[int64]bool{c: true}, 0)
 	if err != nil || held.Account.ID != d {
 		t.Fatalf("应占住 d：%v %v", held, err)
 	}
-	if id, _, err := g.pick("gemini-3-flash"); err != nil || id != c {
+	if id, _, err := g.pick("claude-haiku-4.5"); err != nil || id != c {
 		t.Fatalf("d 一半名额被占、延迟又高时应选 c：%d %v", id, err)
 	}
 	held.Release()
@@ -76,48 +76,48 @@ func TestSmartStrategy(t *testing.T) {
 // 重置优先：先用额度最早重置的账号；没用过的窗口（剩 100%）排在后面；同时重置的选负载低的；都不知道时轮流。
 func TestResetFirstStrategy(t *testing.T) {
 	f := newFixture(t)
-	a := f.addAccount("a@example.com", "enabled", "gemini-3-flash")
-	b := f.addAccount("b@example.com", "enabled", "gemini-3-flash")
-	c := f.addAccount("c@example.com", "enabled", "gemini-3-flash")
+	a := f.addAccount("a@example.com", "enabled", "claude-haiku-4.5")
+	b := f.addAccount("b@example.com", "enabled", "claude-haiku-4.5")
+	c := f.addAccount("c@example.com", "enabled", "claude-haiku-4.5")
 	now := time.Now()
-	f.setReset(a, "gemini-3-flash", 0.5, now.Add(3*time.Hour))
-	f.setReset(b, "gemini-3-flash", 0.7, now.Add(time.Hour))
-	f.setReset(c, "gemini-3-flash", 1, now.Add(30*time.Minute)) // 没用过：重置时间不算
+	f.setReset(a, "claude-haiku-4.5", 0.5, now.Add(3*time.Hour))
+	f.setReset(b, "claude-haiku-4.5", 0.7, now.Add(time.Hour))
+	f.setReset(c, "claude-haiku-4.5", 1, now.Add(30*time.Minute)) // 没用过：重置时间不算
 	f.pool.SetStrategy(StrategyResetFirst)
 
-	if got := f.selectIDs("gemini-3-flash", 3); got[b] != 3 {
+	if got := f.selectIDs("claude-haiku-4.5", 3); got[b] != 3 {
 		t.Fatalf("应一直选最早重置的 b：%v", got)
 	}
 	// b 并发满了：选下一个重置的 a，而不是没用过的 c。
 	f.pool.SetDefaultConcurrency(UniformConcurrency(1))
-	held, err := f.pool.Select(nil, "gemini-3-flash", nil, 0)
+	held, err := f.pool.Select(nil, "claude-haiku-4.5", nil, 0)
 	if err != nil || held.Account.ID != b {
 		t.Fatalf("应先选 b：%v %v", held, err)
 	}
-	if id, _, err := f.pick("gemini-3-flash"); err != nil || id != a {
+	if id, _, err := f.pick("claude-haiku-4.5"); err != nil || id != a {
 		t.Fatalf("b 满了应选 a：%d %v", id, err)
 	}
 	held.Release()
 
 	// a、b 在同一分钟内重置：选负载低的。
-	f.setReset(a, "gemini-3-flash", 0.5, now.Add(time.Hour+20*time.Second))
+	f.setReset(a, "claude-haiku-4.5", 0.5, now.Add(time.Hour+20*time.Second))
 	f.pool.SetDefaultConcurrency(UniformConcurrency(4))
-	held, err = f.pool.Select(nil, "gemini-3-flash", map[int64]bool{a: true, c: true}, 0)
+	held, err = f.pool.Select(nil, "claude-haiku-4.5", map[int64]bool{a: true, c: true}, 0)
 	if err != nil || held.Account.ID != b {
 		t.Fatalf("应占住 b：%v %v", held, err)
 	}
-	if id, _, err := f.pick("gemini-3-flash"); err != nil || id != a {
+	if id, _, err := f.pick("claude-haiku-4.5"); err != nil || id != a {
 		t.Fatalf("同时重置时应选负载低的 a：%d %v", id, err)
 	}
 	held.Release()
 
 	// 都不知道重置时间（都没用过）：轮流。
 	g := newFixture(t)
-	x := g.addAccount("x@example.com", "enabled", "gemini-3-flash")
-	y := g.addAccount("y@example.com", "enabled", "gemini-3-flash")
+	x := g.addAccount("x@example.com", "enabled", "claude-haiku-4.5")
+	y := g.addAccount("y@example.com", "enabled", "claude-haiku-4.5")
 	g.reload()
 	g.pool.SetStrategy(StrategyResetFirst)
-	if got := g.selectIDs("gemini-3-flash", 4); got[x] != 2 || got[y] != 2 {
+	if got := g.selectIDs("claude-haiku-4.5", 4); got[x] != 2 || got[y] != 2 {
 		t.Fatalf("都不知道重置时间时应轮流：%v", got)
 	}
 }

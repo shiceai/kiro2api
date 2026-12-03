@@ -11,78 +11,78 @@ import (
 
 func TestSelectFiltersAndRoundRobin(t *testing.T) {
 	f := newFixture(t)
-	flash := f.addAccount("a@example.com", "enabled", "gemini-2.5-flash", "claude-sonnet")
-	unknown := f.addAccount("b@example.com", "enabled")                      // 目录未知，放行
-	f.addAccount("d@example.com", "disabled", "gemini-2.5-flash")            // 停用
-	proOnly := f.addAccount("e@example.com", "enabled", "gemini-3-pro-high") // 不含该模型
+	sonnet := f.addAccount("a@example.com", "enabled", "claude-sonnet-4.5", "claude-sonnet")
+	unknown := f.addAccount("b@example.com", "enabled")                     // 目录未知，放行
+	f.addAccount("d@example.com", "disabled", "claude-sonnet-4.5")          // 停用
+	opusOnly := f.addAccount("e@example.com", "enabled", "claude-opus-4.5") // 不含该模型
 	f.reload()
 
-	got := f.selectIDs("gemini-2.5-flash", 4)
-	if len(got) != 2 || got[flash] != 2 || got[unknown] != 2 {
-		t.Fatalf("应在 %d、%d 之间轮询各两次，实际 %v", flash, unknown, got)
+	got := f.selectIDs("claude-sonnet-4.5", 4)
+	if len(got) != 2 || got[sonnet] != 2 || got[unknown] != 2 {
+		t.Fatalf("应在 %d、%d 之间轮询各两次，实际 %v", sonnet, unknown, got)
 	}
-	got = f.selectIDs("gemini-3-pro-high", 4)
-	if len(got) != 2 || got[proOnly] == 0 || got[unknown] == 0 {
-		t.Fatalf("gemini-3-pro-high 应选 %d 或 %d，实际 %v", proOnly, unknown, got)
+	got = f.selectIDs("claude-opus-4.5", 4)
+	if len(got) != 2 || got[opusOnly] == 0 || got[unknown] == 0 {
+		t.Fatalf("claude-opus-4.5 应选 %d 或 %d，实际 %v", opusOnly, unknown, got)
 	}
 }
 
 func TestSelectReadsSnapshotNotStore(t *testing.T) {
 	f := newFixture(t)
-	if _, _, err := f.pick("gemini-2.5-flash"); err != ErrNoAccount {
+	if _, _, err := f.pick("claude-sonnet-4.5"); err != ErrNoAccount {
 		t.Fatalf("未加载时应返回 ErrNoAccount，实际 %v", err)
 	}
 
-	id := f.addAccount("a@example.com", "enabled", "gemini-2.5-flash")
-	if _, _, err := f.pick("gemini-2.5-flash"); err != ErrNoAccount {
+	id := f.addAccount("a@example.com", "enabled", "claude-sonnet-4.5")
+	if _, _, err := f.pick("claude-sonnet-4.5"); err != ErrNoAccount {
 		t.Fatalf("入库但未 Reload 时不应选到账号，实际 %v", err)
 	}
 	f.reload()
-	if got, _, err := f.pick("gemini-2.5-flash"); err != nil || got != id {
+	if got, _, err := f.pick("claude-sonnet-4.5"); err != nil || got != id {
 		t.Fatalf("Reload 后应选到 %d，实际 %d %v", id, got, err)
 	}
 
 	if err := f.store.SetAccountStatus(context.Background(), id, "disabled", ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := f.pick("gemini-2.5-flash"); err != nil {
+	if _, _, err := f.pick("claude-sonnet-4.5"); err != nil {
 		t.Fatalf("停用但未 Reload 时仍按旧快照选号，实际 %v", err)
 	}
 	f.reload()
-	if _, _, err := f.pick("gemini-2.5-flash"); err != ErrNoAccount {
+	if _, _, err := f.pick("claude-sonnet-4.5"); err != ErrNoAccount {
 		t.Fatalf("停用并 Reload 后不应再选到，实际 %v", err)
 	}
 }
 
-// 冷却按"账号 × 模型"生效：同族的其它模型、其它族都不受影响；只延长不缩短；到期恢复。
+// 冷却按"账号 × 模型"生效：同一账号的其它模型不受影响；只延长不缩短；到期恢复。
 func TestCooldownByModel(t *testing.T) {
 	f := newFixture(t)
-	a := f.addAccount("a@example.com", "enabled", "gemini-2.5-flash", "gemini-3-pro-high")
-	b := f.addAccount("b@example.com", "enabled", "gemini-2.5-flash", "gemini-3-pro-high")
+	a := f.addAccount("a@example.com", "enabled", "claude-sonnet-4.5", "claude-opus-4.5")
+	b := f.addAccount("b@example.com", "enabled", "claude-sonnet-4.5", "claude-opus-4.5")
 	f.reload()
 
-	f.cooldown(a, "gemini-2.5-flash", time.Minute)
-	if got := f.selectIDs("gemini-2.5-flash", 3); len(got) != 1 || got[b] != 3 {
-		t.Fatalf("gemini-2.5-flash 应只选 %d，实际 %v", b, got)
+	f.cooldown(a, "claude-sonnet-4.5", time.Minute)
+	if got := f.selectIDs("claude-sonnet-4.5", 3); len(got) != 1 || got[b] != 3 {
+		t.Fatalf("claude-sonnet-4.5 应只选 %d，实际 %v", b, got)
 	}
-	if got := f.selectIDs("gemini-3-pro-high", 4); len(got) != 2 {
-		t.Fatalf("同族的其它模型不应受影响，实际 %v", got)
+	if got := f.selectIDs("claude-opus-4.5", 4); len(got) != 2 {
+		t.Fatalf("其它模型不应受影响，实际 %v", got)
 	}
 
-	f.cooldown(a, "gemini-2.5-flash", time.Second)
-	if until := f.pool.cooldowns[cooldownKey{a, "gemini-2.5-flash"}].until; time.Until(until) < 30*time.Second {
+	f.cooldown(a, "claude-sonnet-4.5", time.Second)
+	if until := f.pool.cooldowns[cooldownKey{a, "claude-sonnet-4.5"}].until; time.Until(until) < 30*time.Second {
 		t.Fatalf("冷却被缩短到 %v", time.Until(until))
 	}
 
-	f.pool.cooldowns[cooldownKey{a, "gemini-2.5-flash"}] = cooldown{until: time.Now().Add(-time.Second)}
-	if got := f.selectIDs("gemini-2.5-flash", 4); len(got) != 2 {
+	f.pool.cooldowns[cooldownKey{a, "claude-sonnet-4.5"}] = cooldown{until: time.Now().Add(-time.Second)}
+	if got := f.selectIDs("claude-sonnet-4.5", 4); len(got) != 2 {
 		t.Fatalf("冷却到期后应恢复轮询，实际 %v", got)
 	}
 
 	// 都在冷却：返回最早恢复的时间。
-	f.cooldown(a, "gemini-2.5-flash", 10*time.Minute)
-	f.cooldown(b, "gemini-2.5-flash", 2*time.Minute)
-	_, _, err := f.pick("gemini-2.5-flash")
+	f.cooldown(a, "claude-sonnet-4.5", 10*time.Minute)
+	f.cooldown(b, "claude-sonnet-4.5", 2*time.Minute)
+	_, _, err := f.pick("claude-sonnet-4.5")
 	var ue *UnavailableError
 	if !errors.As(err, &ue) || !errors.Is(err, ErrNoAccount) || ue.Busy {
 		t.Fatalf("全部冷却时应返回 UnavailableError（也是 ErrNoAccount），实际 %v", err)
@@ -95,9 +95,9 @@ func TestCooldownByModel(t *testing.T) {
 // 冷却写库，新号池读回后仍然生效；过期的不读回。
 func TestCooldownPersisted(t *testing.T) {
 	f := newFixture(t)
-	a := f.addAccount("a@example.com", "enabled", "gemini-2.5-flash", "claude-sonnet")
+	a := f.addAccount("a@example.com", "enabled", "claude-sonnet-4.5", "claude-sonnet")
 	f.reload()
-	f.cooldown(a, "gemini-2.5-flash", time.Hour)
+	f.cooldown(a, "claude-sonnet-4.5", time.Hour)
 
 	restarted := New(f.store, f.enc)
 	if err := restarted.Reload(context.Background()); err != nil {
@@ -106,7 +106,7 @@ func TestCooldownPersisted(t *testing.T) {
 	if err := restarted.LoadCooldowns(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := restarted.Select(nil, "gemini-2.5-flash", nil, 0); !errors.Is(err, ErrNoAccount) {
+	if _, err := restarted.Select(nil, "claude-sonnet-4.5", nil, 0); !errors.Is(err, ErrNoAccount) {
 		t.Fatalf("重启后冷却应仍生效，实际 %v", err)
 	}
 	if lease, err := restarted.Select(nil, "claude-sonnet", nil, 0); err != nil {
@@ -115,23 +115,23 @@ func TestCooldownPersisted(t *testing.T) {
 		lease.Release()
 	}
 	got := restarted.Cooldowns()[a]
-	if len(got) != 1 || got[0].Model != "gemini-2.5-flash" || got[0].Reason != "rate_limit" {
+	if len(got) != 1 || got[0].Model != "claude-sonnet-4.5" || got[0].Reason != "rate_limit" {
 		t.Fatalf("Cooldowns 应列出这条冷却：%+v", got)
 	}
 }
 
 func TestSelectModelNotFound(t *testing.T) {
 	f := newFixture(t)
-	if _, _, err := f.pick("gemini-9-flash"); err != ErrNoAccount {
+	if _, _, err := f.pick("claude-sonnet-9"); err != ErrNoAccount {
 		t.Fatalf("没有可调度账号时应返回 ErrNoAccount，实际 %v", err)
 	}
-	a := f.addAccount("a@example.com", "enabled", "gemini-2.5-flash")
+	a := f.addAccount("a@example.com", "enabled", "claude-sonnet-4.5")
 	f.reload()
-	if _, _, err := f.pick("gemini-9-flash"); err != ErrModelNotFound {
+	if _, _, err := f.pick("claude-sonnet-9"); err != ErrModelNotFound {
 		t.Fatalf("没有账号能解析时应返回 ErrModelNotFound，实际 %v", err)
 	}
-	f.cooldown(a, "gemini-2.5-flash", time.Minute)
-	if _, _, err := f.pick("gemini-2.5-flash"); !errors.Is(err, ErrNoAccount) {
+	f.cooldown(a, "claude-sonnet-4.5", time.Minute)
+	if _, _, err := f.pick("claude-sonnet-4.5"); !errors.Is(err, ErrNoAccount) {
 		t.Fatalf("能解析但都在冷却时应返回 ErrNoAccount，实际 %v", err)
 	}
 }
@@ -151,8 +151,8 @@ func TestLookup(t *testing.T) {
 // 并发上限：默认值和账号单独设置都生效；满了的账号跳过，全满时返回 Busy；归还后恢复。
 func TestConcurrencyLimit(t *testing.T) {
 	f := newFixture(t)
-	a := f.addAccount("a@example.com", "enabled", "gemini-2.5-flash")
-	b := f.addAccount("b@example.com", "enabled", "gemini-2.5-flash")
+	a := f.addAccount("a@example.com", "enabled", "claude-sonnet-4.5")
+	b := f.addAccount("b@example.com", "enabled", "claude-sonnet-4.5")
 	if err := f.store.SetAccountMaxConcurrency(context.Background(), b, 1); err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +161,7 @@ func TestConcurrencyLimit(t *testing.T) {
 
 	var leases []*Lease
 	for range 3 {
-		l, err := f.pool.Select(nil, "gemini-2.5-flash", nil, 0)
+		l, err := f.pool.Select(nil, "claude-sonnet-4.5", nil, 0)
 		if err != nil {
 			t.Fatalf("前 3 个请求应有名额（a 2 个、b 1 个）：%v", err)
 		}
@@ -170,14 +170,14 @@ func TestConcurrencyLimit(t *testing.T) {
 	if f.pool.InFlight(a) != 2 || f.pool.InFlight(b) != 1 {
 		t.Fatalf("a 应占 2 个、b 占 1 个，实际 %d、%d", f.pool.InFlight(a), f.pool.InFlight(b))
 	}
-	_, err := f.pool.Select(nil, "gemini-2.5-flash", nil, 0)
+	_, err := f.pool.Select(nil, "claude-sonnet-4.5", nil, 0)
 	var ue *UnavailableError
 	if !errors.As(err, &ue) || !ue.Busy || !ue.RetryAt.IsZero() {
 		t.Fatalf("全满时应返回 Busy，实际 %v", err)
 	}
 	leases[0].Release()
 	leases[0].Release() // 重复归还无副作用
-	l, err := f.pool.Select(nil, "gemini-2.5-flash", nil, 0)
+	l, err := f.pool.Select(nil, "claude-sonnet-4.5", nil, 0)
 	if err != nil || l.Account.ID != leases[0].Account.ID {
 		t.Fatalf("归还后应能再选到同一账号：%v %v", l, err)
 	}
@@ -189,8 +189,8 @@ func TestConcurrencyLimit(t *testing.T) {
 // InFlightAll 取所有账号当前并发的快照：占用为 0 的不在表里，返回的是副本（改它不影响号池）。
 func TestInFlightAll(t *testing.T) {
 	f := newFixture(t)
-	a := f.addAccount("a@example.com", "enabled", "gemini-2.5-flash")
-	b := f.addAccount("b@example.com", "enabled", "gemini-2.5-flash")
+	a := f.addAccount("a@example.com", "enabled", "claude-sonnet-4.5")
+	b := f.addAccount("b@example.com", "enabled", "claude-sonnet-4.5")
 	f.reload()
 	f.pool.SetDefaultConcurrency(UniformConcurrency(5))
 
@@ -200,13 +200,13 @@ func TestInFlightAll(t *testing.T) {
 
 	var leases []*Lease
 	for range 2 {
-		l, err := f.pool.Select(nil, "gemini-2.5-flash", map[int64]bool{b: true}, 0) // 固定选 a
+		l, err := f.pool.Select(nil, "claude-sonnet-4.5", map[int64]bool{b: true}, 0) // 固定选 a
 		if err != nil {
 			t.Fatal(err)
 		}
 		leases = append(leases, l)
 	}
-	l, err := f.pool.Select(nil, "gemini-2.5-flash", map[int64]bool{a: true}, 0) // 选 b
+	l, err := f.pool.Select(nil, "claude-sonnet-4.5", map[int64]bool{a: true}, 0) // 选 b
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,10 +233,10 @@ func TestInFlightAll(t *testing.T) {
 // Acquire 在并发全满时等名额释放；等不到时返回 Busy；冷却（而不是并发满）时不等。
 func TestAcquireWaitsForSlot(t *testing.T) {
 	f := newFixture(t)
-	a := f.addAccount("a@example.com", "enabled", "gemini-2.5-flash")
+	a := f.addAccount("a@example.com", "enabled", "claude-sonnet-4.5")
 	f.reload()
 	f.pool.SetDefaultConcurrency(UniformConcurrency(1))
-	held, err := f.pool.Select(nil, "gemini-2.5-flash", nil, 0)
+	held, err := f.pool.Select(nil, "claude-sonnet-4.5", nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,19 +245,19 @@ func TestAcquireWaitsForSlot(t *testing.T) {
 		held.Release()
 	}()
 	start := time.Now()
-	l, err := f.pool.Acquire(context.Background(), nil, "gemini-2.5-flash", nil, 0, false, 2*time.Second)
+	l, err := f.pool.Acquire(context.Background(), nil, "claude-sonnet-4.5", nil, 0, false, 2*time.Second)
 	if err != nil || time.Since(start) < 40*time.Millisecond {
 		t.Fatalf("应等到名额释放后选到：%v（等了 %v）", err, time.Since(start))
 	}
 	start = time.Now()
-	if _, err := f.pool.Acquire(context.Background(), nil, "gemini-2.5-flash", nil, 0, false, 100*time.Millisecond); !errors.Is(err, ErrNoAccount) || time.Since(start) < 90*time.Millisecond {
+	if _, err := f.pool.Acquire(context.Background(), nil, "claude-sonnet-4.5", nil, 0, false, 100*time.Millisecond); !errors.Is(err, ErrNoAccount) || time.Since(start) < 90*time.Millisecond {
 		t.Fatalf("等不到时应在超时后返回：%v（等了 %v）", err, time.Since(start))
 	}
 	l.Release()
 
-	f.cooldown(a, "gemini-2.5-flash", time.Minute)
+	f.cooldown(a, "claude-sonnet-4.5", time.Minute)
 	start = time.Now()
-	if _, err := f.pool.Acquire(context.Background(), nil, "gemini-2.5-flash", nil, 0, false, time.Second); !errors.Is(err, ErrNoAccount) || time.Since(start) > 100*time.Millisecond {
+	if _, err := f.pool.Acquire(context.Background(), nil, "claude-sonnet-4.5", nil, 0, false, time.Second); !errors.Is(err, ErrNoAccount) || time.Since(start) > 100*time.Millisecond {
 		t.Fatalf("只是冷却时不应等：%v（等了 %v）", err, time.Since(start))
 	}
 }
@@ -265,17 +265,17 @@ func TestAcquireWaitsForSlot(t *testing.T) {
 // exclude 里的账号不再选；全被排除时返回不带 RetryAt、不 Busy 的 UnavailableError。
 func TestSelectExclude(t *testing.T) {
 	f := newFixture(t)
-	a := f.addAccount("a@example.com", "enabled", "gemini-2.5-flash")
-	b := f.addAccount("b@example.com", "enabled", "gemini-2.5-flash")
+	a := f.addAccount("a@example.com", "enabled", "claude-sonnet-4.5")
+	b := f.addAccount("b@example.com", "enabled", "claude-sonnet-4.5")
 	f.reload()
 	for range 3 {
-		l, err := f.pool.Select(nil, "gemini-2.5-flash", map[int64]bool{a: true}, 0)
+		l, err := f.pool.Select(nil, "claude-sonnet-4.5", map[int64]bool{a: true}, 0)
 		if err != nil || l.Account.ID != b {
 			t.Fatalf("排除 a 后应只选 b：%v %v", l, err)
 		}
 		l.Release()
 	}
-	_, err := f.pool.Select(nil, "gemini-2.5-flash", map[int64]bool{a: true, b: true}, 0)
+	_, err := f.pool.Select(nil, "claude-sonnet-4.5", map[int64]bool{a: true, b: true}, 0)
 	var ue *UnavailableError
 	if !errors.As(err, &ue) || ue.Busy || !ue.RetryAt.IsZero() {
 		t.Fatalf("全被排除时应返回空的 UnavailableError，实际 %v", err)
@@ -303,12 +303,12 @@ func TestRateLimitStrikes(t *testing.T) {
 // 会话粘性：优先账号能接就一直选它；不能接时换别的账号，Affinity 记下原因。
 func TestPreferAccount(t *testing.T) {
 	f := newFixture(t)
-	a := f.addAccount("a@example.com", "enabled", "gemini-3-flash")
-	b := f.addAccount("b@example.com", "enabled", "gemini-3-flash")
+	a := f.addAccount("a@example.com", "enabled", "claude-haiku-4.5")
+	b := f.addAccount("b@example.com", "enabled", "claude-haiku-4.5")
 	f.reload()
 	sel := func(prefer int64, exclude map[int64]bool) *Lease {
 		t.Helper()
-		l, err := f.pool.Select(nil, "gemini-3-flash", exclude, prefer)
+		l, err := f.pool.Select(nil, "claude-haiku-4.5", exclude, prefer)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -330,7 +330,7 @@ func TestPreferAccount(t *testing.T) {
 		t.Fatalf("unknown account: %q", l.Affinity)
 	}
 
-	f.cooldown(b, "gemini-3-flash", time.Minute)
+	f.cooldown(b, "claude-haiku-4.5", time.Minute)
 	if l := sel(b, nil); l.Account.ID != a || l.Affinity != AffinityCooldown {
 		t.Fatalf("cooldown: %d %q", l.Account.ID, l.Affinity)
 	}
@@ -338,7 +338,7 @@ func TestPreferAccount(t *testing.T) {
 	f.pool.cooldowns = map[cooldownKey]cooldown{}
 
 	f.pool.SetDefaultConcurrency(UniformConcurrency(1))
-	held, err := f.pool.Select(nil, "gemini-3-flash", map[int64]bool{a: true}, 0)
+	held, err := f.pool.Select(nil, "claude-haiku-4.5", map[int64]bool{a: true}, 0)
 	if err != nil || held.Account.ID != b {
 		t.Fatalf("hold b: %v", err)
 	}
@@ -370,9 +370,9 @@ func TestPreferAccount(t *testing.T) {
 func TestSelectScope(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
-	a := f.addAccount("a@example.com", "enabled", "gemini-2.5-flash")
-	b := f.addAccount("b@example.com", "enabled", "gemini-2.5-flash", "gemini-3-pro-high")
-	c := f.addAccount("c@example.com", "enabled", "gemini-2.5-flash") // 未分组
+	a := f.addAccount("a@example.com", "enabled", "claude-sonnet-4.5")
+	b := f.addAccount("b@example.com", "enabled", "claude-sonnet-4.5", "claude-opus-4.5")
+	c := f.addAccount("c@example.com", "enabled", "claude-sonnet-4.5") // 未分组
 	g1, _ := f.store.CreateAccountGroup(ctx, "g1")
 	g2, _ := f.store.CreateAccountGroup(ctx, "g2")
 	empty, _ := f.store.CreateAccountGroup(ctx, "empty")
@@ -397,19 +397,19 @@ func TestSelectScope(t *testing.T) {
 		}
 		return got
 	}
-	if got := selectIn(Scope{g1.ID}, "gemini-2.5-flash", 3); len(got) != 1 || got[a] != 3 {
+	if got := selectIn(Scope{g1.ID}, "claude-sonnet-4.5", 3); len(got) != 1 || got[a] != 3 {
 		t.Fatalf("限定 g1 应只选 %d，实际 %v", a, got)
 	}
-	if got := selectIn(Scope{g1.ID, g2.ID}, "gemini-2.5-flash", 4); len(got) != 2 || got[c] != 0 {
+	if got := selectIn(Scope{g1.ID, g2.ID}, "claude-sonnet-4.5", 4); len(got) != 2 || got[c] != 0 {
 		t.Fatalf("限定 g1、g2 应在 %d、%d 之间轮询，不用未分组的 %d，实际 %v", a, b, c, got)
 	}
-	if got := selectIn(nil, "gemini-2.5-flash", 6); len(got) != 3 {
+	if got := selectIn(nil, "claude-sonnet-4.5", 6); len(got) != 3 {
 		t.Fatalf("不限时三个账号都能选，实际 %v", got)
 	}
-	if _, err := f.pool.Select(Scope{empty.ID}, "gemini-2.5-flash", nil, 0); err != ErrNoAccount {
+	if _, err := f.pool.Select(Scope{empty.ID}, "claude-sonnet-4.5", nil, 0); err != ErrNoAccount {
 		t.Fatalf("分组里没有账号应返回 ErrNoAccount，实际 %v", err)
 	}
-	if _, err := f.pool.Select(Scope{g1.ID}, "gemini-3-pro-high", nil, 0); err != ErrModelNotFound {
+	if _, err := f.pool.Select(Scope{g1.ID}, "claude-opus-4.5", nil, 0); err != ErrModelNotFound {
 		t.Fatalf("分组里的账号不支持该模型应返回 ErrModelNotFound，实际 %v", err)
 	}
 
@@ -420,22 +420,22 @@ func TestSelectScope(t *testing.T) {
 		}
 		return out
 	}
-	if got := ids(f.pool.Models(Scope{g1.ID})); len(got) != 1 || got[0] != "gemini-2.5-flash" {
+	if got := ids(f.pool.Models(Scope{g1.ID})); len(got) != 1 || got[0] != "claude-sonnet-4.5" {
 		t.Fatalf("限定 g1 时模型列表只有 g1 账号的模型，实际 %v", got)
 	}
 	if got := ids(f.pool.Models(nil)); len(got) != 2 {
 		t.Fatalf("不限时模型列表是整个号池的，实际 %v", got)
 	}
-	if _, ok := f.pool.Lookup(Scope{g1.ID}, "gemini-3-pro-high"); ok {
+	if _, ok := f.pool.Lookup(Scope{g1.ID}, "claude-opus-4.5"); ok {
 		t.Fatal("限定 g1 时查不到 g2 才有的模型")
 	}
-	if _, ok := f.pool.Lookup(Scope{g2.ID}, "gemini-3-pro-high"); !ok {
-		t.Fatal("限定 g2 时应能查到 gemini-3-pro-high")
+	if _, ok := f.pool.Lookup(Scope{g2.ID}, "claude-opus-4.5"); !ok {
+		t.Fatal("限定 g2 时应能查到 claude-opus-4.5")
 	}
-	if f.pool.Recoverable(Scope{g1.ID}, b, "gemini-2.5-flash", HoldWindow) {
+	if f.pool.Recoverable(Scope{g1.ID}, b, "claude-sonnet-4.5", HoldWindow) {
 		t.Fatal("不在范围里的账号不算能恢复")
 	}
-	if !f.pool.Recoverable(Scope{g2.ID}, b, "gemini-2.5-flash", HoldWindow) {
+	if !f.pool.Recoverable(Scope{g2.ID}, b, "claude-sonnet-4.5", HoldWindow) {
 		t.Fatal("范围里正常的账号应算能恢复")
 	}
 }

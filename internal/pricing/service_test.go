@@ -74,13 +74,13 @@ func usageCost(t *testing.T, st *store.Store, id int64) (*int64, *store.UsageCos
 }
 
 // 同步：读不到价格页时记失败；读到后补算之前没价格的用量记录，没有价格的保持未算；页面改版只读出很少的型号时
-// 保留原价格。已不再同步的来源（早先的 Google）的官方价留在库里，不读。
+// 保留原价格。已不再同步的来源的官方价留在库里，不读。
 func TestSyncAndBackfill(t *testing.T) {
 	ctx := context.Background()
 	page := pageValue(nil)
 	s, st := newTestService(t, page)
 	raw, _ := json.Marshal(Price{Rates: Rates{Input: 1, Output: 1}})
-	old := store.ModelPrice{Model: "gemini-4-neon", Source: SourceOfficial, Vendor: "google", PriceJSON: string(raw), UpdatedAt: 1}
+	old := store.ModelPrice{Model: "retired-model", Source: SourceOfficial, Vendor: "retired-vendor", PriceJSON: string(raw), UpdatedAt: 1}
 	if err := st.UpsertModelPrices(ctx, []store.ModelPrice{old}); err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func TestSyncAndBackfill(t *testing.T) {
 	if nanos, _ := usageCost(t, st, ossID); nanos != nil {
 		t.Fatalf("unpriced model got cost %d", *nanos)
 	}
-	if _, ok := s.Book().Find("gemini-4-neon"); ok {
+	if _, ok := s.Book().Find("retired-model"); ok {
 		t.Fatal("price from a dropped source should not load")
 	}
 

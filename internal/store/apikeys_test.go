@@ -16,7 +16,7 @@ func TestAPIKeySettingsRoundTrip(t *testing.T) {
 	ctx := context.Background()
 
 	_, k, err := s.CreateAPIKey(ctx, APIKeySettings{Name: "a", ExpiresAt: 123, TokenLimit: 1000, TokenPeriod: TokenPeriodMonth,
-		AllowedModels: []string{"gemini-*", "claude-sonnet-5-5"}})
+		AllowedModels: []string{"gpt-*", "claude-sonnet-5-5"}})
 	if err != nil {
 		t.Fatal(err)
 	}

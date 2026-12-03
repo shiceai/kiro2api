@@ -248,7 +248,7 @@ type UsageFilter struct {
 	// Stream 为 "stream"、"sync"，或空。
 	Stream    string
 	RequestID string
-	// Protocol 是入站接口（ProtocolGemini 等），空为不限。
+	// Protocol 是入站接口（ProtocolAnthropic），空为不限。
 	Protocol string
 	// ErrorKinds 非空时只要失败分类（用量详情的 error.kind）在其中的记录；没有分类的老记录不算。
 	ErrorKinds []string

@@ -16,7 +16,7 @@ import (
 // RetryAfter > 0 时应带 Retry-After 头；Err 是内部原因，只进日志。
 type Error struct {
 	Status     int
-	Code       string // Google 风格的错误状态，如 INVALID_ARGUMENT、RESOURCE_EXHAUSTED、UNAVAILABLE
+	Code       string // 错误状态名（gRPC 风格），如 INVALID_ARGUMENT、RESOURCE_EXHAUSTED、UNAVAILABLE
 	Message    string
 	RetryAfter time.Duration
 	Err        error

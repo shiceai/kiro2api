@@ -69,7 +69,7 @@ watch(open, async (o) => {
   secret.value = ''
   try {
     const res = await api.get<{ models: string[]; families: string[] }>('/api/admin/models')
-    const wildcards = ['gemini-*', 'claude-*', 'gpt-*']
+    const wildcards = ['claude-*', 'gpt-*']
     suggestions.value = [...new Set([...wildcards, ...res.families, ...res.models])]
   } catch {
     suggestions.value = []
@@ -201,7 +201,7 @@ async function copy() {
       <div class="grid gap-2">
         <Label for="key-models">允许的模型</Label>
         <SuggestTagsInput id="key-models" v-model="models" :suggestions="suggestions" placeholder="不限制" />
-        <p class="text-xs text-muted-foreground">按客户端请求的模型名匹配，* 匹配任意字符，如 gemini-*。</p>
+        <p class="text-xs text-muted-foreground">按客户端请求的模型名匹配，* 匹配任意字符，如 claude-*。</p>
       </div>
 
       <div v-if="groups.length" class="grid gap-2" role="group" aria-labelledby="key-groups">

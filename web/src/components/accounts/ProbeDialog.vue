@@ -17,8 +17,7 @@ const open = defineModel<boolean>('open', { required: true })
 const props = defineProps<{ account: Account }>()
 const emit = defineEmits<{ changed: [] }>()
 
-// 补全用的 tab_* 模型不是对话模型，上游的占位条目（如 gemini-4-carbon-disabled）不是能用的模型，都不列出。
-// 默认 gemini-3-flash（官方客户端执行命令用的轻量模型），没有就选第一个 Gemini flash。
+// 可选的模型是账号模型目录里的全部模型。
 const models = computed(() =>
   (props.account.models ?? [])
     .map((m) => m.id)

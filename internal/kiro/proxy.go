@@ -63,7 +63,7 @@ func ParseProxy(raw string) (*url.URL, error) {
 
 // route 是一个出口（直连或某个代理）上的两个 HTTP 客户端。
 type route struct {
-	control *http.Client // 控制面和 OAuth：整体超时 30 秒
+	control *http.Client // 控制面（额度、模型目录）和版本元数据：整体超时 30 秒
 	data    *http.Client // 数据面：不设整体超时，按请求 ctx 控制（流式需要长连接）
 }
 
