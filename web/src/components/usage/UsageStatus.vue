@@ -7,7 +7,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { resultLabel, sourceHints, sourceLabels } from '@/lib/usage'
 
 // 用量记录的状态码。失败的在状态码后面用标签标出来源（上游、网关、网络、客户端），悬停显示来源、失败分类、上游原因码和说明；
-// 成功但中途换过号的，悬停显示前面每次失败的账号和分类。状态码保持在列的正中，成功、失败上下对齐。
+// 成功但中途重试过的（换号，或代理偶发连不上时同一账号再试），悬停显示前面每次失败的账号和分类。状态码保持在列的正中，成功、失败上下对齐。
 // 完整的尝试列表在详情弹窗里。inline 用在手机卡片上（没有悬停）：来源和失败分类直接写在状态码左边。
 const props = defineProps<{ record: UsageLog; inline?: boolean }>()
 
@@ -50,10 +50,10 @@ const tipTitle = computed(() => {
             {{ tipTitle }}<span v-if="failure.reason" class="ml-1.5 font-normal opacity-70">{{ failure.reason }}</span>
           </div>
           <div v-if="failure.message" class="line-clamp-4 break-words">{{ failure.message }}</div>
-          <div v-if="attempts.length > 1" class="opacity-70">共试了 {{ attempts.length }} 个账号</div>
+          <div v-if="attempts.length > 1" class="opacity-70">共尝试 {{ attempts.length }} 次</div>
         </template>
         <template v-else>
-          <div class="font-semibold">换号 {{ retried.length }} 次后成功</div>
+          <div class="font-semibold">重试 {{ retried.length }} 次后成功</div>
           <div v-for="a in retried" :key="a.try" class="break-all">{{ a.account || `#${a.account_id}` }}：{{ resultLabel(a.result) }}</div>
         </template>
       </TooltipContent>

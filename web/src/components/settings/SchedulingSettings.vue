@@ -276,10 +276,11 @@ function restoreDefaults() {
         <template #info>
           <p>上游给了恢复时间的限流按上游时间冷却；额度耗尽冷却到账号额度重置；账号被上游停用、Key 无效直接停用账号。这些规则固定，不在这里调。</p>
           <p>瞬时限流（上游没给恢复时间）从起始值开始冷却，同一账号连续触发就翻倍，到上限为止。</p>
-          <p>账号都在冷却、最早的在等待时间内恢复时，先等它恢复再试，不立即返回 429；等完之后的尝试仍算在最多尝试的账号数里。</p>
+          <p>账号都在冷却、最早的在等待时间内恢复时，先等它恢复再试，不立即返回 429；等完之后的尝试仍算在最多尝试次数里。</p>
+          <p>连不上账号绑定的代理时，同一账号 1 秒后可以再试一次，再连不上才暂停它 1 分钟、换号；这次重试也算在最多尝试次数里。</p>
         </template>
-        <SettingRow label="单次请求最多尝试" description="限流、5xx、连不上时换号" input-id="sched-attempts">
-          <UnitInput id="sched-attempts" v-model="form.maxAttempts" unit="个账号" :min="1" :max="10" />
+        <SettingRow label="单次请求最多尝试" description="限流、5xx、连不上时换号重试" input-id="sched-attempts">
+          <UnitInput id="sched-attempts" v-model="form.maxAttempts" unit="次" :min="1" :max="10" />
         </SettingRow>
         <SettingRow label="冷却时最多等待" description="快恢复时先等再试，0 表示不等" input-id="sched-cooldown-wait">
           <UnitInput id="sched-cooldown-wait" v-model="form.cooldownWait" unit="秒" :min="0" :max="120" />
