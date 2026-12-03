@@ -1,9 +1,8 @@
-// 演示模式的模拟后端：演示站是部署在 Cloudflare Pages 上的纯静态站点，没有服务器，管理端的 /api/admin 请求
-// 都在浏览器里由这里应答（api/client.ts 只在 vite --mode demo 构建时动态加载本模块，正式构建不包含）。
+// 演示模式的模拟后端：演示站是纯静态站点，没有服务器，管理端的 /api/admin 请求都在浏览器里由这里应答
+// （api/client.ts 只在 vite --mode demo 构建时动态加载本模块，正式构建不包含）。
 //
-// 模型目录、思考档位、价格表、客户端过滤的预置名单是真实快照（catalog.json，用 scripts/demo-catalog.mjs 更新）；
-// 账号、Key、代理、用量都是编造的：邮箱用保留域名 example.com，IP 用文档专用网段，运营商用文档专用 ASN。
-// 改动只留在内存里，刷新页面恢复。
+// Kiro 的模型目录、价格表是真实快照（catalog.json，用 scripts/demo-catalog.mjs 更新）；账号、Key、代理、用量都是
+// 编造的：邮箱用保留域名 example.com，IP 用文档专用网段，运营商用文档专用 ASN。改动只留在内存里，刷新页面恢复。
 import catalogJson from './catalog.json'
 import type {
   Account,
@@ -64,18 +63,10 @@ export interface DemoResponse {
   data: unknown
 }
 
-// TierFamily 是快照里的分档家族（Antigravity 时期的数据，演示站第 4 批改写前沿用）。
-interface TierFamily {
-  family: string
-  tiers: string[]
-}
 interface Catalog {
-  models: { id: string; display_name?: string; family?: string; family_display_name?: string; listed?: boolean }[]
-  tiers: string[]
-  families: TierFamily[]
+  models: ModelInfo[]
   prices: PricesView
   model_names: { models: string[]; families: string[] }
-  default_keywords: string[]
 }
 // JSON 里的字符串推断不出 'official' 这类字面量类型，这里按接口类型转一下；快照由脚本从真实接口生成，结构一致。
 const catalog = catalogJson as unknown as Catalog
@@ -104,17 +95,41 @@ function weighted<T>(items: [T, number][]): T {
 }
 const hex = (n: number) => Array.from({ length: n }, () => between(0, 15).toString(16)).join('')
 
-// family 返回模型所属的思考档位家族（如 gemini-3.8-flash-medium → gemini-3.8-flash），不属于任何家族时原样返回。
-function family(id: string): string {
-  let best = ''
-  for (const f of catalog.families) if ((id === f.family || id.startsWith(f.family + '-')) && f.family.length > best.length) best = f.family
-  return best || id
+const uuid = () => `${hex(8)}-${hex(4)}-4${hex(3)}-${'89ab'[between(0, 3)]}${hex(3)}-${hex(12)}`
+
+// normalizeModel 同服务端 kiro.NormalizeModel 的 Claude 部分：Anthropic 风格的名字（带日期、-latest、-thinking、
+// 连字符版本、旧式 claude-3-5-sonnet）换成 Kiro 的模型 ID（claude-sonnet-4.5），其它名字原样返回。
+function normalizeModel(model: string): string {
+  let n = model.trim().toLowerCase()
+  for (let stripped = true; stripped; ) {
+    stripped = false
+    for (const suffix of ['-thinking', '-latest']) {
+      if (n.endsWith(suffix)) {
+        n = n.slice(0, -suffix.length)
+        stripped = true
+      }
+    }
+  }
+  n = n.replace(/-\d{8}$/, '')
+  if (!n.startsWith('claude-')) return model.trim()
+  const version = (parts: string[]) =>
+    parts.length === 1 && /^\d+(\.\d+)*$/.test(parts[0]) ? parts[0]
+      : parts.length <= 2 && parts.every((p) => /^\d+$/.test(p)) ? parts.join('.') : ''
+  const body = n.slice('claude-'.length)
+  for (const fam of ['sonnet', 'opus', 'haiku', 'fable', 'mythos']) {
+    if (body.startsWith(fam)) {
+      const v = version(body.slice(fam.length).replace(/^[-.]/, '').split('-'))
+      return v ? `claude-${fam}-${v}` : model.trim()
+    }
+    const parts = body.split('-')
+    if (parts.length > 1 && parts.at(-1) === fam) {
+      const v = version(parts.slice(0, -1))
+      return v ? `claude-${fam}-${v}` : model.trim()
+    }
+  }
+  return model.trim()
 }
-// resolve 把家族名和档位解析成目录里的模型 ID，目录里没有时退回家族名。
-function resolve(fam: string, tier: string): string {
-  const id = `${fam}-${tier}`
-  return catalog.models.some((m) => m.id === id) ? id : fam
-}
+const inCatalog = (id: string) => catalog.models.some((m) => m.id === id)
 
 // --- 代理 ---
 
@@ -144,16 +159,13 @@ let nextProxyId = 4
 interface DemoAccount extends Omit<Account, 'proxy' | 'in_flight' | 'model_count' | 'state'> {
   proxy_id: number
 }
-// Kiro 的模型目录（演示用，取值参照官方模型页）。
-const kiroModels: ModelInfo[] = [
-  { id: 'claude-haiku-4.5', name: 'Claude Haiku 4.5', max_input_tokens: 200000, max_output_tokens: 64000 },
-  { id: 'claude-opus-5.5', name: 'Claude Opus 5.5', max_input_tokens: 1000000, max_output_tokens: 128000 },
-  { id: 'claude-sonnet-4.5', name: 'Claude Sonnet 4.5', max_input_tokens: 200000, max_output_tokens: 64000 },
-  { id: 'claude-sonnet-5.5', name: 'Claude Sonnet 5.5', max_input_tokens: 1000000, max_output_tokens: 128000 },
-]
-// subscription 是一份额度快照：订阅名、已用和总 credit，下次重置在 10 天后。
+// 停用原因，同服务端 relay.ReasonInvalidKey、relay.ReasonSuspended。
+const REASON_INVALID_KEY = 'API Key 无效或已失效'
+const REASON_SUSPENDED = '账号被上游停用（suspended）'
+// subscription 是一份额度快照：订阅名、已用和总 credit，下次重置在 10 天后。套餐归档同服务端：
+// FREE 归免费，PRO+、PRO MAX、POWER 归高档，其余付费的归 Pro。
 function subscription(title: string, used: number, limit: number, trial?: [number, number]): Subscription {
-  const tier = /free/i.test(title) ? 'free' : /pro\+|power/i.test(title) ? 'ultra' : 'pro'
+  const tier = /free/i.test(title) ? 'free' : /pro\+|pro max|power/i.test(title) ? 'ultra' : 'pro'
   const t = trial ? { used: trial[0], limit: trial[1] } : null
   return {
     title, tier, checked_at: start - between(3, 14) * MIN,
@@ -163,18 +175,18 @@ function subscription(title: string, used: number, limit: number, trial?: [numbe
 function newAccount(id: number, email: string, name: string, proxyId: number, extra: Partial<DemoAccount> = {}): DemoAccount {
   return {
     id, email, name, key_mask: `ksk_${hex(4)}…${hex(4)}`, machine_id: hex(12), region: 'us-east-1', status: 'enabled',
-    max_concurrency: 0, cooldowns: [], models: kiroModels, models_refreshed_at: start - between(2, 14) * MIN,
+    max_concurrency: 0, cooldowns: [], models: catalog.models, models_refreshed_at: start - between(2, 14) * MIN,
     proxy_id: proxyId, proxy_paused_until: 0, subscription: subscription('KIRO PRO', between(80, 600), 1000), synced_at: start - between(1, 5) * DAY,
     created_at: start - between(5, 9) * DAY, group_id: 0, tags: [], ...extra,
   }
 }
 let accounts: DemoAccount[] = [
-  newAccount(1, 'alice@example.com', 'Alice', 1, { group_id: 1, tags: ['主力', '美国'], subscription: subscription('KIRO PRO+', 420, 2000) }),
+  newAccount(1, 'alice@example.com', 'Alice', 1, { group_id: 1, tags: ['主力', '美国'], subscription: subscription('KIRO PRO MAX', 1820, 5000) }),
   newAccount(2, 'bob@example.com', 'Bob', 2, {
-    group_id: 1, tags: ['主力'],
+    group_id: 1, tags: ['主力'], subscription: subscription('KIRO PRO+', 640, 2000),
     max_concurrency: 5,
-    // Sonnet 限流：这个模型冷却几分钟
-    cooldowns: [{ model: 'claude-sonnet-4.5', until: start + 4 * MIN, reason: 'rate_limit' }],
+    // Opus 限流：这个模型冷却几分钟，其它模型照常可用
+    cooldowns: [{ model: 'claude-opus-5.5', until: start + 4 * MIN, reason: 'rate_limit' }],
   }),
   // 刚导入的新号：打开"设置 → 预热节奏"后账号页显示预热进度
   newAccount(3, '', '', 0, {
@@ -182,9 +194,11 @@ let accounts: DemoAccount[] = [
   }),
   // 额度快用完：低于避让阈值，选号先避开
   newAccount(4, 'dave@example.com', 'Dave', 3, { group_id: 2, tags: ['美国'], subscription: subscription('KIRO PRO', 962, 1000) }),
-  newAccount(5, 'erin@example.com', 'Erin', 0, { status: 'disabled', disabled_reason: 'API Key 无效或已失效' }),
+  // 停用：Key 失效、被上游停用（服务端的停用原因原文，概览的号池状态按它分类）
+  newAccount(5, 'erin@example.com', 'Erin', 0, { status: 'disabled', disabled_reason: REASON_INVALID_KEY }),
+  newAccount(6, 'frank@example.com', 'Frank', 0, { status: 'disabled', disabled_reason: REASON_SUSPENDED, tags: ['美国'] }),
 ]
-let nextAccountId = 6
+let nextAccountId = 7
 
 // --- 分组 ---
 
@@ -209,8 +223,8 @@ interface DemoKey extends ApiKeySettings {
   last_used_at: number
 }
 let keys: DemoKey[] = [
-  { id: 1, name: 'Cursor 编辑器', prefix: 'kiro-8fK2', status: 'enabled', created_at: start - 8 * DAY, last_used_at: 0, expires_at: 0, token_limit: 0, token_period: '', allowed_models: [], group_ids: [] },
-  { id: 2, name: '团队共享', prefix: 'kiro-Qw71', status: 'enabled', created_at: start - 7 * DAY, last_used_at: 0, expires_at: 0, token_limit: 2_000_000, token_period: 'day', allowed_models: ['gemini-*'], group_ids: [2] },
+  { id: 1, name: '自用', prefix: 'kiro-8fK2', status: 'enabled', created_at: start - 8 * DAY, last_used_at: 0, expires_at: 0, token_limit: 0, token_period: '', allowed_models: [], group_ids: [] },
+  { id: 2, name: '团队共享', prefix: 'kiro-Qw71', status: 'enabled', created_at: start - 7 * DAY, last_used_at: 0, expires_at: 0, token_limit: 2_000_000, token_period: 'day', allowed_models: ['claude-*'], group_ids: [2] },
   { id: 3, name: '临时测试', prefix: 'kiro-Zp03', status: 'enabled', created_at: start - 6 * DAY, last_used_at: 0, expires_at: start - 2 * DAY, token_limit: 0, token_period: '', allowed_models: [], group_ids: [] },
 ]
 let nextKeyId = 4
@@ -218,67 +232,142 @@ let nextKeyId = 4
 // --- 价格 ---
 
 const prices: PricesView = structuredClone(catalog.prices)
+// 快照里的同步时间是取快照的时刻，换成和后台任务列表一致的"5 小时前"
+prices.status.attempt_at = start - 5 * HOUR
+for (const src of prices.status.sources ?? []) src.success_at = start - 5 * HOUR
+// priceOf 同服务端查价：号池里的模型 ID（价格表每行的 ids）对应的价格，手动价优先（价格表里已合并好）。
 function priceOf(model: string): PriceEntry | null {
-  const fam = family(model)
-  return prices.models.find((r) => r.model === fam || r.ids.includes(model))?.price ?? null
+  return prices.models.find((r) => r.model === model || r.ids.includes(model))?.price ?? null
 }
 
 // --- 用量 ---
 
-const models: [[string, string[]], number][] = [
-  [['gemini-3.8-flash', ['low', 'medium', 'high']], 45],
-  [['claude-sonnet-5-5', ['medium', 'high']], 25],
-  [['gemini-4-neon', ['high']], 15],
-  [['claude-opus-5-5', ['high']], 10],
-  [['gpt-oss-120b', ['medium']], 5],
-]
-const clients: [string, string][] = [
-  ['192.0.2.15', 'google-genai-sdk/1.39.0 gl-python/3.12.4'],
-  ['192.0.2.27', 'Cline/3.21.0 (VS Code)'],
-  ['198.51.100.7', 'CherryStudio/1.5.3'],
-  ['192.0.2.15', 'curl/8.13.0'],
-]
+// 演示用量里的模型：Kiro 的模型 ID、Claude Code 写的名字、credit 倍率（Kiro 官方模型页，以 Auto 为 1x）、
+// Kiro 自带的系统提示占多少 token（5.5 代约 1.9K，4.5 代约 4.1K，非 Claude 模型不扣）。
+interface DemoModel {
+  id: string
+  alias: string
+  rate: number
+  system: number
+}
+const demoModels: Record<string, DemoModel> = {
+  sonnet55: { id: 'claude-sonnet-5.5', alias: 'claude-sonnet-5-5', rate: 1.3, system: 1895 },
+  opus55: { id: 'claude-opus-5.5', alias: 'claude-opus-5-5', rate: 2.0, system: 1890 },
+  haiku55: { id: 'claude-haiku-5.5', alias: 'claude-haiku-5-5', rate: 0.06, system: 1902 },
+  sonnet46: { id: 'claude-sonnet-4.6', alias: 'claude-sonnet-4-6', rate: 1.3, system: 1897 },
+  haiku45: { id: 'claude-haiku-4.5', alias: 'claude-haiku-4-5-20251001', rate: 0.4, system: 4075 },
+  gpt: { id: 'gpt-5.6-terra', alias: 'gpt-5.6-terra', rate: 2.2, system: 0 },
+}
+type ClientKind = 'claude_code' | 'cherry' | 'sdk' | 'curl'
+const clients: Record<ClientKind, { ip: string; ua: string; weight: number; models: [DemoModel, number][] }> = {
+  claude_code: {
+    ip: '192.0.2.15', ua: 'claude-cli/2.1.334 (external, cli)', weight: 70,
+    models: [[demoModels.sonnet55, 55], [demoModels.opus55, 25], [demoModels.haiku55, 15], [demoModels.sonnet46, 5]],
+  },
+  cherry: {
+    ip: '198.51.100.7', ua: 'CherryStudio/1.5.3', weight: 12,
+    models: [[demoModels.sonnet55, 40], [demoModels.opus55, 15], [demoModels.haiku55, 15], [demoModels.sonnet46, 15], [demoModels.gpt, 15]],
+  },
+  sdk: {
+    ip: '192.0.2.27', ua: 'Anthropic/Python 0.72.0', weight: 12,
+    models: [[demoModels.sonnet55, 50], [demoModels.haiku55, 30], [demoModels.haiku45, 20]],
+  },
+  curl: { ip: '192.0.2.15', ua: 'curl/8.13.0', weight: 6, models: [[demoModels.sonnet55, 70], [demoModels.haiku55, 30]] },
+}
+const isClaude = (m: DemoModel) => m.id.startsWith('claude-')
+
+// Kiro 上游的错误响应（演示用的原文）。
+const upstreamErrors = {
+  rateLimit: { status: 429, kind: 'rate_limit', reason: 'USER_REQUEST_RATE_EXCEEDED', message: 'Too many requests, please wait before trying again.' },
+  capacity: { status: 429, kind: 'model_capacity', reason: 'INSUFFICIENT_MODEL_CAPACITY', message: 'The model is at capacity, please try again later.' },
+  badRequest: { status: 400, kind: 'client_error', reason: '', message: 'Improperly formed request.' },
+  server: { status: 500, kind: 'server_error', reason: '', message: 'Internal server error.' },
+}
+const rawOf = (e: { reason: string; message: string }) => JSON.stringify(e.reason ? { message: e.message, reason: e.reason } : { message: e.message })
+
+// demoTokens 编造一次请求的输入构成：Claude Code 的长会话大多读上一轮的缓存、只写新增的部分，新会话能读到同一个 Key
+// 下共享的工具定义和系统提示，闲置超过 5 分钟后整段重写；其它客户端不写缓存断点，按官方不缓存。
+function demoTokens(client: ClientKind, m: DemoModel): { prompt: number; cached: number; write: number; output: number } {
+  const small = m === demoModels.haiku55 || m === demoModels.haiku45
+  const output = small ? between(10, 300) : between(80, 2400)
+  if (client !== 'claude_code' || !isClaude(m) || small) {
+    return { prompt: small ? between(300, 3000) : between(400, 9000), cached: 0, write: 0, output }
+  }
+  const prompt = between(18_000, 160_000)
+  const turn = weighted<'continue' | 'new' | 'idle'>([['continue', 82], ['new', 10], ['idle', 8]])
+  if (turn === 'idle') return { prompt, cached: 0, write: prompt - 1, output }
+  const cached = turn === 'new' ? Math.min(prompt - 2, between(15_000, 17_500)) : prompt - between(300, 6000)
+  return { prompt, cached, write: prompt - cached - 1, output }
+}
+
+// demoCredits 按 Kiro 的计价规律估 credit：读缓存的输入约是全新的 27%，新写入的部分约是全新的 2.7 倍（实测
+// Sonnet 5.5 每 token 全新约 8e-6 credit），再按模型倍率折算；上下浮动 5%。
+function demoCredits(m: DemoModel, t: { prompt: number; cached: number; write: number; output: number }): number {
+  const per = 8e-6 / 1.3
+  const plain = t.prompt - t.cached - t.write
+  const credits = m.rate * per * (plain + t.cached * 0.27 + t.write * 1.6 + t.output * 16)
+  return Number((credits * (0.95 + rand() * 0.1)).toPrecision(4))
+}
+
+// demoCost 同服务端算费用：单价是每百万 token 的微美元，没有单独的缓存单价时按输入价的 0.1、1.25、2 倍补上；
+// 提示超过分档阈值时整次按高档计。
+function demoCost(entry: PriceEntry, t: { prompt: number; cached: number; write: number; output: number }) {
+  const tier = entry.price.tier && t.prompt > entry.price.tier.threshold ? entry.price.tier : undefined
+  const r = tier ?? entry.price
+  const read = r.cache_read ?? Math.round(r.input / 10)
+  const write = r.cache_write ?? Math.round((r.input * 5) / 4)
+  const write1h = r.cache_write_1h ?? r.input * 2
+  const nanos = Math.round(((t.prompt - t.cached - t.write) * r.input + t.cached * read + t.write * write + t.output * r.output) / 1000)
+  return { nanos, model: entry.model, source: entry.source, input: r.input, cache_read: read, cache_write: write, cache_write_1h: write1h, output: r.output, ...(tier ? { tier: true } : {}) }
+}
 
 let usage: UsageRecord[] = []
 let nextUsageId = 1
-// genUsage 编造近 3 天的用量：白天多、夜里少；大部分一次成功，少数换号后成功、无可用账号、请求错误或上游 5xx。
+// genUsage 编造近 3 天的用量：白天多、夜里少；大部分一次成功，少数换号后成功、无可用账号、请求错误或上游出错。
 function genUsage() {
   const list: UsageRecord[] = []
   for (let t = start - 3 * DAY; t < start - MIN; ) {
     const hour = new Date(t).getHours()
     const busy = hour >= 9 && hour <= 23 ? 1 : 0.25
-    t += Math.round((4 + rand() * 14) * MIN / busy)
+    t += Math.round((3 + rand() * 10) * MIN / busy)
     if (t >= start) break
     list.push(fakeRecord(t))
   }
   usage = list
 }
 function fakeRecord(at: number): UsageRecord {
-  const [fam, tiers] = weighted(models)
-  const tier = tiers[between(0, tiers.length - 1)]
-  const resolved = resolve(fam, tier)
-  const keyId = at < start - 2 * DAY ? weighted([[1, 5], [2, 3], [3, 2]]) : weighted([[1, 6], [2, 4]])
-  const [ip, ua] = clients[between(0, clients.length - 1)]
-  const stream = rand() < 0.7
-  const ready = accounts.filter((a) => a.id <= 4)
+  const client = weighted((Object.keys(clients) as ClientKind[]).map((k) => [k, clients[k].weight]))
+  const { ip, ua } = clients[client]
+  const m = weighted(clients[client].models)
+  // 团队共享的 Key 只允许 Claude 模型；临时测试的 Key 两天前到期
+  const keyId = !isClaude(m) ? 1 : at < start - 2 * DAY ? weighted([[1, 5], [2, 3], [3, 2]]) : weighted([[1, 6], [2, 4]])
+  const stream = client === 'claude_code' || rand() < 0.5
+  // 能接请求的账号：当时已经导入、没停用的
+  const ready = accounts.filter((a) => a.id <= 4 && a.created_at < at)
   const first = ready[between(0, ready.length - 1)]
-  const outcome = weighted<'ok' | 'retry' | 'no_account' | 'client_error' | 'server_error' | 'canceled' | 'proxy'>([
-    ['ok', 86], ['retry', 6], ['no_account', 3], ['client_error', 2], ['server_error', 1], ['canceled', 1], ['proxy', 1],
+  const outcome = weighted<'ok' | 'retry' | 'no_account' | 'client_error' | 'capacity' | 'server_error' | 'canceled' | 'proxy'>([
+    ['ok', 86], ['retry', 6], ['no_account', 2], ['client_error', 2], ['capacity', 1], ['server_error', 1], ['canceled', 1], ['proxy', 1],
   ])
-  const header = between(500, 2400)
-  const total = stream ? header + between(1500, 22000) : header + between(200, 6000)
+  const tokens = demoTokens(client, m)
+  // 耗时：上游返回响应头、出第一个字，再按每秒 45～110 token 输出
+  const header = between(1200, 3200)
+  const firstText = header + between(300, 2500)
+  const total = firstText + Math.round((tokens.output / between(45, 110)) * 1000)
   const attempts: UsageAttempt[] = []
   const att = (a: DemoAccount, status: number, result: string, extra: Partial<UsageAttempt> = {}): UsageAttempt => ({
-    try: attempts.length + 1, account_id: a.id, account: a.email, model: resolved, status, result, duration_ms: between(300, 1800), ...extra,
+    try: attempts.length + 1, account_id: a.id, account: a.email, model: m.id, status, result, duration_ms: between(300, 1800), ...extra,
   })
   let status = 200
-  let error: { kind: string; message?: string; raw?: string } | undefined
+  let error: { kind: string; reason?: string; message?: string; raw?: string } | undefined
   let request: UsageRequestSummary | undefined
   let requestBody: 'saved' | undefined
+  const upstream = (e: (typeof upstreamErrors)[keyof typeof upstreamErrors]) => ({
+    kind: e.kind, ...(e.reason ? { reason: e.reason } : {}), message: e.message, raw: rawOf(e),
+  })
   if (outcome === 'ok') attempts.push(att(first, 200, 'success', { duration_ms: total }))
   else if (outcome === 'retry') {
     const second = ready.find((a) => a.id !== first.id) ?? first
-    attempts.push(att(first, 429, 'rate_limit', { error: 'RESOURCE_EXHAUSTED: Resource has been exhausted (e.g. check quota).', cooldown_ms: 60_000 }))
+    attempts.push(att(first, 429, 'rate_limit', { error: upstreamErrors.rateLimit.message, cooldown_ms: 60_000 }))
     attempts.push(att(second, 200, 'success', { duration_ms: total }))
   } else if (outcome === 'no_account') {
     status = 429
@@ -289,77 +378,76 @@ function fakeRecord(at: number): UsageRecord {
     error = { kind: 'canceled', message: '客户端在拿到结果前断开' }
   } else if (outcome === 'proxy') {
     status = 503
-    attempts.push(att(first, 0, 'proxy', { error: 'proxyconnect tcp: dial tcp 192.0.2.10:1080: connect: connection refused' }))
-    error = { kind: 'proxy', message: 'proxyconnect tcp: dial tcp 192.0.2.10:1080: connect: connection refused' }
+    attempts.push(att(first, 0, 'proxy', { error: 'proxyconnect tcp: dial tcp 192.0.2.30:1080: connect: connection refused' }))
+    error = { kind: 'proxy', message: 'proxyconnect tcp: dial tcp 192.0.2.30:1080: connect: connection refused' }
   } else if (outcome === 'client_error') {
     status = 400
-    attempts.push(att(first, 400, 'client_error', { error: 'Request contains an invalid argument.' }))
-    error = { kind: 'client_error', message: 'Request contains an invalid argument.',
-      raw: '{"error":{"code":400,"message":"Request contains an invalid argument.","status":"INVALID_ARGUMENT"}}' }
-    request = demoRequestSummary()
+    attempts.push(att(first, 400, 'client_error', { error: upstreamErrors.badRequest.message }))
+    error = upstream(upstreamErrors.badRequest)
+    request = demoRequestSummary(client, m)
     requestBody = 'saved' // 演示：这些失败请求的正文"已保存"，详情里可以下载示例
+  } else if (outcome === 'capacity') {
+    // 容量不足和账号无关，不换号
+    status = 429
+    attempts.push(att(first, 429, 'model_capacity', { error: upstreamErrors.capacity.message }))
+    error = upstream(upstreamErrors.capacity)
   } else {
     status = 503
-    for (const a of ready.slice(0, 3)) attempts.push(att(a, 503, 'server_error', { error: 'The service is currently unavailable.', cooldown_ms: 30_000 }))
-    error = { kind: 'server_error', message: 'upstream is temporarily unavailable, retry later',
-      raw: '{"error":{"code":503,"message":"The service is currently unavailable.","status":"UNAVAILABLE"}}' }
-    request = demoRequestSummary()
+    for (const a of ready.slice(0, 3)) attempts.push(att(a, 500, 'server_error', { error: upstreamErrors.server.message, cooldown_ms: 30_000 }))
+    error = { ...upstream(upstreamErrors.server), message: 'upstream is temporarily unavailable, retry later' }
+    request = demoRequestSummary(client, m)
   }
   const ok = status === 200
-  const prompt = ok || status === 503 ? between(600, 24000) : 0
-  const output = ok ? between(40, 2600) : 0
-  const thoughts = ok && tier !== 'low' && rand() < 0.7 ? between(100, 3000) : null
-  const cached = ok && fam.startsWith('claude') && rand() < 0.5 ? Math.round(prompt * 0.6) : null
-  const totalTokens = ok ? prompt + output + (thoughts ?? 0) : 0
-  const price = ok ? priceOf(resolved) : null
-  const nanos = price ? Math.round(((prompt - (cached ?? 0)) * price.price.input + (cached ?? 0) * (price.price.cache_read ?? price.price.input) + (output + (thoughts ?? 0)) * price.price.output) / 1000) : null
   const last = attempts.at(-1)
-  // Claude 的请求大约一半来自 Claude Code（Anthropic 接口），请求模型是官方名；其余约两成来自 OpenAI 兼容客户端，
-  // 一成多来自 Codex（Responses 接口）
-  const pick = rand()
-  const origin = fam.startsWith('claude') && rand() < 0.5
-    ? { protocol: 'anthropic' as const, request_model: `${fam}-20261015` }
-    : { protocol: pick < 0.2 ? ('openai' as const) : pick < 0.35 ? ('openai_responses' as const) : ('gemini' as const), request_model: fam }
-  // 会话粘性的依据：Claude Code 带会话头（部分是子代理），Codex 和部分 OpenAI 客户端带 prompt_cache_key，其余按首条消息
-  const affinitySource = origin.protocol === 'anthropic'
-    ? (rand() < 0.2 ? 'claude_code_agent' as const : 'claude_code' as const)
-    : origin.protocol === 'openai_responses' || (origin.protocol === 'openai' && rand() < 0.3) ? 'prompt_cache_key' as const : 'first_message' as const
+  const price = ok ? priceOf(m.id) : null
+  const cost = price ? demoCost(price, tokens) : undefined
+  // 会话粘性的依据：Claude Code 带会话头（部分是子代理），SDK 部分带 X-Session-Id，其余按首条消息
+  const affinitySource = client === 'claude_code' ? (rand() < 0.2 ? 'claude_code_agent' as const : 'claude_code' as const)
+    : client === 'sdk' && rand() < 0.4 ? 'header' as const : 'first_message' as const
+  const reasoning = client === 'claude_code' ? (m === demoModels.haiku55 ? '' : m === demoModels.opus55 ? 'high' : 'medium')
+    : client === 'sdk' && m !== demoModels.haiku55 ? weighted([['', 2], ['adaptive', 2], ['budget:4096', 1]]) : ''
+  const limit = (a: DemoAccount | undefined) => (a ? a.max_concurrency || defaultLimit(a) : 0)
+  const okAccount = ok && last ? accounts.find((a) => a.id === last.account_id) : undefined
   return {
-    id: nextUsageId++, request_id: hex(16), api_key_id: keyId, account_id: ok && last ? last.account_id : 0,
-    ...origin,
-    resolved_model: resolved, upstream_model: resolved, reasoning: tier,
-    prompt_tokens: ok ? prompt : 0, output_tokens: output, cached_tokens: cached, cache_write_tokens: cached !== null ? Math.round(prompt * 0.05) : null, thoughts_tokens: thoughts, total_tokens: totalTokens,
-    status_code: status, stream, first_token_ms: stream && ok ? header + between(20, 400) : null, latency_ms: ok ? total : between(40, 3000),
-    created_at: at, client_ip: ip, user_agent: origin.protocol === 'openai_responses' ? 'codex_cli_rs/0.172.0 (Mac OS 15.5.0; arm64) iTerm.app/3.5.14' : ua,
+    id: nextUsageId++, request_id: hex(16), api_key_id: keyId, account_id: okAccount?.id ?? 0,
+    protocol: 'anthropic', request_model: client === 'cherry' ? m.id : m.alias,
+    resolved_model: m.id, upstream_model: '', reasoning,
+    prompt_tokens: ok ? tokens.prompt : 0, output_tokens: ok ? tokens.output : 0,
+    cached_tokens: ok ? tokens.cached : null, cache_write_tokens: ok ? tokens.write : null, thoughts_tokens: null,
+    total_tokens: ok ? tokens.prompt + tokens.output : 0,
+    status_code: status, stream, first_token_ms: stream && ok ? firstText : null, latency_ms: ok ? total : between(40, 3000),
+    created_at: at, client_ip: ip, user_agent: ua,
     detail: {
-      timings: ok ? { acquire_ms: 0, token_ms: 0, header_ms: header, upstream_ms: total - 30, ...(stream ? { first_event_ms: header + 5, first_text_ms: header + 120 } : {}) } : undefined,
-      slot: ok ? { in_use: between(1, 3), limit: 15 } : undefined,
+      timings: ok ? { acquire_ms: 0, header_ms: header, ...(stream ? { first_text_ms: firstText } : {}) } : undefined,
+      slot: okAccount ? { in_use: between(1, limit(okAccount)), limit: limit(okAccount) } : undefined,
       attempts: attempts.length ? attempts : undefined,
       error,
+      response_id: last && last.status ? uuid() : undefined,
       request,
       request_body: requestBody,
       affinity: ok ? { result: weighted<'hit' | 'new' | 'diverted' | 'switched'>([['hit', 70], ['new', 22], ['diverted', 5], ['switched', 3]]), source: affinitySource } : undefined,
-      cost: price && nanos !== null ? { nanos, model: price.model, source: price.source, input: price.price.input, cache_read: price.price.cache_read ?? price.price.input, output: price.price.output } : undefined,
+      cost,
+      ...(ok && isClaude(m) ? { system_tokens: m.system, cache: { simulated: true } } : {}),
     },
-    cost_nanos: nanos,
-    // credit 约为官方价费用（美元）的四分之一，演示用
-    credits: nanos !== null ? Number((nanos / 4e9).toPrecision(3)) : null,
+    cost_nanos: cost?.nanos ?? null,
+    credits: ok ? demoCredits(m, tokens) : null,
   }
 }
 // demoRequestSummary 是演示用的失败请求结构摘要（不含文字）。
-function demoRequestSummary(): UsageRequestSummary {
-  const turns = between(1, 9) * 2 - 1
+function demoRequestSummary(client: ClientKind, m: DemoModel): UsageRequestSummary {
+  const turns = (client === 'claude_code' ? between(4, 40) : between(1, 5)) * 2 - 1
+  const claudeCode = client === 'claude_code'
   return {
-    bytes: between(8, 400) * 1024, turns, roles: { user: (turns + 1) / 2, model: (turns - 1) / 2 },
-    text_chars: between(400, 60000), system_chars: rand() < 0.7 ? between(800, 6000) : 0,
-    media: rand() < 0.3 ? [{ mime_type: 'image/png', count: between(1, 3), bytes: between(80, 900) * 1024 }] : undefined,
-    tools: rand() < 0.4 ? between(2, 12) : undefined,
-    generation: { maxOutputTokens: 8192, thinkingConfig: { thinkingLevel: 'low' } },
+    bytes: between(8, claudeCode ? 600 : 60) * 1024, turns, roles: { user: (turns + 1) / 2, assistant: (turns - 1) / 2 },
+    text_chars: between(400, claudeCode ? 400_000 : 20_000), system_chars: claudeCode ? between(12_000, 30_000) : rand() < 0.5 ? between(200, 2000) : 0,
+    media: rand() < 0.2 ? [{ mime_type: 'image/png', count: between(1, 3), bytes: between(80, 900) * 1024 }] : undefined,
+    function_calls: claudeCode ? (turns - 1) / 2 : undefined,
+    function_responses: claudeCode ? (turns - 1) / 2 : undefined,
+    tools: claudeCode ? between(15, 30) : undefined,
+    other_tools: claudeCode && rand() < 0.3 ? ['web_search_20250305'] : undefined,
+    generation: { max_tokens: claudeCode ? 32_000 : 4096, ...(m === demoModels.haiku55 ? {} : { thinking: { type: 'adaptive' }, effort: m === demoModels.opus55 ? 'high' : 'medium' }) },
   }
 }
-
-genUsage()
-for (const k of keys) k.last_used_at = Math.max(0, ...usage.filter((r) => r.api_key_id === k.id).map((r) => r.created_at))
 
 // --- 设置 ---
 
@@ -390,6 +478,10 @@ const notifyChannels: NotifyChannel[] = [
   { id: 1, name: '运维群', type: 'dingtalk', enabled: true, hint: 'oapi.dingtalk.com/…9f3c', has_secret: true, last_sent_at: start - 3 * HOUR, last_error: '', created_at: start - 5 * DAY },
 ]
 let lastPurge: RetentionView['last'] = { at: start - 20 * HOUR, days: 90, deleted: 0, duration_ms: 12, manual: false }
+
+// 用量要用到上面的并发设置（记录里的并发占用），放在设置之后生成。
+genUsage()
+for (const k of keys) k.last_used_at = Math.max(0, ...usage.filter((r) => r.api_key_id === k.id).map((r) => r.created_at))
 
 // --- 视图 ---
 
@@ -450,8 +542,7 @@ function keyView(k: DemoKey): ApiKey {
   }
 }
 // 失败分类的来源，同服务端 relay.failureSources（以服务端为准）。
-const gatewayKinds = ['key_quota', 'model_not_allowed', 'client_filtered', 'context_rejected', 'pool_paused', 'remote_image',
-  'model_not_found', 'no_account', 'response_too_large', 'stream_idle']
+const gatewayKinds = ['key_quota', 'model_not_allowed', 'invalid_request', 'pool_paused', 'model_not_found', 'no_account', 'stream_idle']
 function failureSource(r: UsageRecord): FailureSource | undefined {
   const kind = r.status_code >= 200 && r.status_code < 300 ? '' : r.detail?.error?.kind
   if (!kind) return undefined
@@ -516,10 +607,10 @@ tickLive()
 // 总计假装已经按保留期清理过一批更早的记录（演示总含已清理的部分）。
 const demoArchived: UsageSummary = {
   requests: 18_420, successes: 18_105, prompt_tokens: 412_000_000, output_tokens: 9_800_000, cached_tokens: 236_000_000,
-  total_tokens: 428_000_000, cost_nanos: 612_400_000_000, unpriced: 0, credits: 0,
+  total_tokens: 428_000_000, cost_nanos: 612_400_000_000, unpriced: 0, credits: 7_650,
 }
-// callerKinds 同服务端 relay.CallerFailure：调用方自己造成的失败，不算进可用率。
-const callerKinds = new Set(['client_error', 'not_found', 'canceled', 'key_quota', 'model_not_allowed', 'client_filtered', 'context_rejected', 'remote_image', 'model_not_found', 'response_too_large'])
+// callerKinds 同服务端 relay.CallerFailure：调用方自己造成的失败，不算进可用率；localKinds 是网关和网络的失败。
+const callerKinds = new Set(['client_error', 'invalid_request', 'canceled', 'key_quota', 'model_not_allowed', 'model_not_found'])
 const localKinds = new Set(['no_account', 'pool_paused', 'stream_idle', 'transport', 'proxy'])
 function summarize(rs: typeof usage): UsageSummary {
   const u: UsageSummary = { requests: 0, successes: 0, prompt_tokens: 0, output_tokens: 0, cached_tokens: 0, total_tokens: 0, cost_nanos: 0, unpriced: 0, credits: 0 }
@@ -616,8 +707,8 @@ function overview(since: number): Overview {
     const c = demoClass(a, now)
     if (c === 'disabled') {
       pool.disabled++
-      if (a.disabled_reason?.includes('TOS_VIOLATION')) pool.banned++
-      if (a.disabled_reason?.includes('invalid_grant')) pool.token_invalid++
+      if (a.disabled_reason === REASON_SUSPENDED) pool.banned++
+      if (a.disabled_reason === REASON_INVALID_KEY) pool.token_invalid++
       continue
     }
     if (c === 'unsynced' || c === 'paused') {
@@ -735,19 +826,25 @@ const systemView = (): SystemView => ({
   update_available: false,
   checked_at: start,
   progress: {},
-  kiro: { version: '2.3.0', checked_at: start - HOUR },
+  kiro: { version: '1.6.32', checked_at: start - HOUR },
 })
 on('GET', '/system', systemView)
+// 查新版本：演示站固定是最新版本。
+on('POST', '/system/check', async () => {
+  await sleep(between(300, 700))
+  return systemView()
+})
 
-// 模型别名：演示站只存在内存里，试解析用简化的规则（先看目录，再去掉后缀，最后按规则通配）。
+// 模型别名：演示站只存在内存里，试解析同服务端（先看目录，再去掉 [...] 和日期后缀，最后按规则通配）；
+// 认不认识按 Kiro 的模型 ID 判断（Claude 的官方写法先规范化）。和服务端一样没有预置规则。
 const aliasPresets: { pattern: string; target: string }[] = []
 let aliasSettings = { use_presets: true, rules: '' }
 const aliasView = () => ({ settings: aliasSettings, presets: aliasPresets })
 const escapeRegExp = (x: string) => x.replace(/[.+?^${}()|[\]\\]/g, (c) => '\\' + c)
-// 对外模型列表的隐藏规则（演示站只存在内存里）；对外模型取目录里列出的（分档的合成家族名）。
+// 对外模型列表的隐藏规则（演示站只存在内存里）；对外模型取 Kiro 的模型目录。
 let modelListSettings = { hidden: '' }
 const modelListView = () => {
-  return { settings: modelListSettings, models: kiroModels.map((m) => ({ id: m.id, name: m.name })) }
+  return { settings: modelListSettings, models: catalog.models.map((m) => ({ id: m.id, name: m.name })) }
 }
 on('GET', '/settings/model-list', modelListView)
 on('PUT', '/settings/model-list', (_m, _q, b) => {
@@ -764,7 +861,7 @@ on('PUT', '/settings/model-aliases', (_m, _q, b) => {
 })
 on('POST', '/settings/model-aliases/test', (_m, _q, b) => {
   const model = String(b.model ?? '')
-  const known = (id: string) => catalog.models.some((m) => m.id === id) || catalog.families.some((f) => f.family === id)
+  const known = (id: string) => inCatalog(normalizeModel(id))
   const glob = (p: string, x: string) => new RegExp('^' + p.split('*').map(escapeRegExp).join('.*') + '$').test(x)
   const custom = aliasSettings.rules
     .split('\n')
@@ -772,16 +869,19 @@ on('POST', '/settings/model-aliases/test', (_m, _q, b) => {
     .filter((l) => l && !l.startsWith('#') && l.includes('=>'))
     .map((l) => ({ pattern: l.split('=>')[0].trim().toLowerCase(), target: l.split('=>')[1].trim() }))
   const rules = [...custom, ...(aliasSettings.use_presets ? aliasPresets : [])]
-  const normalized = model.trim().toLowerCase().replace(/\[[^\]]*\]$/, '').replace(/-\d{8}$/, '')
+  let normalized = model.trim().toLowerCase()
+  for (let prev = ''; prev !== normalized; ) {
+    prev = normalized
+    normalized = normalized.replace(/(.)(\[[^\]]*\]|-\d{8})$/, '$1')
+  }
   let target = known(model) ? model : normalized
   let rule: { pattern: string; target: string } | null = null
   if (!known(target)) {
     rule = rules.find((r) => glob(r.pattern, normalized)) ?? null
     if (rule) target = rule.target
   }
-  const family = catalog.families.find((f) => f.family === target)
-  const resolved = family ? `${target}-${family.tiers.includes('medium') ? 'medium' : family.tiers[0]}` : catalog.models.some((m) => m.id === target) ? target : undefined
-  return { model, target, rule, ...(resolved ? { resolved } : {}) }
+  const resolved = normalizeModel(target)
+  return { model, target, rule, ...(inCatalog(resolved) ? { resolved } : {}) }
 })
 on('POST', '/system/(upgrade|revert)', () => fail(409, '演示站不能升级'))
 on('GET', '/overview', (_m, q) => overview(Number(q.get('since')) || 0))
@@ -1113,9 +1213,17 @@ on('DELETE', '/usage/request-bodies', () => {
 on('GET', '/usage/logs/(\\d+)/request-body', (m) => {
   const r = usage.find((x) => x.id === Number(m[1]))
   if (!r || r.detail?.request_body !== 'saved') fail(404, 'request body not saved or already removed')
+  // 保存的是发给 Kiro 的请求体（演示站给一份示例结构）
   return {
-    project: 'demo-project-000000', requestId: `agent/${r!.request_id}`, model: r!.resolved_model, userAgent: 'antigravity', requestType: 'agent',
-    request: { contents: [{ role: 'user', parts: [{ text: '（演示站的示例请求，没有真实内容）' }] }], generationConfig: { maxOutputTokens: 8192 } },
+    conversationState: {
+      agentTaskType: 'vibe', chatTriggerType: 'MANUAL', conversationId: uuid(),
+      currentMessage: {
+        userInputMessage: {
+          content: '（演示站的示例请求，没有真实内容）', modelId: r!.resolved_model, origin: 'KIRO_CLI',
+          userInputMessageContext: { envState: { operatingSystem: 'macos', currentWorkingDirectory: '/app' } },
+        },
+      },
+    },
   }
 })
 on('GET', '/usage/retention', () => retentionView())
@@ -1150,10 +1258,8 @@ on('PUT', '/settings/warmup', (_m, _q, b): WarmupResponse => {
 })
 
 // 用量口径：演示站不发测量请求，测出的系统提示用固定值。
-const demoOverheads = () => [
-  { model: 'claude-opus-5.5', tokens: 1890, measured_at: Date.now() - 3 * HOUR },
-  { model: 'claude-sonnet-4.5', tokens: 4075, measured_at: Date.now() - 5 * HOUR },
-]
+const demoOverheads = () =>
+  Object.values(demoModels).filter(isClaude).map((m, i) => ({ model: m.id, tokens: m.system, measured_at: start - (i + 2) * HOUR }))
 on('GET', '/settings/metering', (): MeteringView => ({ settings: metering, overheads: demoOverheads() }))
 on('PUT', '/settings/metering', (_m, _q, b): MeteringView => {
   metering = { ...metering, ...(b as Partial<Metering>) }
@@ -1223,8 +1329,13 @@ on('POST', '/prices/sync', async () => {
 on('PUT', '/prices/(.+)', (m, _q, b) => {
   const model = decodeURIComponent(m[1])
   const row = prices.models.find((r) => r.model === model) ?? fail(404, 'model not found')
-  const cache = b.cache_read === null || b.cache_read === undefined ? undefined : Number(b.cache_read)
-  row.price = { model, source: 'manual', price: { input: Number(b.input) || 0, output: Number(b.output) || 0, ...(cache === undefined ? {} : { cache_read: cache }) }, updated_at: Date.now() }
+  // 管理端按每百万 token 的美元传，存成微美元（同服务端）；缓存单价留空的不存，算费用时按输入价补
+  const micro = (v: unknown) => Math.round((Number(v) || 0) * 1e6)
+  const optional = (k: 'cache_read' | 'cache_write' | 'cache_write_1h') => (b[k] === null || b[k] === undefined ? {} : { [k]: micro(b[k]) })
+  row.price = {
+    model, source: 'manual', updated_at: Date.now(),
+    price: { input: micro(b.input), output: micro(b.output), ...optional('cache_read'), ...optional('cache_write'), ...optional('cache_write_1h') },
+  }
   return prices
 })
 on('DELETE', '/prices/(.+)', (m) => {
@@ -1310,17 +1421,17 @@ const task = (t: Partial<OpsTask> & Pick<OpsTask, 'name' | 'interval_ms'>): OpsT
   running: false, last_at: 0, last_duration_ms: 0, last_ok_at: 0, next_at: 0, runs: 0, failures: 0, streak: 0, can_run: false, ...t,
 })
 const demoTasks: OpsTask[] = [
-  task({ name: 'quota_refresh', interval_ms: 15 * MIN, last_at: start - 90_000, last_duration_ms: 8_400, last_note: '刷新 5 个账号', last_ok_at: start - 90_000, runs: 1 }),
+  task({ name: 'quota_refresh', interval_ms: 15 * MIN, last_at: start - 90_000, last_duration_ms: 8_400, last_note: '刷新 4 个账号', last_ok_at: start - 90_000, runs: 1 }),
   task({ name: 'proxy_check', interval_ms: DAY, last_at: start - 60_000, last_duration_ms: 6_100, last_note: '测试 3 个代理，1 个没通过', last_ok_at: start - 60_000, runs: 1 }),
   task({ name: 'usage_purge', interval_ms: DAY, last_at: start - 20 * HOUR, last_duration_ms: 12, last_note: '自动清理 90 天前的记录，删除 0 条', last_ok_at: start - 20 * HOUR }),
   task({
-    name: 'price_sync', interval_ms: DAY, last_at: start - 5 * HOUR, last_note: 'Google 36 个、Anthropic 14 个价格', last_ok_at: start - 5 * HOUR,
+    name: 'price_sync', interval_ms: DAY, last_at: start - 5 * HOUR, last_note: 'Anthropic 17 个价格', last_ok_at: start - 5 * HOUR,
     next_at: start + 19 * HOUR, can_run: true,
   }),
   task({ name: 'update_check', interval_ms: DAY, last_at: start - MIN, last_duration_ms: 640, last_note: `最新版本 ${demoVersion}`, last_ok_at: start - MIN, next_at: start + DAY - MIN, runs: 1, can_run: true }),
   task({
-    name: 'hub_version', interval_ms: 3 * HOUR, last_at: start - 90_000, last_duration_ms: 920, last_note: '官方最新 2.35.2，UA 声明 2.35.2', last_ok_at: start - 90_000,
-    next_at: start + 3 * HOUR - 90_000, runs: 1, can_run: true,
+    name: 'kiro_version', interval_ms: 6 * HOUR, last_at: start - 90_000, last_duration_ms: 920, last_note: '当前 1.6.32', last_ok_at: start - 90_000,
+    next_at: start + 6 * HOUR - 90_000, runs: 1, can_run: true,
   }),
 ]
 // 每分钟、每小时检查的任务，下次检查按现在往后算；关了自动清理时用量清理停用。

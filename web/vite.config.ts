@@ -7,7 +7,7 @@ import tailwindcss from '@tailwindcss/vite'
 
 // 产物输出到 internal/server/webdist，供 Go go:embed 打进二进制。
 const embedDir = fileURLToPath(new URL('../internal/server/webdist', import.meta.url))
-// 演示站（vite build --mode demo）是部署到 Cloudflare Pages 的纯静态站点，接口由浏览器里的模拟后端应答
+// 演示站（vite build --mode demo）是纯静态站点，接口由浏览器里的模拟后端应答
 // （src/demo），产物单独放在 web/dist-demo，不进二进制。
 const demoDir = fileURLToPath(new URL('./dist-demo', import.meta.url))
 
