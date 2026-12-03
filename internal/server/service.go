@@ -204,6 +204,7 @@ func (s *Service) Close(ctx context.Context) error {
 		slog.ErrorContext(ctx, "停止价格同步超时", "err", err)
 	}
 	err := s.relay.Close(ctx)
+	s.savePromptCache(ctx)
 	if nerr := s.notifier.Close(ctx); nerr != nil {
 		slog.ErrorContext(ctx, "等通知发完超时", "err", nerr)
 	}

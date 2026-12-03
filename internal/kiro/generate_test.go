@@ -322,3 +322,46 @@ func TestGenerateEmptyStream(t *testing.T) {
 		t.Fatalf("事件：%v", names)
 	}
 }
+
+// 模拟的提示缓存按占比拆输入：三项相加等于总量，1 小时档含在写入里；有输入时普通输入至少留 1；
+// 回给客户端的用量带 cache_creation 的分档。
+func TestCacheSharesSplit(t *testing.T) {
+	cases := []struct {
+		s                           CacheShares
+		total                       int64
+		input, read, write, write1h int64
+	}{
+		{CacheShares{On: true, Read: 0.6, Write: 0.3, Write1h: 0.1}, 1000, 0, 600, 400, 100},
+		{CacheShares{On: true, Read: 0.5, Write: 0.25}, 1000, 250, 500, 250, 0},
+		{CacheShares{On: true, Read: 1}, 1000, 1, 999, 0, 0},
+		{CacheShares{On: true}, 1000, 1000, 0, 0, 0},
+		{CacheShares{On: true, Read: 0.5}, 0, 0, 0, 0, 0},
+	}
+	cases[0].input = 1 // 0.6+0.3+0.1 = 1：普通输入从 5 分钟写入里挪 1 个
+	cases[0].write = 399
+	for _, c := range cases {
+		in, r, w, w1 := c.s.split(c.total)
+		if in != c.input || r != c.read || w != c.write || w1 != c.write1h || (c.total > 0 && in+r+w != c.total) {
+			t.Errorf("%+v 拆 %d：%d %d %d %d", c.s, c.total, in, r, w, w1)
+		}
+	}
+
+	req := toolRequest(t, false)
+	req.SetContextWindow(1_000_000)
+	req.SetCacheShares(CacheShares{On: true, Read: 0.5, Write: 0.2, Write1h: 0.1})
+	srv, _, _ := upstream(t, http.StatusOK,
+		ev("assistantResponseEvent", `{"content":"Answer."}`),
+		ev("contextUsageEvent", `{"contextUsagePercentage":2.5}`),
+	)
+	resp, err := NewClient(Options{RuntimeBase: srv.URL}).Generate(context.Background(), "", Credential{APIKey: "k"}, req, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := io.ReadAll(resp.Body)
+	u := gjson.GetBytes(raw, "usage")
+	if !resp.Usage.CacheSimulated || u.Get("cache_read_input_tokens").Int() == 0 ||
+		u.Get("cache_creation.ephemeral_1h_input_tokens").Int()+u.Get("cache_creation.ephemeral_5m_input_tokens").Int() !=
+			u.Get("cache_creation_input_tokens").Int() {
+		t.Fatalf("用量：%s", u)
+	}
+}

@@ -32,6 +32,10 @@ type Usage struct {
 	ContextPercent float64
 	// SystemTokens 是从输入里扣掉的 Kiro 系统提示（见 Request.SetSystemOverhead），没扣时为 0。
 	SystemTokens int64
+	// CacheWrite1hTokens 是 CacheWriteTokens 里 1 小时档的部分。
+	CacheWrite1hTokens int64
+	// CacheSimulated 为真表示缓存读写是模拟的（见 Request.SetCacheShares），不是上游报的。
+	CacheSimulated bool
 }
 
 // block 是一个输出内容块。
@@ -202,9 +206,19 @@ func (a *assembler) start() {
 		"message": map[string]any{
 			"id": a.msgID, "type": "message", "role": "assistant", "model": a.req.clientModel,
 			"content": []any{}, "stop_reason": nil, "stop_sequence": nil,
-			"usage": map[string]any{"input_tokens": a.req.InputEstimate, "output_tokens": 1},
+			"usage": a.startUsage(),
 		},
 	})
+}
+
+// startUsage 是 message_start 里的用量：输入是本地估算（模拟了提示缓存时按占比拆开），输出先写 1，结束时
+// message_delta 给出准确的数。
+func (a *assembler) startUsage() map[string]any {
+	u := Usage{InputTokens: int64(a.req.InputEstimate), OutputTokens: 1}
+	if s := a.req.cacheShares; s.simulated() {
+		u.InputTokens, u.CacheReadTokens, u.CacheWriteTokens, u.CacheWrite1hTokens = s.split(u.InputTokens)
+	}
+	return usageJSON(u)
 }
 
 func (a *assembler) send(name string, data any) {
@@ -353,6 +367,10 @@ func (a *assembler) usage() Usage {
 		u.SystemTokens = min(int64(a.req.systemOverhead), in)
 		u.InputTokens = in - u.SystemTokens
 	}
+	if s := a.req.cacheShares; s.simulated() {
+		u.InputTokens, u.CacheReadTokens, u.CacheWriteTokens, u.CacheWrite1hTokens = s.split(u.InputTokens)
+		u.CacheSimulated = true
+	}
 	return u
 }
 
@@ -362,6 +380,10 @@ func usageJSON(u Usage) map[string]any {
 		"output_tokens":               u.OutputTokens,
 		"cache_read_input_tokens":     u.CacheReadTokens,
 		"cache_creation_input_tokens": u.CacheWriteTokens,
+		"cache_creation": map[string]any{
+			"ephemeral_5m_input_tokens": u.CacheWriteTokens - u.CacheWrite1hTokens,
+			"ephemeral_1h_input_tokens": u.CacheWrite1hTokens,
+		},
 	}
 }
 

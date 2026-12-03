@@ -6,17 +6,21 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"path/filepath"
 
 	"github.com/shiceai/kiro2api/internal/relay"
 )
 
-// 用量口径（设置 → 价格）：扣除 Kiro 系统提示（默认开，见 relay/overhead.go）和下游计费倍率（默认不设）。
+// 用量口径（设置 → 价格）：扣除 Kiro 系统提示（默认开，见 relay/overhead.go）、模拟提示缓存（默认开，见
+// internal/promptcache；缓存表关停时存进数据目录，启动时读回）和下游计费倍率（默认不设）。
 // 下游计费 = 官方价费用 × 倍率，只在管理端显示，按当前倍率算（改倍率后历史记录也按新倍率显示）。
 
 // meteringSettings 是用量口径的设置。
 type meteringSettings struct {
 	// DeductSystemPrompt 为真时，按上下文占用折算的输入扣掉 Kiro 自带的系统提示。
 	DeductSystemPrompt bool `json:"deduct_system_prompt"`
+	// SimulateCache 为真时，Claude 模型的请求按官方规则模拟提示缓存，报缓存读写。
+	SimulateCache bool `json:"simulate_cache"`
 	// DownstreamRate 是下游计费倍率，0 表示不设（管理端不显示下游计费）。
 	DownstreamRate float64 `json:"downstream_rate"`
 }
@@ -29,7 +33,7 @@ var meteringSetting = jsonSetting[meteringSettings]{
 	key:      "metering",
 	name:     "用量口径设置",
 	limit:    1 << 10,
-	defaults: func() meteringSettings { return meteringSettings{DeductSystemPrompt: true} },
+	defaults: func() meteringSettings { return meteringSettings{DeductSystemPrompt: true, SimulateCache: true} },
 	validate: func(v meteringSettings) error {
 		if math.IsNaN(v.DownstreamRate) || v.DownstreamRate < 0 || v.DownstreamRate > maxDownstreamRate {
 			return errors.New("下游计费倍率应在 0～100，0 表示不设")
@@ -44,14 +48,39 @@ type meteringView struct {
 	Overheads []relay.SystemOverhead `json:"overheads"`
 }
 
-// loadMetering 启动时从库加载设置和测量结果并生效。
+// promptCacheFile 是提示缓存模拟的缓存表在数据目录里的文件名。
+const promptCacheFile = "prompt-cache.bin"
+
+// loadMetering 启动时从库加载设置和测量结果并生效，读回上次关停时存下的缓存表（读不了只记警告）。
 func (s *Service) loadMetering(ctx context.Context) error {
 	v, err := meteringSetting.load(ctx, s.store)
 	if err != nil {
 		return err
 	}
 	s.relay.SetDeductSystemPrompt(v.DeductSystemPrompt)
+	s.relay.SetSimulateCache(v.SimulateCache)
+	if s.cfg.DataDir != "" {
+		path := filepath.Join(s.cfg.DataDir, promptCacheFile)
+		if n, err := s.relay.PromptCache().Load(path); err != nil {
+			slog.WarnContext(ctx, "读回提示缓存的缓存表失败，从空表开始", "err", err)
+		} else if n > 0 {
+			slog.InfoContext(ctx, "读回提示缓存的缓存表", "entries", n)
+		}
+	}
 	return s.relay.LoadSystemOverheads(ctx)
+}
+
+// savePromptCache 关停时把没过期的缓存表存进数据目录，重启、在线升级后接着用。
+func (s *Service) savePromptCache(ctx context.Context) {
+	if s.cfg.DataDir == "" {
+		return
+	}
+	n, err := s.relay.PromptCache().Save(filepath.Join(s.cfg.DataDir, promptCacheFile))
+	if err != nil {
+		slog.ErrorContext(ctx, "保存提示缓存的缓存表失败", "err", err)
+		return
+	}
+	slog.InfoContext(ctx, "已保存提示缓存的缓存表", "entries", n)
 }
 
 func (s *Service) writeMetering(w http.ResponseWriter, r *http.Request, v meteringSettings) {
@@ -78,6 +107,8 @@ func (s *Service) adminUpdateMetering(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.relay.SetDeductSystemPrompt(v.DeductSystemPrompt)
-	slog.InfoContext(r.Context(), "已修改用量口径设置", "deduct_system_prompt", v.DeductSystemPrompt, "downstream_rate", v.DownstreamRate)
+	s.relay.SetSimulateCache(v.SimulateCache)
+	slog.InfoContext(r.Context(), "已修改用量口径设置", "deduct_system_prompt", v.DeductSystemPrompt,
+		"simulate_cache", v.SimulateCache, "downstream_rate", v.DownstreamRate)
 	s.writeMetering(w, r, v)
 }

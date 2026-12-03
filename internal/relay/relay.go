@@ -20,6 +20,7 @@ import (
 	"github.com/shiceai/kiro2api/internal/logx"
 	"github.com/shiceai/kiro2api/internal/pool"
 	"github.com/shiceai/kiro2api/internal/pricing"
+	"github.com/shiceai/kiro2api/internal/promptcache"
 	"github.com/shiceai/kiro2api/internal/store"
 )
 
@@ -59,6 +60,9 @@ type Relay struct {
 	affinity *affinityStore // 会话粘性：对话上次用的账号
 	// overheads 是各模型测出的 Kiro 系统提示和扣除开关（见 overhead.go）。
 	overheads *overheadTable
+	// promptCache 是提示缓存模拟的缓存表，cacheOn 是开关（见 promptcache.go）。
+	promptCache *promptcache.Cache
+	cacheOn     atomic.Bool
 
 	// onEvent 是值得告警的事件回调（见 events.go），SetEventHandler 在开始服务前设置；为 nil 时不通知。
 	onEvent func(Event)
@@ -93,7 +97,7 @@ func (r *Relay) SetPricing(p *pricing.Service) {
 // 用完调用 Close。
 func New(client *kiro.Client, st *store.Store, enc store.Encryptor) *Relay {
 	r := &Relay{client: client, pool: pool.New(st, enc), store: st, enc: enc, usage: newUsageWriter(st),
-		capture: newCapturer(st), affinity: newAffinityStore(affinityLimit), overheads: newOverheadTable()}
+		capture: newCapturer(st), affinity: newAffinityStore(affinityLimit), overheads: newOverheadTable(), promptCache: promptcache.New(0)}
 	r.cfg.Store(&runtimeConfig{})
 	r.SetPolicy(DefaultPolicy())
 	return r
@@ -398,6 +402,7 @@ func (r *Relay) Generate(ctx context.Context, req Request) (*Response, error) {
 	cfg := r.config() // 整个请求（含换号重试）用同一份配置
 	scope := pool.Scope(req.Groups)
 	model := req.built.Model
+	cachePlan := r.planCache(req, model, start)
 	p := cfg.policy
 	refreshed := false
 	tried := map[int64]bool{}
@@ -507,6 +512,7 @@ func (r *Relay) Generate(ctx context.Context, req Request) (*Response, error) {
 					}
 				}
 				log.DebugContext(ctx, "上游响应", "status", up.Status, "proto", up.Proto, "latency_ms", time.Since(start).Milliseconds())
+				r.promptCache.Commit(cachePlan)
 				return &Response{Status: up.Status, Body: body, relay: r, cfg: cfg, req: req, requestID: logx.RequestID(ctx), trace: tr, call: c}, nil
 			}
 			// 流式在第一个事件发给客户端之前就出错：客户端什么都还没收到，可以透明地换号。错误帧按非 2xx 处理（下面），
@@ -841,6 +847,9 @@ func (r *Relay) recordUsage(resp *Response) {
 	if usage != nil {
 		fillUsage(rec, usage)
 		resp.trace.systemTokens = usage.SystemTokens
+		if usage.CacheSimulated {
+			resp.trace.cache = &store.UsageCache{Simulated: true, Write1h: usage.CacheWrite1hTokens}
+		}
 		// 上游原始的计量（上下文占用百分比、credit）是缓存计量校准要用的数据，进调试日志。
 		slog.DebugContext(logx.WithRequestID(context.Background(), resp.requestID), "上游计量",
 			"model", c.lease.Model, "context_percent", usage.ContextPercent, "credits", usage.Credits, "estimated", usage.Estimated,
@@ -849,7 +858,7 @@ func (r *Relay) recordUsage(resp *Response) {
 			r.noteContextUsage(c.lease.Account, c.lease.Model)
 		}
 	}
-	cost := r.cost(rec)
+	cost := r.cost(rec, resp.trace.cache)
 	if cost != nil {
 		rec.CostNanos = &cost.Nanos
 	}
@@ -858,13 +867,13 @@ func (r *Relay) recordUsage(resp *Response) {
 	r.enqueueUsage(rec)
 }
 
-// fillUsage 把上游用量写进用量记录：输入 token 含缓存读写；上游没报缓存读写（本地估算）时这两项留空；
-// credit 上游没报时留空。
+// fillUsage 把上游用量写进用量记录：输入 token 含缓存读写；上游没报缓存读写（本地估算）、也没模拟提示缓存时
+// 这两项留空；credit 上游没报时留空。
 func fillUsage(rec *store.UsageRecord, u *kiro.Usage) {
 	rec.PromptTokens = u.InputTokens + u.CacheReadTokens + u.CacheWriteTokens
 	rec.OutputTokens = u.OutputTokens
 	rec.TotalTokens = rec.PromptTokens + rec.OutputTokens
-	if !u.Estimated {
+	if !u.Estimated || u.CacheSimulated {
 		read, write := u.CacheReadTokens, u.CacheWriteTokens
 		rec.CachedTokens, rec.CacheWriteTokens = &read, &write
 	}
@@ -901,13 +910,19 @@ func (r *Relay) recordFailure(ctx context.Context, req Request, tr *trace, c *ca
 }
 
 // cost 按记录时的价格算费用（实际发给上游的模型）；没有价格服务、没有 token 或没有价格时返回 nil，之后有了价格再补算。
-func (r *Relay) cost(rec *store.UsageRecord) *store.UsageCost {
+func (r *Relay) cost(rec *store.UsageRecord, cache *store.UsageCache) *store.UsageCost {
 	if r.prices == nil {
 		return nil
 	}
 	u := pricing.Usage{Prompt: rec.PromptTokens, Output: rec.OutputTokens}
 	if rec.CachedTokens != nil {
 		u.Cached = *rec.CachedTokens
+	}
+	if rec.CacheWriteTokens != nil {
+		u.CacheWrite = *rec.CacheWriteTokens
+	}
+	if cache != nil {
+		u.CacheWrite1h = cache.Write1h
 	}
 	return r.prices.Cost(rec.ResolvedModel, time.UnixMilli(rec.CreatedAt), u)
 }

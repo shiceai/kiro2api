@@ -19,6 +19,9 @@ type MessagesRequest struct {
 	Tools        []Tool        `json:"tools,omitempty"`
 	Thinking     *Thinking     `json:"thinking,omitempty"`
 	OutputConfig *OutputConfig `json:"output_config,omitempty"`
+	// ToolChoice、CacheControl 上游用不上，只给提示缓存的模拟用（见 internal/promptcache）：CacheControl 是顶层的自动断点。
+	ToolChoice   json.RawMessage `json:"tool_choice,omitempty"`
+	CacheControl *CacheControl   `json:"cache_control,omitempty"`
 	Metadata     *struct {
 		UserID string `json:"user_id,omitempty"`
 	} `json:"metadata,omitempty"`
@@ -106,6 +109,14 @@ type Block struct {
 	Thinking  string `json:"thinking,omitempty"`
 	Signature string `json:"signature,omitempty"`
 	Data      string `json:"data,omitempty"`
+	// CacheControl 是这一块上的缓存断点，只给提示缓存的模拟用。
+	CacheControl *CacheControl `json:"cache_control,omitempty"`
+}
+
+// CacheControl 是缓存断点：type 为 ephemeral，ttl 为 5m（默认）或 1h。
+type CacheControl struct {
+	Type string `json:"type"`
+	TTL  string `json:"ttl,omitempty"`
 }
 
 // Source 是图片、文档的来源。
@@ -122,6 +133,8 @@ type Tool struct {
 	Name        string          `json:"name"`
 	Description string          `json:"description,omitempty"`
 	InputSchema json.RawMessage `json:"input_schema,omitempty"`
+	// CacheControl 是这个工具定义上的缓存断点，只给提示缓存的模拟用。
+	CacheControl *CacheControl `json:"cache_control,omitempty"`
 }
 
 // Thinking 是思考配置：type 为 enabled（带 budget_tokens）、adaptive 或 disabled。

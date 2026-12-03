@@ -842,3 +842,6 @@ func estimateTokens(s string) int {
 	}
 	return n
 }
+
+// EstimateTokens 是本地的 token 估算（见 estimateTokens），给提示缓存的模拟按块估算用。
+func EstimateTokens(s string) int { return estimateTokens(s) }

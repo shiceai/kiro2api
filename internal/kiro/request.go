@@ -1,6 +1,9 @@
 package kiro
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"math"
+)
 
 // Kiro 生成请求（generateAssistantResponse）的线上结构（未实抓核对）。
 // API Key 凭据走 Kiro CLI 端点：origin 是 KIRO_CLI，不带 agentContinuationId，历史里的用户消息不带 modelId，
@@ -30,7 +33,54 @@ type Request struct {
 	contextWindow int
 	// systemOverhead 是 Kiro 自带的系统提示（token），按上下文占用百分比折算输入时扣掉；0 表示不扣。
 	systemOverhead int
+	// cacheShares 是模拟的提示缓存在输入里的占比，零值表示不模拟。
+	cacheShares CacheShares
 }
+
+// CacheShares 是模拟的提示缓存（见 internal/promptcache）在输入里的占比，按本地估算算出：缓存读取、5 分钟写入、
+// 1 小时写入各占整个输入的比例，其余是普通输入。On 为真表示模拟了（各占比可以都是 0：请求里没有断点）。
+type CacheShares struct {
+	On                   bool
+	Read, Write, Write1h float64
+}
+
+// SetCacheShares 设置模拟的提示缓存占比。上游没报 token 用量时，按它把输入拆成普通输入、缓存读取和缓存写入；
+// 上游报了的（含真实的缓存读写数）不用它。
+func (r *Request) SetCacheShares(s CacheShares) { r.cacheShares = s }
+
+// split 按占比把 total 个输入 token 拆成普通输入、缓存读取、缓存写入（含 1 小时档）和其中 1 小时档的部分，
+// 相加等于 total。有输入时普通输入至少留 1 个：客户端常按"零不覆盖非零"合并 message_start 和 message_delta 的用量，
+// 普通输入为 0 会让 message_start 里的估算值留下来。
+func (s CacheShares) split(total int64) (input, read, write, write1h int64) {
+	if total <= 0 {
+		return total, 0, 0, 0
+	}
+	read = int64(math.Round(float64(total) * s.Read))
+	write1h = int64(math.Round(float64(total) * s.Write1h))
+	write = write1h + int64(math.Round(float64(total)*s.Write))
+	if read+write > total {
+		read = max(total-write, 0)
+		write = total - read
+		write1h = min(write1h, write)
+	}
+	input = total - read - write
+	if input == 0 {
+		input = 1
+		switch {
+		case write > write1h:
+			write--
+		case write > 0:
+			write--
+			write1h--
+		default:
+			read--
+		}
+	}
+	return input, read, write, write1h
+}
+
+// simulated 报告是否模拟了提示缓存。
+func (s CacheShares) simulated() bool { return s.On }
 
 // SetContextWindow 设置模型的上下文窗口（来自模型目录的 maxInputTokens）。
 func (r *Request) SetContextWindow(tokens int) { r.contextWindow = tokens }
