@@ -40,15 +40,14 @@ type healthBucketView struct {
 }
 
 // accountUsageView 是一个账号今日的用量。Name 是账号名称（没有时是邮箱，再没有是打码的 Key），账号已删除时
-// Name、Email 为空；Plan 是订阅名（还没查过额度为空），Tier 是套餐档次（见 pool.PlanTier），Downgraded 恒为 false（保留字段）。
+// Name、Email 为空；Plan 是订阅名（还没查过额度为空），Tier 是套餐档次（见 pool.PlanTier）。
 type accountUsageView struct {
 	store.AccountUsageStat
-	Name       string `json:"name"`
-	Email      string `json:"email"`
-	Plan       string `json:"plan"`
-	Tier       string `json:"tier"`
-	Downgraded bool   `json:"downgraded"`
-	InFlight   int    `json:"in_flight"`
+	Name     string `json:"name"`
+	Email    string `json:"email"`
+	Plan     string `json:"plan"`
+	Tier     string `json:"tier"`
+	InFlight int    `json:"in_flight"`
 }
 
 // poolView 是号池里各状态的账号数（互斥，按停用、未同步、暂停、冷却、预热、可用的顺序归类）和并发占用。
