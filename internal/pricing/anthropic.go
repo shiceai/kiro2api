@@ -179,3 +179,13 @@ func anthropicDollars(cell string) (*int64, bool) {
 	v := dollars(m[1])
 	return v, v != nil
 }
+
+// dollars 把 "1.25" 这样的美元数换成百万分之一美元的整数（可带千分位逗号），负数、过大或解析失败为 nil。
+func dollars(text string) *int64 {
+	v, err := strconv.ParseFloat(strings.ReplaceAll(text, ",", ""), 64)
+	if err != nil || v < 0 || v > 1e6 {
+		return nil
+	}
+	micro := int64(v*1e6 + 0.5)
+	return &micro
+}

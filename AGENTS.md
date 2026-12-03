@@ -40,7 +40,7 @@ KIRO2API 把多个 Kiro 账号组成号池，对外提供 Anthropic Messages 接
 | `internal/store` | SQLite 打开、迁移执行、DAO；数据库访问只在这里 |
 | `internal/antigravity` | Antigravity 上游：OAuth 刷新与控制面（loadCodeAssist、onboardUser、fetchAvailableModels，可选的每周额度 retrieveUserQuotaSummary），数据面（信封构造、生成与计数调用、SSE 解包、上游错误分类）、基址回退、按账号绑定的代理出网 |
 | `internal/relay` | 与入站协议无关的执行层：选号、会话粘性、取令牌、上游错误处理决定（冷却、换号、停用）、调度设置、类型化错误、用量记录、后台额度刷新、账号检测、告警事件（账号被封、令牌失效、需要验证、没号可用）、封禁后全池暂停 |
-| `internal/pricing` | 模型价格：同步并解析官方价格页（Google AI Studio、Anthropic）、手动价、内存价格表、算用量费用、补算 |
+| `internal/pricing` | 模型价格：同步并解析官方价格页（Anthropic）、手动价、内存价格表、算用量费用、补算 |
 | `internal/notify` | 告警通知：通知设置（事件开关、实例名称、时区）、消息渲染（邮箱打码）、各渠道发送（通用 Webhook、钉钉加签、飞书签名、企业微信、Telegram）、后台队列（限频、重试、记录结果） |
 | `internal/ops` | 运维页的数据来源：后台任务登记（各后台循环上报每次运行的结果）、进程和主机指标采样（Linux 读 `/proc` 和 cgroup，最近一小时留在内存里）、数据目录所在磁盘的容量 |
 | `internal/pool` | 内存号池：启用账号快照、选号（含会话粘性的优先账号、额度避让、只用绑定代理的账号）、账号×模型冷却（落库，额度恢复后提前解除）、代理故障时暂停账号、每账号并发名额 |

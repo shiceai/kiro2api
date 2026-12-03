@@ -25,7 +25,7 @@ const busy = ref('')
 const editing = ref<PriceRow | null>(null)
 const dialogOpen = ref(false)
 
-const vendorLabels: Record<string, string> = { google: 'Google AI Studio', anthropic: 'Anthropic' }
+const vendorLabels: Record<string, string> = { anthropic: 'Anthropic' }
 const vendorLabel = (v: string) => vendorLabels[v] ?? v
 
 
@@ -123,7 +123,7 @@ function sourceText(row: PriceRow): string {
 
     <SettingCard title="官方价格" description="按官方 API 价格估算费用，只显示，不扣费" raw content-class="space-y-2 text-sm">
       <template #info>
-        <p>每天从 Google AI Studio、Anthropic 的官方价格页同步一次。失败或疑似改版时保留原来的价格。</p>
+        <p>每天从 Anthropic 的官方价格页同步一次。失败或疑似改版时保留原来的价格。其他厂商的模型（GPT、Grok 等）没有官方价可同步，在下面手动设价。</p>
       </template>
       <template #actions>
         <Button variant="outline" size="sm" :disabled="syncing || !view" @click="sync">

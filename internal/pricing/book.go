@@ -9,7 +9,6 @@ const (
 	SourceOfficial = "official"
 	SourceManual   = "manual"
 
-	VendorGoogle    = "google"
 	VendorAnthropic = "anthropic"
 )
 

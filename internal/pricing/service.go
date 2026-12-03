@@ -90,7 +90,6 @@ func New(st *store.Store) *Service {
 		store:  st,
 		client: &http.Client{Timeout: fetchTimeout},
 		sources: []source{
-			{Vendor: VendorGoogle, URL: googlePricingURL, parse: parseGoogle},
 			{Vendor: VendorAnthropic, URL: anthropicPricingURL, parse: parseAnthropic},
 		},
 		stop: make(chan struct{}),
@@ -100,14 +99,21 @@ func New(st *store.Store) *Service {
 	return s
 }
 
-// Load 从库读入价格表。
+// Load 从库读入价格表。已不再同步的来源（如早先同步的 Google 价格）的官方价留在库里，不读。
 func (s *Service) Load(ctx context.Context) error {
 	rows, err := s.store.ListModelPrices(ctx)
 	if err != nil {
 		return err
 	}
+	vendors := map[string]bool{}
+	for _, src := range s.sources {
+		vendors[src.Vendor] = true
+	}
 	entries := make([]Entry, 0, len(rows))
 	for _, r := range rows {
+		if r.Source == SourceOfficial && !vendors[r.Vendor] {
+			continue
+		}
 		var p Price
 		if err := json.Unmarshal([]byte(r.PriceJSON), &p); err != nil {
 			slog.Error("价格数据损坏，跳过", "model", r.Model, "source", r.Source, "err", err)
@@ -219,9 +225,9 @@ func (s *Service) Sync(ctx context.Context) (st Status, err error) {
 }
 
 // vendorNames 是来源在运维页任务结果里的写法。
-var vendorNames = map[string]string{VendorGoogle: "Google", VendorAnthropic: "Anthropic"}
+var vendorNames = map[string]string{VendorAnthropic: "Anthropic"}
 
-// syncNote 是一次同步的结果说明，如"Google 40 个、Anthropic 20 个价格"。
+// syncNote 是一次同步的结果说明，如"Anthropic 20 个价格"。
 func syncNote(st Status) string {
 	var parts []string
 	for _, src := range st.Sources {
@@ -272,7 +278,7 @@ func (s *Service) fetch(ctx context.Context, src source) ([]Entry, []Skip, error
 	if err != nil {
 		return nil, nil, err
 	}
-	// Google 按这个请求头返回 Markdown；Anthropic 的地址本身就是 .md。
+	// Anthropic 的地址本身就是 .md，这个请求头只是声明想要 Markdown。
 	req.Header.Set("Accept", "text/markdown")
 	req.Header.Set("User-Agent", "kiro2api")
 	resp, err := s.client.Do(req)
