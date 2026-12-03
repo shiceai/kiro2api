@@ -6,7 +6,7 @@
 # 默认只在本机 8250 监听，由同机的反向代理（Caddy、nginx）对外提供 HTTPS，见 docs/deploy.md。
 services:
   kiro2api:
-    # 默认用 ghcr.io 上最新的正式版；固定版本在 .env 里写 KIRO2API_IMAGE=ghcr.io/shiceai/kiro2api:1.7.0。
+    # 默认用 ghcr.io 上最新的正式版；固定版本在 .env 里写 KIRO2API_IMAGE=ghcr.io/shiceai/kiro2api:1.0.0。
     # 从源码构建时，构建出的镜像也用这个名字，之后要换回发布的镜像执行 docker compose pull。
     image: ${KIRO2API_IMAGE:-ghcr.io/shiceai/kiro2api:latest}
     build:

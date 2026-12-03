@@ -39,7 +39,7 @@ export default defineConfig(({ mode }) => ({
     proxy: {
       // 开发态把 API 代理到 Go 后端，前后端同源，免 CORS。
       '/api': 'http://127.0.0.1:8250',
-      '/v1beta': 'http://127.0.0.1:8250',
+      '/v1': 'http://127.0.0.1:8250',
       '/healthz': 'http://127.0.0.1:8250',
     },
   },

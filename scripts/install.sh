@@ -7,7 +7,7 @@
 #
 #   curl -fsSL https://github.com/shiceai/kiro2api/releases/latest/download/install.sh | sudo bash
 #   ... | sudo bash -s -- --dir /opt/kiro2api      装到指定目录
-#   ... | sudo bash -s -- --version v1.7.0        安装指定版本
+#   ... | sudo bash -s -- --version v1.0.0        安装指定版本
 #   ... | sudo bash -s -- --listen 0.0.0.0:8250   不经反向代理直接对外（只在首次安装、生成配置时生效）
 #   ... | sudo bash -s -- --listen 127.0.0.1:8250,10.8.0.1:8250   同时在本机和内网（如 WireGuard）地址上监听
 #   ... | bash -s -- --docker                     用 Docker Compose 部署，不装程序
@@ -21,8 +21,6 @@ REPO=shiceai/kiro2api
 DOWNLOAD_BASE="${KIRO2API_DOWNLOAD_BASE:-https://github.com/$REPO/releases/download}"
 LATEST_URL="${KIRO2API_LATEST_URL:-https://api.github.com/repos/$REPO/releases/latest}"
 SERVICE=/etc/systemd/system/kiro2api.service
-# 1.4.0 及以前的安装把程序放在这里、数据在 /var/lib/kiro2api，只用于认出和卸载旧安装。
-LEGACY_BIN=/usr/local/bin/kiro2api
 DEFAULT_LISTEN=127.0.0.1:8250
 # 容器里运行 kiro2api 的用户（见 Dockerfile），Docker 方式的 data/ 要归它所有。
 CONTAINER_UID=10001
@@ -75,7 +73,7 @@ while [ $# -gt 0 ]; do
       shift 2
       ;;
     --version)
-      [ $# -ge 2 ] || die "--version 后面要写版本，如 v1.7.0"
+      [ $# -ge 2 ] || die "--version 后面要写版本，如 v1.0.0"
       version="$2"
       shift 2
       ;;
@@ -101,7 +99,7 @@ while [ $# -gt 0 ]; do
 done
 
 if [ -n "$version" ] && [[ ! "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
-  die "版本号格式不对：$version（应为 v1.7.0 这样）"
+  die "版本号格式不对：$version（应为 v1.0.0 这样）"
 fi
 if [ -n "$listen" ]; then
   listen="${listen// /}"
@@ -220,16 +218,10 @@ env_value() {
   sed -n "s/^$1=//p" "$2" | tail -n 1
 }
 
-# service_dir 输出 systemd 服务记的安装目录；1.4.0 及以前的安装输出 legacy；没有服务时什么也不输出。
+# service_dir 输出 systemd 服务记的安装目录；没有服务时什么也不输出。
 service_dir() {
   [ -f "$SERVICE" ] || return 0
-  local d
-  d=$(sed -n 's/^WorkingDirectory=//p' "$SERVICE" | head -n 1)
-  if [ -n "$d" ]; then
-    echo "$d"
-  elif grep -q "^ExecStart=$LEGACY_BIN" "$SERVICE"; then
-    echo legacy
-  fi
+  sed -n 's/^WorkingDirectory=//p' "$SERVICE" | head -n 1
 }
 
 # kind_of 报告目录 $1 里装的是哪种：docker、binary（systemd 或 run.sh），不是安装目录时为空。
@@ -260,7 +252,7 @@ resolve_dir() {
   if [ -z "$dir" ]; then
     local svc=""
     [ "$want" = docker ] || svc=$(service_dir)
-    if [ -n "$svc" ] && [ "$svc" != legacy ]; then
+    if [ -n "$svc" ]; then
       dir="$svc"
     elif [ -n "$(kind_of "$PWD")" ]; then
       dir="$PWD"
@@ -378,11 +370,6 @@ install_program() {
 # 用户，直接用 root 运行就是 root），只有 data/ 可写。
 install_systemd() {
   [ "$(id -u)" -eq 0 ] || die "装成系统服务需要 root，请用 sudo 运行"
-  if [ "$(service_dir)" = legacy ]; then
-    die "这台机器上有 1.4.0 及以前装的 kiro2api（程序在 $LEGACY_BIN）。新版改成装在一个目录里：
-  先运行 --uninstall 卸载旧版（数据保留在 /var/lib/private/kiro2api），再重新安装；
-  要沿用旧数据，把那里的 kiro2api.db、kiro2api.key 复制到新目录的 data/ 里，改成目录所有者后重启服务"
-  fi
   local svc
   svc=$(service_dir)
   if [ -n "$svc" ] && [ "$svc" != "$dir" ]; then
@@ -536,13 +523,6 @@ install_docker() {
   have docker || die "没有找到 docker"
   docker compose version >/dev/null 2>&1 || die "需要 Docker Compose 插件（docker compose）"
   local image="${KIRO2API_IMAGE:-ghcr.io/$REPO:${version#v}}"
-  if [ -f "$dir/compose.yaml" ] && grep -qE '^[[:space:]]*- data:/data' "$dir/compose.yaml"; then
-    local volume
-    volume="$(basename "$dir")_data"
-    die "$dir 是 1.4.0 及以前装的，数据在 Docker 卷 $volume 里，新版改放在 data/。先把数据复制出来再运行：
-  cd $dir && docker compose down && mkdir -p data && docker run --rm -v $volume:/from -v $dir/data:/to alpine sh -c 'cp -a /from/. /to/ && chown -R $CONTAINER_UID:$CONTAINER_UID /to'
-  （项目名改过的，卷名用 docker volume ls 查）"
-  fi
   mkdir -p "$dir/data"
   cd "$dir"
   say "下载 $version 的 compose.yaml 到 $dir"
@@ -575,7 +555,6 @@ install_docker() {
 
 # uninstall 卸载：systemd 服务停掉并删除服务文件，Docker 方式删除容器，目录里的程序、配置和数据都保留，给出彻底
 # 删除的命令。找安装的顺序：--dir；当前目录是安装目录；systemd 服务记的目录；当前目录下的 kiro2api。
-# 1.4.0 及以前的安装还会删掉 /usr/local/bin 里的程序。
 uninstall() {
   local svc
   svc=$(service_dir)
@@ -584,7 +563,7 @@ uninstall() {
   elif [ -n "$(kind_of "$PWD")" ]; then
     dir="$PWD"
   elif [ -n "$svc" ]; then
-    [ "$svc" = legacy ] || dir="$svc"
+    dir="$svc"
   elif [ -n "$(kind_of "$PWD/kiro2api")" ]; then
     dir="$PWD/kiro2api"
   else
@@ -604,13 +583,6 @@ uninstall() {
     systemctl disable --now kiro2api >/dev/null 2>&1 || true
     rm -f "$SERVICE"
     systemctl daemon-reload
-    if [ "$svc" = legacy ]; then
-      rm -f "$LEGACY_BIN" "$LEGACY_BIN.old"
-      say "已卸载 kiro2api 的服务和程序"
-      echo "  配置和数据保留着：/etc/kiro2api、/var/lib/private/kiro2api"
-      echo "  确认不要了再删：rm -rf /etc/kiro2api /var/lib/private/kiro2api"
-      return
-    fi
     say "已停止并删除 kiro2api 服务"
   elif [ -n "$(kind_of "$dir")" ]; then
     say "$dir 没有装成服务，不用停止（run.sh 在前台运行，Ctrl+C 即停）"

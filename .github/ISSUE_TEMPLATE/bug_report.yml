@@ -14,7 +14,7 @@ body:
     attributes:
       label: 版本 / Version
       description: 管理端侧边栏名称下面的版本号，或 `kiro2api -version` 的输出 / Shown under the name in the sidebar, or printed by `kiro2api -version`
-      placeholder: v1.7.0
+      placeholder: v1.0.0
     validations:
       required: true
   - type: dropdown

@@ -6,7 +6,8 @@ KIRO2API 的数据（SQLite 库和凭据加密密钥）都在数据目录里。�
 - **systemd**：Linux 二进制跑成系统服务。
 - **Docker Compose**：用发布的镜像，`compose.yaml`、`.env` 和数据目录 `data/` 在一起。
 
-两种方式默认都只在本机 8250 端口监听（避开 8080 这类常用端口；249 是 AGY 在电话键盘上的位置），由同一台机器上的反向代理对外提供 HTTPS。
+两种方式默认都只在本机 8250 端口监听（避开 8080 这类常用端口，也和 AGY2API 的 8249 错开，两者能装在同一台机器上），由同一台机器上的
+反向代理对外提供 HTTPS。
 各接口的细节（转换规则、限制、会话粘性）见[接口说明](api.md)。
 
 ## 上公网前
@@ -45,9 +46,6 @@ kiro2api/
   `127.0.0.1:8250`，对外请放 HTTPS 反向代理；远程服务器上可以先用 `ssh -L 8250:127.0.0.1:8250 <服务器>` 打开管理端。
 - 再运行一次就是升级：脚本会找到原来的安装（systemd 服务记的目录，或者当前目录就是安装目录），换程序、重新生成服务
   文件，配置和数据不动，旧程序备份成 `kiro2api.old`，要回退时换回去重启即可。没有 systemd 时到安装目录或它的上级目录里运行，或用 `--dir`。
-- 1.4.0 及以前的一键安装把文件放在系统目录（程序 `/usr/local/bin/kiro2api`、数据 `/var/lib/private/kiro2api`），新脚本
-  不会原地升级它：先 `--uninstall`，再重新安装，要沿用旧数据就把旧数据目录里的 `kiro2api.db`、`kiro2api.key` 复制到新的
-  `data/` 里，改成安装目录的所有者后重启服务。
 - 不改系统内核参数。
 
 选项放在 `bash -s --` 后面：
@@ -55,14 +53,19 @@ kiro2api/
 | 选项 | 作用 |
 | --- | --- |
 | `--dir /opt/kiro2api` | 安装目录，默认当前目录下的 `kiro2api`；升级、卸载时会自己找到原来的目录 |
-| `--version v1.7.0` | 安装指定版本，默认最新正式版 |
+| `--version v1.0.0` | 安装指定版本，默认最新正式版 |
 | `--listen 0.0.0.0:8250` | 不经反向代理直接对外（只在首次安装、生成配置时生效；会提示明文传输的风险） |
 | `--docker` | 不装程序，在安装目录放 `compose.yaml` 和 `.env`（随机口令），数据在 `data/`，然后启动容器；不需要 sudo；再运行一次换成新版本 |
 | `--uninstall` | 卸载，见下文"卸载" |
 
 ## Docker Compose
 
-用发布的镜像（`ghcr.io/shiceai/kiro2api`，linux/amd64、linux/arm64），只需要 `compose.yaml` 和 `.env`：
+用发布的镜像（`ghcr.io/shiceai/kiro2api`，linux/amd64、linux/arm64），只需要 `compose.yaml` 和 `.env`。
+
+> **仓库私有期间**：镜像也是私有的，`raw.githubusercontent.com` 和一键安装脚本也下载不了。先在服务器上用 GitHub 令牌
+> （classic 令牌勾 `read:packages`；下载文件还要 `repo`）登录 ghcr：`echo <令牌> | docker login ghcr.io -u <GitHub 用户名> --password-stdin`；
+> `compose.yaml` 和 `deploy/env.example` 从本机复制上去，或在下面的 curl 里加 `-H "Authorization: Bearer <令牌>"`。
+> 在线升级也查不到新版本（GitHub 的接口要登录），升级用 `docker compose pull && docker compose up -d`。
 
 ```bash
 mkdir kiro2api && cd kiro2api
@@ -73,15 +76,13 @@ docker compose up -d
 docker compose logs -f
 ```
 
-- 默认用最新的正式版（`latest`）。要固定版本，在 `.env` 里写 `KIRO2API_IMAGE=ghcr.io/shiceai/kiro2api:1.7.0`。
+- 默认用最新的正式版（`latest`）。要固定版本，在 `.env` 里写 `KIRO2API_IMAGE=ghcr.io/shiceai/kiro2api:1.0.0`。
 - 从源码构建：在仓库根目录 `VERSION=$(git describe --tags --always --dirty) docker compose up -d --build`。
   构建出的镜像也叫 `ghcr.io/shiceai/kiro2api:latest`，要换回发布的镜像时执行 `docker compose pull`。挂的是仓库里的 `data/`，
   和本地直接运行的默认数据目录是同一个，不要同时运行两份。
-- 核验镜像确实由本仓库的发布流程构建：`gh attestation verify oci://ghcr.io/shiceai/kiro2api:<版本> -R shiceai/kiro2api`。
+- 核验镜像确实由本仓库的发布流程构建（仓库公开后才有来源证明）：`gh attestation verify oci://ghcr.io/shiceai/kiro2api:<版本> -R shiceai/kiro2api`。
 - 镜像分三段构建：前端（Node + pnpm）→ Go 单二进制（无 CGO）→ Alpine 运行镜像，以非 root 用户（UID 10001）运行。
 - 数据在 `compose.yaml` 同目录的 `data/`，要归 UID 10001 所有（一键安装用临时容器改，不需要 sudo）。备份时连 `.env` 一起。
-  1.4.0 及以前的 `compose.yaml` 把数据放在命名卷 `<目录名>_data` 里，换成新的 `compose.yaml` 前先把卷里的数据复制出来：
-  `docker compose down && docker run --rm -v <目录名>_data:/from -v "$PWD/data":/to alpine sh -c 'cp -a /from/. /to/ && chown -R 10001:10001 /to'`。
 - 镜像带健康检查（请求 `/healthz`）。改了 `KIRO2API_ADDR` 的端口时，健康检查也要跟着改。
 - 关停时网关先等进行中的请求（最多 10 秒），再写完排队的用量记录（最多 5 秒），`compose.yaml` 已把
   `stop_grace_period` 设成 30 秒。
@@ -246,13 +247,10 @@ curl -fsSL https://github.com/shiceai/kiro2api/releases/latest/download/install.
 - Docker 方式：删除容器（`docker compose down`），安装目录保留。
 - 没有 systemd 的：先 Ctrl+C 停掉 `run.sh`，脚本只给出删除命令。
 - 确认不要了再删除安装目录：`rm -rf <安装目录>`（Docker 方式的 `data/` 归 UID 10001，要 sudo）。想留数据先备份 `.env` 和 `data/`。
-- 1.4.0 及以前的一键安装也用这条命令卸载：删除服务和 `/usr/local/bin/kiro2api`，配置和数据留在 `/etc/kiro2api`、
-  `/var/lib/private/kiro2api`，确认不要了再删。
 
 手动部署的：
 
-- Docker Compose：在 `compose.yaml` 所在目录执行 `docker compose down`，再删除这个目录（`data/` 要 sudo）。1.4.0 及以前的
-  `compose.yaml` 用命名卷，`docker compose down -v` 会连数据卷一起删掉，确认不要数据才加 `-v`。
+- Docker Compose：在 `compose.yaml` 所在目录执行 `docker compose down`，再删除这个目录（`data/` 要 sudo）。
 - systemd：
 
   ```bash
@@ -280,10 +278,8 @@ Docker 是 `docker compose up -d`，`run.sh` 重新运行。
 | `KIRO2API_UPDATE` | 在线升级：每天和打开管理端时查新版本，管理端可以一键升级（见"在线升级"）；`off` 关闭 | 开启 |
 | `KIRO2API_PRICE_SYNC` | 每天从官方价格页同步模型价格，用来估算用量的费用；`off` 关闭（只用已同步的价格和手动设的价格） | 开启 |
 | `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY` | 全局出口代理：没绑代理的账号、价格同步和告警通知走它；账号单独绑的代理在管理端"代理"页配置 | 不设 |
-| `KIRO2API_UPSTREAM_BASES` | 上游基址（逗号分隔，按顺序回退），一般不用改 | 内置 |
-| `KIRO2API_USER_AGENT` | 上游请求的 User-Agent，一般不用改；留空时按账号自动设置（并随下面的构建表更新） | 按账号设置 |
-| `KIRO2API_UA_BUILDS` | 后台定时拉取仓库里的 ua-builds.json，让上游声明的客户端版本随官方发布自动跟进（与发版脱钩）；`off` 只用内置、不外联。设了 `KIRO2API_USER_AGENT` 时不生效 | 开启 |
-| `KIRO2API_UA_BUILDS_URL` | 覆盖 ua-builds.json 的地址，只用于测试或自建 | 内置仓库地址 |
+| `KIRO2API_VERSION_CHECK` | 后台定时取 Kiro 官方最新的版本号，用作请求里声明的客户端版本；`off` 只用内置的版本号、不外联 | 开启 |
+| `KIRO2API_RUNTIME_BASE`、`KIRO2API_MANAGEMENT_BASE`、`KIRO2API_VERSION_URL` | 覆盖 Kiro 的数据面、控制面地址和官方版本信息的地址，只用于测试或本机开发 | 内置（按账号区域） |
 | `TZ` | 日志时区 | 系统时区（Docker 镜像里是 UTC） |
 | `KIRO2API_ALLOW_NO_ADMIN_AUTH` | 跳过管理端鉴权，只用于本机开发 | `false` |
 | `KIRO2API_UPDATE_API` | 查新版本用的 GitHub API 地址，只用于测试，只能是本机地址 | `https://api.github.com` |
