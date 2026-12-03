@@ -230,6 +230,19 @@ func (s *Store) SetAccountStatus(ctx context.Context, id int64, status, reason s
 	return err
 }
 
+// DisableAccount 停用账号并记下原因，返回是否真的改了：账号已经因同一原因停用时不改，返回 false
+// （如再检测被封禁的账号又收到封禁），调用方据此不重复告警。账号不存在也返回 false。
+func (s *Store) DisableAccount(ctx context.Context, id int64, reason string) (bool, error) {
+	res, err := s.execCtx(ctx,
+		`UPDATE accounts SET status=?,disabled_reason=?,updated_at=? WHERE id=? AND NOT (status=? AND disabled_reason=?)`,
+		StatusDisabled, reason, nowMs(), id, StatusDisabled, reason)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
 // idList 返回 IN 子句的占位符和参数。
 func idList(ids []int64) (string, []any) {
 	args := make([]any, len(ids))

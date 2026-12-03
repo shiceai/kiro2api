@@ -343,6 +343,16 @@ export interface ProbeResult {
   cooldown_ms?: number
   disabled?: string
 }
+// RecheckResult 是检测一个被停用账号的结果：unbanned 已恢复并启用，banned 仍被停用，failed 没检测成（message 是原因）。
+export interface RecheckResult {
+  id: number
+  email: string
+  result: 'unbanned' | 'banned' | 'failed'
+  model?: string
+  status?: number
+  kind?: string
+  message?: string
+}
 // TokenPeriod 是 Token 上限的周期，按服务器时区划分。
 export type TokenPeriod = 'day' | 'month' | 'total'
 // ApiKeySettings 是 Key 可修改的名称和限制：expires_at 为 0 表示永不过期，token_limit 为 0 表示不限，

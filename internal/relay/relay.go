@@ -716,12 +716,18 @@ func cooledModels(account *pool.Account, model string, kind kiro.ErrorKind) []st
 }
 
 // disableAccount 自动停用账号并记下原因，刷新号池，发出告警事件；账号被停用（封禁）时按设置暂停号池。
-// 不随请求取消。
+// 不随请求取消。账号已经因同一原因停用（如检测被停用的账号是否恢复，结果仍是停用）时什么都不做：不重复告警，
+// 也不再暂停号池。
 func (r *Relay) disableAccount(ctx context.Context, id int64, reason string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	if err := r.store.SetAccountStatus(ctx, id, store.StatusDisabled, reason); err != nil {
+	changed, err := r.store.DisableAccount(ctx, id, reason)
+	if err != nil {
 		slog.ErrorContext(ctx, "自动停用账号失败", "account_id", id, "reason", reason, "err", err)
+		return
+	}
+	if !changed {
+		slog.InfoContext(ctx, "账号已因同一原因停用，不重复处理", "account_id", id, "reason", reason)
 		return
 	}
 	slog.WarnContext(ctx, "已自动停用账号", "account_id", id, "reason", reason)

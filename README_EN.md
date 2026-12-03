@@ -23,7 +23,7 @@ to downstream clients the way the official API would report it, and it ships wit
   and a per-account concurrency limit (defaults by plan tier)
 - **Accounts**: paste or drop Kiro API keys to import in bulk, checking credits and the model catalog before adding; shows credit usage
   (plan, trial, bonus) and the reset time, disables accounts automatically when a key becomes invalid or the account is suspended,
-  and tests accounts individually
+  tests accounts individually, and checks suspended accounts in one click to re-enable those that were reinstated
 - **Lower risk**: a fixed machine ID per key, and the declared client version follows Kiro's official releases automatically;
   optional warm-up for new accounts (gradual ramp-up) and request pacing; optional ban protection that pauses the whole pool for a
   while after an account is suspended

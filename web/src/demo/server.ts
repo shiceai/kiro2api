@@ -938,6 +938,19 @@ on('POST', '/accounts/(\\d+)/test', async (m, _q, b): Promise<ProbeResult> => {
   await sleep(latency)
   return { ok: true, model: String(b.model || 'claude-haiku-4.5'), status: 200, reply: '你好！这是演示站的模拟回复，没有真的调用上游。', latency_ms: latency }
 })
+// 检测被停用的账号：演示站不调上游，第一个算已恢复并启用，其余仍被停用。
+on('POST', '/accounts/recheck-banned', async () => {
+  const banned = accounts.filter((a) => a.status !== 'enabled' && a.disabled_reason === REASON_SUSPENDED)
+  await sleep(between(900, 1800))
+  const results = banned.map((a, i) => {
+    if (i === 0) {
+      a.status = 'enabled'
+      a.disabled_reason = ''
+    }
+    return { id: a.id, email: a.email, result: i === 0 ? 'unbanned' : 'banned', model: 'claude-haiku-4.5', status: i === 0 ? 200 : 403 }
+  })
+  return { results }
+})
 on('GET', '/accounts/(\\d+)/stats', (m, q) => accountStats(Number(m[1]), Number(q.get('since')) || 0))
 on('POST', '/accounts/batch', (_m, _q, b) => {
   const ids = new Set((b.ids as number[]) ?? [])
