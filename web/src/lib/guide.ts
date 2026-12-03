@@ -75,7 +75,7 @@ export function buildClients(base: string, key: string, model: string): GuideCli
         { label: 'bash / zsh', code: `export KIRO2API_KEY=${k}` },
         {
           label: '~/.codex/config.toml',
-          code: `model = "${model}"\nmodel_provider = "kiro2api"\n\n[model_providers.kiro2api]\nname = "KIRO2API"\nbase_url = "${base}/v1"\nenv_key = "KIRO2API_KEY"\nwire_api = "responses"`,
+          code: `model = "${model}"\nmodel_provider = "kiro2api"\n\n[model_providers.kiro2api]\nname = "Kiro2API"\nbase_url = "${base}/v1"\nenv_key = "KIRO2API_KEY"\nwire_api = "responses"`,
         },
       ],
       notes: [

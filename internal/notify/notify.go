@@ -115,7 +115,7 @@ type rendered struct {
 }
 
 // productName 写在每条通知的标题前，也方便钉钉机器人用关键词校验。
-const productName = "KIRO2API"
+const productName = "Kiro2API"
 
 // render 把消息渲染成纯文本：标题、实例、各字段、时间各占一行。
 func render(m Message, s Settings, loc *time.Location) rendered {
