@@ -9,12 +9,12 @@
 
 ## 项目概况
 
-KIRO2API 把多个 Kiro 账号组成号池，对外提供 Anthropic Messages 接口，自带管理端。上游是 Kiro 使用的 AWS CodeWhisperer / Amazon Q 接口。
+Kiro2API 把多个 Kiro 账号组成号池，对外提供 Anthropic Messages 接口，自带管理端。上游是 Kiro 使用的 AWS CodeWhisperer / Amazon Q 接口。
 
 **开发中**：代码从 agy2api（Antigravity 账号池网关）的 692f85f 导入（不带它的提交历史），正在逐步把上游换成 Kiro。换完之前，
 `internal/antigravity`、Gemini 入站、OpenAI 入站和下面目录职责里 Antigravity 相关的描述都还在，切换到 Kiro 时整体删掉。
 
-名称写法：界面（管理端、告警通知）上写 Kiro2API，文档里指代产品时写 KIRO2API；命令、路径、网址、仓库、程序、镜像、服务、文件名等标识符保持小写 kiro2api。
+名称写法：界面（管理端、告警通知）和文档里指代产品时写 Kiro2API；命令、路径、网址、仓库、程序、镜像、服务、文件名等标识符保持小写 kiro2api。
 
 和 agy2api 的关系：
 

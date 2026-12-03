@@ -1,4 +1,4 @@
-<h1 align="center">KIRO2API</h1>
+<h1 align="center">Kiro2API</h1>
 
 <p align="center"><strong>Turn a pool of Kiro accounts into a schedulable, observable Anthropic-compatible API gateway</strong></p>
 
@@ -45,7 +45,7 @@ to downstream clients the way the official API would report it, and it ships wit
 ```mermaid
 flowchart LR
     claude["Claude Code and other<br/>Anthropic clients"] -->|Anthropic Messages| auth
-    subgraph gw["KIRO2API"]
+    subgraph gw["Kiro2API"]
         auth["API key auth and limits"] --> pool["Scheduling<br/>cooldown · failover · quota avoidance"]
         pool -.-> usage["Usage and cost<br/>system prompt deduction · cache simulation"]
         admin["Admin console"] -.->|accounts · keys · proxies| pool

@@ -1,4 +1,4 @@
-<h1 align="center">KIRO2API</h1>
+<h1 align="center">Kiro2API</h1>
 
 <p align="center"><strong>把 Kiro 账号池变成可调度、可观测的 Anthropic 兼容 API 网关</strong></p>
 
@@ -38,7 +38,7 @@ Claude Code 等客户端可以直接接入；用量按官方口径记录和报�
 ```mermaid
 flowchart LR
     claude["Claude Code 等<br/>Anthropic 客户端"] -->|Anthropic Messages| auth
-    subgraph gw["KIRO2API"]
+    subgraph gw["Kiro2API"]
         auth["API Key 鉴权与限额"] --> pool["号池调度<br/>冷却 · 换号 · 额度避让"]
         pool -.-> usage["用量与费用<br/>系统提示扣除 · 缓存模拟"]
         admin["管理端"] -.->|账号 · Key · 代理| pool
