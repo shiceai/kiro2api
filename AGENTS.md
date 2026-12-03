@@ -9,10 +9,11 @@
 
 ## 项目概况
 
-Kiro2API 把多个 Kiro 账号组成号池，对外提供 Anthropic Messages 接口，自带管理端。上游是 Kiro 使用的 AWS CodeWhisperer / Amazon Q 接口。
+Kiro2API 把多个 Kiro 账号（Kiro API Key）组成号池，对外提供 Anthropic Messages 接口，自带管理端。上游是 Kiro 使用的
+AWS CodeWhisperer / Amazon Q 接口：数据面走 Kiro CLI 的端点，控制面（额度、模型目录）走 IDE 的端点。
 
-**开发中**：代码从 agy2api（Antigravity 账号池网关）的 692f85f 导入（不带它的提交历史），正在逐步把上游换成 Kiro。换完之前，
-`internal/antigravity`、Gemini 入站、OpenAI 入站和下面目录职责里 Antigravity 相关的描述都还在，切换到 Kiro 时整体删掉。
+Claude 模型上游不报 token 用量，只报上下文占用百分比和本次消耗的 credit。报给下游、记进用量的 token 是网关算出来的：
+输入按占用折算后扣掉 Kiro 自带的系统提示，缓存读写按官方规则模拟，可选按 credit 对齐（见 `docs/api.md` 的"用量和费用"）。
 
 名称写法：界面（管理端、告警通知）和文档里指代产品时写 Kiro2API；命令、路径、网址、仓库、程序、镜像、服务、文件名等标识符保持小写 kiro2api。
 
@@ -38,23 +39,23 @@ Kiro2API 把多个 Kiro 账号组成号池，对外提供 Anthropic Messages 接
 | `internal/cryptox` | 凭据加解密（AES-256-GCM） |
 | `internal/logx` | slog 初始化，按 ctx 自动附加请求 ID |
 | `internal/store` | SQLite 打开、迁移执行、DAO；数据库访问只在这里 |
-| `internal/antigravity` | Antigravity 上游：OAuth 刷新与控制面（loadCodeAssist、onboardUser、fetchAvailableModels，可选的每周额度 retrieveUserQuotaSummary），数据面（信封构造、生成与计数调用、SSE 解包、上游错误分类）、基址回退、按账号绑定的代理出网 |
-| `internal/relay` | 与入站协议无关的执行层：选号、会话粘性、取令牌、上游错误处理决定（冷却、换号、停用）、调度设置、类型化错误、用量记录、后台额度刷新、账号检测、告警事件（账号被封、令牌失效、需要验证、没号可用）、封禁后全池暂停 |
-| `internal/pricing` | 模型价格：同步并解析官方价格页（Anthropic）、手动价、内存价格表、算用量费用、补算 |
+| `internal/kiro` | Kiro 上游：API Key 凭据和机器标识、数据面（CLI 端点）和控制面（getUsageLimits、ListAvailableModels，按区域选端点）的请求头、按账号绑定的代理出网、官方版本号；Messages 请求结构和转换（系统提示、消息合并、工具、图片、思考强度、会话 ID）、事件流解码并转回 Messages（流式 SSE、非流式 JSON）、用量（按上下文占用折算、扣除系统提示、按占比拆缓存读写）、上游错误分类、本地 token 估算 |
+| `internal/relay` | 与入站协议无关的执行层：选号、会话粘性、上游错误处理决定（冷却、换号、停用）、调度设置、类型化错误、用量记录、后台额度和模型目录刷新、账号检测、Kiro 系统提示的测量、接入提示缓存模拟和按 credit 对齐、告警事件（账号被停用、Key 失效、没号可用）、封禁后全池暂停 |
+| `internal/promptcache` | 提示缓存模拟：按官方规则（断点、回看、最小长度、TTL、失效分层）算缓存读写，缓存表按 API Key 分开，关停时存盘、启动时读回 |
+| `internal/pricing` | 模型价格：同步并解析 Anthropic 官方价格页（含缓存写入价）、手动价、内存价格表、算用量费用、补算、按目标费用调整缓存读写的分配（按 credit 对齐用） |
 | `internal/notify` | 告警通知：通知设置（事件开关、实例名称、时区）、消息渲染（邮箱打码）、各渠道发送（通用 Webhook、钉钉加签、飞书签名、企业微信、Telegram）、后台队列（限频、重试、记录结果） |
 | `internal/ops` | 运维页的数据来源：后台任务登记（各后台循环上报每次运行的结果）、进程和主机指标采样（Linux 读 `/proc` 和 cgroup，最近一小时留在内存里）、数据目录所在磁盘的容量 |
-| `internal/pool` | 内存号池：启用账号快照、选号（含会话粘性的优先账号、额度避让、只用绑定代理的账号）、账号×模型冷却（落库，额度恢复后提前解除）、代理故障时暂停账号、每账号并发名额 |
-| `internal/server` | HTTP：路由、中间件（客户端 IP 只认可信反代、管理端 IP 白名单、管理口令防爆破）、API Key 鉴权缓存（含到期、允许的模型、Token 上限检查）、Gemini 入站、Anthropic 入站（`/v1/messages`）、OpenAI 入站（`/v1/chat/completions`、`/v1/responses`）、客户端兼容（Claude Code、Codex 的 system 降为用户消息）、按请求区分入站接口（`/v1/models` 三种格式）、取客户端的会话标识（Claude Code 会话头、`X-Session-Id`）、模型别名、管理接口（含代理管理和测试、版本与在线升级、通知渠道和号池恢复）、把 relay 事件和代理测试、新版本检查转成告警通知、用量记录清理、运维页（体检、存储占用、后台任务、磁盘空间告警）、前端嵌入；账号变更后通知 relay 重新加载号池 |
-| `internal/anthropic` | Anthropic Messages 入站的格式转换：请求转成 Gemini 请求体（system、消息、工具、思考参数，去掉 Claude Code 的计费块），非流式响应和流式事件转回 Messages 格式，错误格式，Gemini 思考签名经空思考块往返 |
-| `internal/openai` | OpenAI 入站的格式转换：Chat Completions 请求转成 Gemini 请求体（system/developer、消息、工具、图片音频文件、`reasoning_effort`、`response_format`），响应和流式块转回（思考放 `reasoning_content`，生图模型的图片放 `images`）；Responses 请求（无状态，命名空间和自定义工具展开成函数）转成 Gemini 请求体，响应转成输出条目和流式事件（思考签名经 reasoning 条目的 `encrypted_content` 往返）；错误格式和模型记录 |
+| `internal/pool` | 内存号池：启用账号快照、选号（含会话粘性的优先账号、按剩余 credit 避让、只用绑定代理的账号）、账号×模型冷却（落库，额度恢复后提前解除）、代理故障时暂停账号、按套餐档次的每账号并发名额、新号预热 |
+| `internal/server` | HTTP：路由、中间件（客户端 IP 只认可信反代、管理端 IP 白名单、管理口令防爆破）、API Key 鉴权缓存（含到期、允许的模型、Token 上限检查）、Anthropic 入站（`/v1/messages`、`count_tokens`、`/v1/models`）、取客户端的会话标识（Claude Code 会话头、`X-Session-Id`）、模型别名和模型列表隐藏、管理接口（账号导入、代理管理和测试、价格和用量口径、版本与在线升级、通知渠道和号池恢复）、把 relay 事件和代理测试、新版本检查转成告警通知、用量记录清理、运维页（体检、存储占用、后台任务、磁盘空间告警）、前端嵌入；账号变更后通知 relay 重新加载号池 |
+| `internal/anthropic` | Anthropic 格式的错误响应和模型记录（Messages 的请求结构和转换在 `internal/kiro`） |
 | `internal/upgrade` | 在线升级：查 GitHub Releases 的新版本，下载、校验、备份数据库后把新程序放进数据目录；启动时在自带的程序和数据目录里的新程序中选较新的运行，连续起不来时停用；原地重启（exec） |
-| `internal/mockupstream` | 开发与测试用的模拟上游 |
+| `internal/mockupstream` | 开发与测试用的模拟 Kiro 上游：事件流、额度、模型目录、版本元数据，可按账号编排各种错误 |
 | `ddl` | SQLite 迁移脚本，规则见 `ddl/README.md` |
 | `web` | 管理端前端，构建输出到 `internal/server/webdist`；`web/src/demo` 是演示站的模拟后端 |
-| `docs` | 部署说明（`deploy.md`：安装、反代、备份升级、卸载、环境变量）、接口说明（`api.md`：各入站接口的转换和限制、会话粘性） |
+| `docs` | 部署说明（`deploy.md`：安装、反代、备份升级、卸载、环境变量）、接口说明（`api.md`：接口、请求转换和限制、用量和费用、失败处理、会话粘性） |
 | `deploy` | 部署示例：systemd 服务、环境变量模板（Dockerfile、compose.yaml 在仓库根目录） |
 | `scripts` | 构建、提交前检查、一键安装（`install.sh`，随 Release 发布）、从 CHANGELOG 取发布说明、更新演示站的目录快照 |
-| `.github/workflows` | `ci.yml`：推送到 main 和 PR 时跑 `check.sh`、前端构建和镜像构建（只构建 amd64、不推送）；`release.yml`：推送 `v*` 标签时检查（调用 `ci.yml`）、推送镜像、构建二进制包、创建 Release（开发期不打标签）；演示站部署流程公开前再加 |
+| `.github/workflows` | `ci.yml`：推送到 main 和 PR 时跑 `check.sh`、前端构建和镜像构建（只构建 amd64、不推送）；`release.yml`：推送 `v*` 标签时检查（调用 `ci.yml`）、推送镜像、构建二进制包、创建 Release；演示站目前不部署 |
 | `.github` | `dependabot.yml`：每周检查 Go、前端、Actions、镜像依赖的更新；`ISSUE_TEMPLATE`：问题反馈和功能建议表单（醒目提醒不要贴凭据）；安全策略在根目录 `SECURITY.md` |
 
 ## 开发流程
@@ -66,9 +67,9 @@ Kiro2API 把多个 Kiro 账号组成号池，对外提供 Anthropic Messages 接
 - README 有两份：`README.md`（简体中文，默认）和 `README_EN.md`（英文），内容保持一致，改一份时另一份一起改。
 - 前端构建产物不入库：`internal/server/webdist` 只提交 `.gitkeep`，Vite 构建后会自动补回。
 - 完整构建：`bash scripts/build.sh`；交叉编译传 `os/arch`，如 `bash scripts/build.sh linux/amd64`。版本号默认取 `git describe --tags --always --dirty`，注入 `main.version`。
-- 发版按语义化版本打附注标签，如 `git tag -a v0.2.0`。1.0 之前用 `v0.x.y`：新功能升 MINOR，只修 bug 升 PATCH；预发布用 `v0.2.0-rc.1`。
+- 发版按语义化版本打附注标签，如 `git tag -a v1.1.0`：新功能升 MINOR，只修 bug 升 PATCH；预发布用 `v1.1.0-rc.1`。
 - 打标签前先在 `CHANGELOG.md` 加 `## vX.Y.Z - YYYY-MM-DD` 一节：简体中文，写给使用者看，分"功能""改动""修复""升级说明"等小节。每条一句加粗的话说清使用者能感知的变化，必要时补一句用法或影响；不写实现原理、内部机制和排查过程，语气简洁专业，不用口语；`bash scripts/release-notes.sh vX.Y.Z` 可预览发布说明。推送 `v*` 标签后 `.github/workflows/release.yml` 依次做完整检查、推送 ghcr.io 镜像（多架构）、构建 5 个平台的二进制包，并用这一节创建 Release；没有这一节时发布中止。
-- 演示站：`cd web && pnpm build:demo`（`--mode demo`，输出 `web/dist-demo`）构建，管理接口由 `web/src/demo/server.ts` 在浏览器里模拟，数据只在内存里；正式构建不含模拟后端。**新增或修改管理接口时同步改模拟后端**，否则演示站对应页面会报"演示站没有模拟这个接口"；模型目录、价格等快照用 `node scripts/demo-catalog.mjs` 从运行中的服务更新。开发期不部署演示站。
+- 演示站：`cd web && pnpm build:demo`（`--mode demo`，输出 `web/dist-demo`）构建，管理接口由 `web/src/demo/server.ts` 在浏览器里模拟，数据只在内存里；正式构建不含模拟后端。**新增或修改管理接口时同步改模拟后端**，否则演示站对应页面会报"演示站没有模拟这个接口"；模型目录、价格等快照用 `node scripts/demo-catalog.mjs` 从运行中的服务更新。演示站目前不部署，模拟后端里的数据还没按 Kiro 更新。
 - 工作流里的第三方 Action 按提交 SHA 固定（注释写版本），升级时连 SHA 一起换；每个任务只给需要的权限，不引入 `GITHUB_TOKEN` 以外的密钥。
 
 ## 验证
@@ -77,6 +78,8 @@ Kiro2API 把多个 Kiro 账号组成号池，对外提供 Anthropic Messages 接
 - 有 C 编译器时 `check.sh` 用 `-race` 跑测试（数据竞争检测需要 cgo，脚本里显式 `CGO_ENABLED=1`；正式构建仍无 CGO），没有时跑普通测试并提示跳过。Windows 可装 MinGW-w64 的 gcc；PATH 里有 gcc 后 Go 默认会开 cgo，建议 `go env -w CGO_ENABLED=0` 固定成关闭，只让 `-race` 打开。
 - 前端改动：另外 `cd web && pnpm build`，确认能构建；界面改动截桌面和手机的图看效果。
 - 涉及上游请求形态、号池或错误处理：用真实账号冒烟，至少覆盖非流式和流式各一次。
+- 涉及用量（上下文占用折算、系统提示扣除、缓存模拟、按 credit 对齐）：用真实账号核对，看上游给的上下文占用百分比和 credit
+  （调试日志里有"上游计量"），长会话的效果用 Claude Code 跑一段真实会话看。
 
 ## 前端约定
 
@@ -94,10 +97,10 @@ Kiro2API 把多个 Kiro 账号组成号池，对外提供 Anthropic Messages 接
 - 页面结构：所有页面铺满内容区，响应式排版按内容区宽度（`@container/main` 的容器查询，如 `@6xl/main:`），不按视口，侧边栏收起展开都准；设置页用 `SettingCard`（卡片头是标题、最多一句话的说明和分区操作，背景原理放 `info` 插槽、标题旁 ⓘ 点开看）装 `SettingRow`（shadcn Field，名称和一行说明在左、控件在右，放不下时控件折到下一行），卡片放进 `SettingGrid`（够宽时两列瀑布流），大块内容（模板文本框、价格表）的卡片单独占满整行；设置标签页的保存用 `UnsavedBar`（有改动才出现，琥珀色浅底停靠在内容面板底部、铺满宽度，保存成功时变浅绿，带放弃和保存、Ctrl+S 保存，并登记未保存状态，切换标签、离开页面前确认），不在页面底部放保存按钮；只有一个开关的卡片切换即保存；宽屏表格每条记录一行，主列加 `w-full` 吃掉多余宽度，其他列按内容收紧，操作列表头和按钮居中，手机上用卡片列表；表格正文 13px；分页栏在表格下方（左侧只放条数，右侧每页条数、页码、翻页按钮），每页默认 10 条；可点击筛选的值用 `FilterButton`（悬停出虚线下划线，点击筛选写在悬停说明里，不在页面上写操作提示）；互斥筛选用 `SegmentedControl`；行内图标按钮用 `IconAction`（带悬停说明，按危险程度给颜色：普通操作灰色；可恢复的如停用 `tone="warning"` 悬停变橙；不可恢复的如删除 `tone="danger"` 常驻淡红）；状态类标签用 `DotBadge`（`StatusBadge`、`HttpStatus` 基于它）；弹窗用 `BaseDialog`（标题、正文、底部按钮三段，内容多时只有正文滚动，正文超出时才出分隔线），不直接拼 `Dialog`、`DialogContent`；删除等不可恢复操作用 `useConfirm` 弹确认框；操作结果（同步、启停、删除、批量操作等）用 Toast（`lib/toast.ts`、vue-sonner，桌面右下、手机顶部），标题带上操作对象，失败的说明写可读原因，成功但列表上看不出变化的才提示成功；页面数据加载失败用内容区顶部的 `LoadError`（Alert），不在内容区放红字；批量操作用首列勾选框（表头全选，部分勾选显示横杠）加 `SelectionBar`：有勾选时顶栏进入选择模式（浅灰底，页名和页面操作收起，换成取消选择、已选数量和操作按钮），手机上操作按钮只显示图标。
 ## 数据与安全
 
-- 真实凭据（refresh token、导出的凭据 JSON）、`data/` 目录、密钥文件不得入库；日志不输出 token 和 API Key 明文，不记 URL 查询串。
+- 真实凭据（Kiro API Key、导出的凭据文件）、`data/` 目录、密钥文件不得入库；日志不输出 Key 明文，不记 URL 查询串。
 - 日志用 `log/slog`，请求链路上用带 ctx 的方法（`slog.InfoContext` 等），请求 ID 会自动带上。
-- 所有 Cloud Code（`v1internal`）请求（控制面和数据面）必须带真实 Antigravity User-Agent，否则上游返回 `403 SUBSCRIPTION_REQUIRED`，看起来像账号没订阅。OAuth 令牌刷新按官方客户端实抓用 Go 默认 UA。
-- 请求形态（请求头、传输层、信封字段）只照官方客户端实抓改，没有实抓依据的写法不引入。唯一的例外是每周额度的 `retrieveUserQuotaSummary`：没有实抓依据，按维护者要求做成默认关的开关（全局或按账号开启）。
+- 数据面声明的是 Kiro CLI 的版本（固定），控制面声明 Kiro IDE 的版本（后台取官方最新版本号，上游说版本太旧时刷新）；两边的 UA 不要混用。
+- 请求形态（端点、请求头、请求体字段）的改动要有依据，以官方客户端的实抓为准；还没核对过的地方注释标"未实抓核对"。
 - 时间存 Unix 毫秒；防重复靠唯一约束加 `ON CONFLICT`，不"先查再插"。
 - 热路径不读库：选号、列模型走内存号池，API Key 鉴权走内存缓存；账号或 Key 变更落库后要重新加载对应快照。
 - Windows 命令行直接传中文请求体会按本地代码页编码，测试中文内容时用 UTF-8 文件作为请求体。
