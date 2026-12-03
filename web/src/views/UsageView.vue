@@ -5,7 +5,7 @@ import { RefreshCw, X, Database, FileText } from '@lucide/vue'
 import { api, errorMessage, type UsageLog } from '@/api/client'
 import { cn, fmtDuration, fmtNum, fmtShortTime, fmtTime, fmtTokens, todayStart } from '@/lib/utils'
 import { fmtCost } from '@/lib/cost'
-import { downstreamCost, useDownstreamRate } from '@/lib/metering'
+import { creditTip, downstreamCost, useCreditPrice, useDownstreamRate } from '@/lib/metering'
 import { fmtCreditUsage } from '@/lib/quota'
 import { stickyActionCell, stickyActionHead, useColumnPrefs, type ColumnDef } from '@/lib/columns'
 import { Badge } from '@/components/ui/badge'
@@ -76,6 +76,7 @@ const prefsKey = 'kiro2api_usage_columns_v3'
 const columnPrefs = useColumnPrefs(prefsKey, columnDefs)
 const labelOf = Object.fromEntries(columnDefs.map((d) => [d.key, d.label]))
 const downstreamRate = useDownstreamRate()
+const creditPrice = useCreditPrice()
 // 表格实际显示的列：没设下游倍率时不显示下游计费。
 const columns = computed(() => columnPrefs.value.visible.filter((k) => k !== 'downstream' || downstreamRate.value > 0))
 
@@ -513,7 +514,18 @@ const protocolLabel = (p: string) => protocolLabels[p] ?? 'Gemini'
                   </HoverCardContent>
                 </HoverCard>
 
-                <span v-else-if="key === 'credit'" :class="r.credits == null && 'text-muted-foreground'">{{ fmtCreditUsage(r.credits) }}</span>
+                <span v-else-if="key === 'credit' && !creditTip(r.credits, creditPrice)" :class="r.credits == null && 'text-muted-foreground'">
+                  {{ fmtCreditUsage(r.credits) }}
+                </span>
+                <Tooltip v-else-if="key === 'credit'">
+                  <TooltipTrigger as-child>
+                    <span
+                      tabindex="0"
+                      class="cursor-default border-b border-dashed border-muted-foreground/40 outline-none focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-ring/50"
+                    >{{ fmtCreditUsage(r.credits) }}</span>
+                  </TooltipTrigger>
+                  <TooltipContent>{{ creditTip(r.credits, creditPrice) }}</TooltipContent>
+                </Tooltip>
 
                 <span v-else-if="key === 'downstream'" :class="r.cost_nanos == null && 'text-muted-foreground'">
                   {{ fmtCost(downstreamCost(r.cost_nanos, downstreamRate)) }}

@@ -12,8 +12,9 @@ import (
 )
 
 // 用量口径（设置 → 价格）：扣除 Kiro 系统提示（默认开，见 relay/overhead.go）、模拟提示缓存（默认开，见
-// internal/promptcache；缓存表关停时存进数据目录，启动时读回）和下游计费倍率（默认不设）。
-// 下游计费 = 官方价费用 × 倍率，只在管理端显示，按当前倍率算（改倍率后历史记录也按新倍率显示）。
+// internal/promptcache；缓存表关停时存进数据目录，启动时读回）、下游计费倍率（默认不设）和 credit 单价（默认 0.02 美元，
+// Kiro 付费套餐里 credit 的价格）。下游计费 = 官方价费用 × 倍率，credit 折合美元 = credit × 单价，都只在管理端显示、
+// 按当前设置算（改了以后历史记录也按新值显示）。
 
 // meteringSettings 是用量口径的设置。
 type meteringSettings struct {
@@ -23,20 +24,30 @@ type meteringSettings struct {
 	SimulateCache bool `json:"simulate_cache"`
 	// DownstreamRate 是下游计费倍率，0 表示不设（管理端不显示下游计费）。
 	DownstreamRate float64 `json:"downstream_rate"`
+	// CreditPrice 是每个 credit 折合多少美元，0 表示不折合（管理端不显示折合金额）。
+	CreditPrice float64 `json:"credit_price"`
 }
 
-// maxDownstreamRate 是下游计费倍率的上限。
-const maxDownstreamRate = 100
+// maxDownstreamRate 是下游计费倍率的上限，maxCreditPrice 是 credit 单价的上限（美元）。
+const (
+	maxDownstreamRate = 100
+	maxCreditPrice    = 100
+)
 
 // meteringSetting 存在 settings 的 metering 键。
 var meteringSetting = jsonSetting[meteringSettings]{
-	key:      "metering",
-	name:     "用量口径设置",
-	limit:    1 << 10,
-	defaults: func() meteringSettings { return meteringSettings{DeductSystemPrompt: true, SimulateCache: true} },
+	key:   "metering",
+	name:  "用量口径设置",
+	limit: 1 << 10,
+	defaults: func() meteringSettings {
+		return meteringSettings{DeductSystemPrompt: true, SimulateCache: true, CreditPrice: 0.02}
+	},
 	validate: func(v meteringSettings) error {
 		if math.IsNaN(v.DownstreamRate) || v.DownstreamRate < 0 || v.DownstreamRate > maxDownstreamRate {
 			return errors.New("下游计费倍率应在 0～100，0 表示不设")
+		}
+		if math.IsNaN(v.CreditPrice) || v.CreditPrice < 0 || v.CreditPrice > maxCreditPrice {
+			return errors.New("credit 单价应在 0～100 美元，0 表示不折合")
 		}
 		return nil
 	},
@@ -109,6 +120,6 @@ func (s *Service) adminUpdateMetering(w http.ResponseWriter, r *http.Request) {
 	s.relay.SetDeductSystemPrompt(v.DeductSystemPrompt)
 	s.relay.SetSimulateCache(v.SimulateCache)
 	slog.InfoContext(r.Context(), "已修改用量口径设置", "deduct_system_prompt", v.DeductSystemPrompt,
-		"simulate_cache", v.SimulateCache, "downstream_rate", v.DownstreamRate)
+		"simulate_cache", v.SimulateCache, "downstream_rate", v.DownstreamRate, "credit_price", v.CreditPrice)
 	s.writeMetering(w, r, v)
 }

@@ -5,7 +5,7 @@ import { Pencil, RefreshCw, RotateCcw } from '@lucide/vue'
 import { toast } from 'vue-sonner'
 import { api, errorMessage, type MeteringView, type Price, type PriceRow, type PriceSourceStatus, type PricesView } from '@/api/client'
 import { cacheRates, fmtRate } from '@/lib/cost'
-import { setDownstreamRate } from '@/lib/metering'
+import { setMetering } from '@/lib/metering'
 import { toastError } from '@/lib/toast'
 import { cn, fmtAgo, fmtNum } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
@@ -55,6 +55,7 @@ interface MeteringForm {
   deduct: boolean
   cache: boolean
   rate: number
+  creditPrice: number
 }
 const metering = ref<MeteringView | null>(null)
 const form = ref<MeteringForm | null>(null)
@@ -62,16 +63,24 @@ const saved = ref('')
 const saving = ref(false)
 const dirty = computed(() => !!form.value && JSON.stringify(form.value) !== saved.value)
 const problem = computed(() => {
-  const r = form.value?.rate
-  if (r == null || Number.isNaN(r)) return ''
-  return r >= 0 && r <= 100 ? '' : '下游倍率应在 0～100，留空表示不设'
+  const f = form.value
+  if (!f) return ''
+  if (!Number.isNaN(f.rate) && !(f.rate >= 0 && f.rate <= 100)) return '下游倍率应在 0～100，留空表示不设'
+  if (!Number.isNaN(f.creditPrice) && !(f.creditPrice >= 0 && f.creditPrice <= 100)) return 'Credit 单价应在 0～100 美元，留空表示不折合'
+  return ''
 })
 function applyMetering(v: MeteringView) {
   metering.value = v
   const r = v.settings.downstream_rate
-  form.value = { deduct: v.settings.deduct_system_prompt, cache: v.settings.simulate_cache, rate: r > 0 ? r : NaN }
+  const price = v.settings.credit_price
+  form.value = {
+    deduct: v.settings.deduct_system_prompt,
+    cache: v.settings.simulate_cache,
+    rate: r > 0 ? r : NaN,
+    creditPrice: price > 0 ? price : NaN,
+  }
   saved.value = JSON.stringify(form.value)
-  setDownstreamRate(r)
+  setMetering(v.settings)
 }
 async function saveMetering() {
   const f = form.value
@@ -83,6 +92,7 @@ async function saveMetering() {
         deduct_system_prompt: f.deduct,
         simulate_cache: f.cache,
         downstream_rate: Number.isNaN(f.rate) ? 0 : f.rate,
+        credit_price: Number.isNaN(f.creditPrice) ? 0 : f.creditPrice,
       }),
     )
   } catch (e) {
@@ -208,6 +218,7 @@ function sourceText(row: PriceRow): string {
           <p>每个模型第一次用到时，用号池里的账号发一条极短的请求测出系统提示的大小，之后每天重测。测量请求记进用量，密钥显示为"系统提示测量"。</p>
           <p>Kiro 上游自己做缓存，但不报 Claude 模型的缓存读写数。模拟提示缓存按官方规则（客户端的缓存断点、5 分钟或 1 小时过期、按 API Key 共享）算出缓存读取和写入，报给下游、按缓存价算费用；客户端没写缓存断点的请求按官方规则不缓存。</p>
           <p>下游计费 = 官方价费用 × 倍率，只在管理端显示，不扣费；按当前倍率算，改倍率后历史记录也按新倍率显示。</p>
+          <p>Credit 单价用来把 credit 折合成美元，悬停 credit 时显示。Kiro 付费套餐里的 credit 是 $0.02（如 Pro $20 含 1000），加购的是 $0.04；加购用得多的可以设成两者之间。同样按当前单价算。</p>
         </template>
         <SettingRow label="扣除 Kiro 系统提示" description="输入 token 不含 Kiro 自带的系统提示" input-id="mt-deduct">
           <Switch id="mt-deduct" v-model="form.deduct" />
@@ -230,6 +241,9 @@ function sourceText(row: PriceRow): string {
         </SettingRow>
         <SettingRow label="下游倍率" description="另显示下游计费 = 官方价费用 × 倍率，留空不显示" input-id="mt-rate">
           <UnitInput id="mt-rate" v-model="form.rate" unit="倍" :min="0" :max="100" :step="0.01" label="下游倍率" />
+        </SettingRow>
+        <SettingRow label="Credit 单价" description="悬停 credit 时折合成美元，留空不折合" input-id="mt-credit-price">
+          <UnitInput id="mt-credit-price" v-model="form.creditPrice" unit="美元" :min="0" :max="100" :step="0.001" label="Credit 单价" />
         </SettingRow>
       </SettingCard>
     </SettingGrid>

@@ -15,6 +15,7 @@ import TokenBar from './TokenBar.vue'
 import CostBreakdown from './CostBreakdown.vue'
 import { fmtCost } from '@/lib/cost'
 import { fmtCreditUsage } from '@/lib/quota'
+import { creditTip, useCreditPrice } from '@/lib/metering'
 import BaseDialog from '@/components/BaseDialog.vue'
 
 // 用量记录详情弹窗：打开时按 ID 取完整记录。顶部是摘要（状态、模型、类型、推理强度）和四个关键数字，
@@ -37,6 +38,7 @@ watch(id, async (v) => {
   }
 })
 
+const creditPrice = useCreditPrice()
 const stats = computed(() => {
   const r = record.value
   if (!r) return []
@@ -47,7 +49,7 @@ const stats = computed(() => {
     { label: 'Token', value: fmtNum(r.total_tokens) },
     { label: '速率', value: rate.text, tone: rate.tone, note: rate.note },
     { label: '费用', value: fmtCost(r.cost_nanos) },
-    { label: 'Credit', value: fmtCreditUsage(r.credits) },
+    { label: 'Credit', value: fmtCreditUsage(r.credits), note: creditTip(r.credits, creditPrice.value) },
   ]
 })
 

@@ -674,6 +674,8 @@ export interface Metering {
   // simulate_cache 是按官方规则模拟提示缓存，报缓存读写。
   simulate_cache: boolean
   downstream_rate: number
+  // credit_price 是每个 credit 折合多少美元（0 表示不折合）。
+  credit_price: number
 }
 // SystemOverhead 是一个模型测出的 Kiro 系统提示（token），measured_at 是测量时间。
 export interface SystemOverhead {
