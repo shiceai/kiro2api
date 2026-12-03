@@ -2,12 +2,13 @@
 import { computed } from 'vue'
 import type { UsageRecord } from '@/api/client'
 import { cacheRates, fmtCost, fmtRate } from '@/lib/cost'
-import { downstreamCost, fmtMultiplier, useDownstreamRate } from '@/lib/metering'
+import { downstreamCost, fmtMultiplier, useCreditPrice, useDownstreamRate } from '@/lib/metering'
+import { fmtCreditUsage } from '@/lib/quota'
 import { fmtNum } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
 
-// 一条用量的费用算法：按哪个价格（型号、官方或手动），各部分 token × 单价，合计；设了下游倍率时再加一行下游计费。
-// 费用悬浮和详情弹窗共用。
+// 一条用量的费用算法：按哪个价格（型号、官方或手动），各部分 token × 单价，合计；设了下游倍率时再加一行下游计费，
+// 对齐过的记录加一行按对齐倍率的费用；最后是这条记录的 credit 和折合的美元，几种成本放在一起对比。费用悬浮和详情弹窗共用。
 // 没算费用时说明原因：没有 token（失败的请求），或记录时还没有这个模型的价格（有了价格后会补算）。
 const props = defineProps<{ record: UsageRecord }>()
 
@@ -31,6 +32,17 @@ const rows = computed(() => {
   out.push({ label: thoughts > 0 ? '输出 + 推理' : '输出', tokens: r.output_tokens + thoughts, rate: c.output })
   // token × 百万分之一美元每百万 token ÷ 1000 = 十亿分之一美元
   return out.map((x) => ({ ...x, nanos: Math.round((x.tokens * x.rate) / 1000) }))
+})
+// credit 一行：对齐过的记录按对齐时的单价折算（和"按对齐倍率"那行对得上），其余按当前单价；没设单价时只给 credit 数。
+const creditPrice = useCreditPrice()
+const credit = computed(() => {
+  const r = props.record
+  if (r.credits == null) return null
+  const price = (r.detail?.cache?.aligned && r.detail.cache.credit_price) || creditPrice.value
+  return {
+    label: price > 0 ? `Credit ${fmtCreditUsage(r.credits)} × $${price}` : `Credit ${fmtCreditUsage(r.credits)}`,
+    value: price > 0 ? fmtCost(Math.round(r.credits * price * 1e9), true) : '',
+  }
 })
 const reason = computed(() =>
   props.record.total_tokens > 0
@@ -65,10 +77,20 @@ const reason = computed(() =>
         <dt class="text-muted-foreground">按对齐倍率（{{ fmtMultiplier(alignRate) }}）</dt>
         <dd>{{ fmtCost(downstreamCost(cost.nanos, alignRate), true) }}</dd>
       </div>
+      <div v-if="credit" class="flex justify-between gap-3">
+        <dt class="text-muted-foreground">{{ credit.label }}</dt>
+        <dd>{{ credit.value }}</dd>
+      </div>
     </dl>
     <p class="text-muted-foreground">
       单价为美元每百万 token<template v-if="cost.backfilled">；记录时还没有价格，按当时有效的价格补算</template>。
     </p>
   </div>
-  <p v-else class="text-xs text-muted-foreground">{{ reason }}</p>
+  <div v-else class="space-y-2 text-xs">
+    <p class="text-muted-foreground">{{ reason }}</p>
+    <dl v-if="credit" class="flex justify-between gap-3 tabular-nums">
+      <dt class="text-muted-foreground">{{ credit.label }}</dt>
+      <dd>{{ credit.value }}</dd>
+    </dl>
+  </div>
 </template>
