@@ -51,6 +51,14 @@ const stats = computed(() => {
   ]
 })
 
+// creditPer1k 是每千个上游输入 token（含扣掉的 Kiro 系统提示）的 credit，和模拟的缓存读写对照看上游实际命中没有。
+const creditPer1k = computed(() => {
+  const r = record.value
+  const tokens = r ? r.prompt_tokens + (r.detail?.system_tokens ?? 0) : 0
+  if (!r?.credits || !tokens) return ''
+  return String(Number(((r.credits / tokens) * 1000).toPrecision(3)))
+})
+
 interface Field {
   label: string
   value: string
@@ -268,9 +276,13 @@ async function downloadBody() {
             <div>
               <h3 class="mb-2.5 text-sm font-semibold">Token</h3>
               <TokenBar :record="record" />
-              <p v-if="record.detail?.system_tokens" class="mt-2 text-xs text-muted-foreground">
-                输入已扣除 Kiro 系统提示 {{ fmtNum(record.detail.system_tokens) }}
-              </p>
+              <div class="mt-2 space-y-0.5 text-xs text-muted-foreground">
+                <p v-if="record.detail?.system_tokens">输入已扣除 Kiro 系统提示 {{ fmtNum(record.detail.system_tokens) }}</p>
+                <p v-if="record.detail?.cache?.simulated">缓存读写按官方规则模拟</p>
+                <p v-if="creditPer1k" title="credit ÷ 上游的输入（含 Kiro 系统提示）× 1000；上游命中缓存时明显变低">
+                  每千 token 消耗 {{ creditPer1k }} credit
+                </p>
+              </div>
             </div>
           </section>
 

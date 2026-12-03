@@ -17,6 +17,16 @@ export function fmtRate(micro: number | null | undefined): string {
   return '$' + Number((micro / 1e6).toFixed(6)).toString()
 }
 
+// cacheRates 返回实际用的缓存读取、5 分钟写入、1 小时写入单价：没有单独价格的，读取按输入价，写入按输入价的
+// 1.25 倍、2 倍（官方倍数，和服务端一致）。
+export function cacheRates(p: { input: number; cache_read?: number; cache_write?: number; cache_write_1h?: number }) {
+  return {
+    read: p.cache_read ?? p.input,
+    write: p.cache_write ?? Math.floor((p.input * 5) / 4),
+    write1h: p.cache_write_1h ?? p.input * 2,
+  }
+}
+
 // sumCost 合计若干项费用；全部没算过时为 null。
 export function sumCost(values: (number | null | undefined)[]): number | null {
   let total: number | null = null

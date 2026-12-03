@@ -371,6 +371,7 @@ export interface ModelStat {
   output_tokens: number
   total_tokens: number
   cost_nanos: number | null
+  credits: number
 }
 // UsageRecord 是一次请求的用量记录；null 表示没有这项数据（老记录，或非流式没有首字延迟）。
 export interface UsageRecord {
@@ -388,6 +389,8 @@ export interface UsageRecord {
   prompt_tokens: number
   output_tokens: number
   cached_tokens: number | null
+  // cache_write_tokens 是写入缓存的输入（含在 prompt_tokens 里，和 cached_tokens 不重叠），null 表示没有这项数据。
+  cache_write_tokens: number | null
   thoughts_tokens: number | null
   total_tokens: number
   status_code: number
@@ -446,6 +449,8 @@ export interface UsageDetail {
   web_search?: { query: string }
   // system_tokens 是从输入里扣掉的 Kiro 系统提示（设置 → 价格的"扣除 Kiro 系统提示"）。
   system_tokens?: number
+  // cache 是模拟的提示缓存（设置 → 价格的"模拟提示缓存"）：write_1h 是缓存写入里 1 小时档的部分。
+  cache?: { simulated: boolean; write_1h?: number }
 }
 // UsageRequestSummary 是发给上游的请求的结构摘要：bytes 请求体（含信封）字节数，turns 对话条数、roles 按角色，
 // text_chars、system_chars 文字字符数，media 按 MIME 类型的内联数据（count、bytes）和文件引用（files），
@@ -483,6 +488,9 @@ export interface UsageCost {
   source: PriceSource
   input: number
   cache_read: number
+  // cache_write、cache_write_1h 是写入缓存（5 分钟、1 小时）的单价，老记录没有。
+  cache_write?: number
+  cache_write_1h?: number
   output: number
   tier?: boolean
   promo?: boolean
@@ -663,6 +671,8 @@ export interface WarmupResponse {
 // Metering 是用量口径：deduct_system_prompt 扣除 Kiro 系统提示，downstream_rate 是下游计费倍率（0 表示不设）。
 export interface Metering {
   deduct_system_prompt: boolean
+  // simulate_cache 是按官方规则模拟提示缓存，报缓存读写。
+  simulate_cache: boolean
   downstream_rate: number
 }
 // SystemOverhead 是一个模型测出的 Kiro 系统提示（token），measured_at 是测量时间。
@@ -683,6 +693,9 @@ export interface PriceRates {
   input: number
   output: number
   cache_read?: number
+  // cache_write、cache_write_1h 是写入缓存（5 分钟、1 小时）的单价；缺省时按输入价的 1.25 倍、2 倍算。
+  cache_write?: number
+  cache_write_1h?: number
 }
 // Price 是一个模型的价格：tier 是提示超过 threshold 个 token 时的价格，promo 是 end（Unix 毫秒）之前的限时价。
 export interface Price extends PriceRates {

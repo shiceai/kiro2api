@@ -328,7 +328,7 @@ function fakeRecord(at: number): UsageRecord {
     id: nextUsageId++, request_id: hex(16), api_key_id: keyId, account_id: ok && last ? last.account_id : 0,
     ...origin,
     resolved_model: resolved, upstream_model: resolved, reasoning: tier,
-    prompt_tokens: ok ? prompt : 0, output_tokens: output, cached_tokens: cached, thoughts_tokens: thoughts, total_tokens: totalTokens,
+    prompt_tokens: ok ? prompt : 0, output_tokens: output, cached_tokens: cached, cache_write_tokens: cached !== null ? Math.round(prompt * 0.05) : null, thoughts_tokens: thoughts, total_tokens: totalTokens,
     status_code: status, stream, first_token_ms: stream && ok ? header + between(20, 400) : null, latency_ms: ok ? total : between(40, 3000),
     created_at: at, client_ip: ip, user_agent: origin.protocol === 'openai_responses' ? 'codex_cli_rs/0.172.0 (Mac OS 15.5.0; arm64) iTerm.app/3.5.14' : ua,
     detail: {
@@ -468,7 +468,7 @@ function logView(r: UsageRecord): UsageLog {
 }
 
 // 新号预热与请求节奏的设置（接口在下面"设置"一节）。放在这里是因为加载时 tickLive 就要用。
-let metering: Metering = { deduct_system_prompt: true, downstream_rate: 0 }
+let metering: Metering = { deduct_system_prompt: true, simulate_cache: true, downstream_rate: 0 }
 let warmup: Warmup = { enabled: false, initial_concurrency: 1, successes: 20, age_minutes: 120, initial_interval_ms: 1500, min_interval_ms: 0 }
 
 // demoWarmup 按演示站的预热设置和账号导入时间模拟预热情况（成功数按导入后每 5 分钟一次估），
@@ -548,12 +548,13 @@ function overview(since: number): Overview {
   const day = usage.filter((r) => r.created_at >= first)
   const byModel = new Map<string, ModelStat>()
   for (const r of day) {
-    const s = byModel.get(r.request_model) ?? { model: r.request_model, requests: 0, prompt_tokens: 0, output_tokens: 0, total_tokens: 0, cost_nanos: null }
+    const s = byModel.get(r.request_model) ?? { model: r.request_model, requests: 0, prompt_tokens: 0, output_tokens: 0, total_tokens: 0, cost_nanos: null, credits: 0 }
     s.requests++
     s.prompt_tokens += r.prompt_tokens
     s.output_tokens += r.output_tokens
     s.total_tokens += r.total_tokens
     if (r.cost_nanos !== null) s.cost_nanos = (s.cost_nanos ?? 0) + r.cost_nanos
+    s.credits += r.credits ?? 0
     byModel.set(r.request_model, s)
   }
   const hourly: HourlyUsage[] = Array.from({ length: 24 }, (_, i) => ({

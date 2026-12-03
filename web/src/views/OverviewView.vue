@@ -118,7 +118,7 @@ const cards = computed(() => {
       delta: delta(today.total_tokens, yday.total_tokens, fmtTokens),
       details: [
         { label: '总 Token', value: fmtTokens(totals.total_tokens), title: since },
-        { label: '缓存命中', value: pct(today.cached_tokens, today.prompt_tokens), title: '今日输入 Token 里命中缓存的比例' },
+        { label: '缓存命中', value: pct(today.cached_tokens, today.prompt_tokens), title: '今日输入 Token 里命中缓存的比例，Claude 模型按官方规则模拟' },
       ] as [MetricDetail, MetricDetail],
     },
     {

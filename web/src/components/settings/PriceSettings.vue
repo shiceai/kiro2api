@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router'
 import { Pencil, RefreshCw, RotateCcw } from '@lucide/vue'
 import { toast } from 'vue-sonner'
 import { api, errorMessage, type MeteringView, type Price, type PriceRow, type PriceSourceStatus, type PricesView } from '@/api/client'
-import { fmtRate } from '@/lib/cost'
+import { cacheRates, fmtRate } from '@/lib/cost'
 import { setDownstreamRate } from '@/lib/metering'
 import { toastError } from '@/lib/toast'
 import { cn, fmtAgo, fmtNum } from '@/lib/utils'
@@ -53,6 +53,7 @@ onMounted(load)
 // 用量口径：表单里倍率为 NaN 表示没设（输入框留空），存成 0。
 interface MeteringForm {
   deduct: boolean
+  cache: boolean
   rate: number
 }
 const metering = ref<MeteringView | null>(null)
@@ -68,7 +69,7 @@ const problem = computed(() => {
 function applyMetering(v: MeteringView) {
   metering.value = v
   const r = v.settings.downstream_rate
-  form.value = { deduct: v.settings.deduct_system_prompt, rate: r > 0 ? r : NaN }
+  form.value = { deduct: v.settings.deduct_system_prompt, cache: v.settings.simulate_cache, rate: r > 0 ? r : NaN }
   saved.value = JSON.stringify(form.value)
   setDownstreamRate(r)
 }
@@ -80,6 +81,7 @@ async function saveMetering() {
     applyMetering(
       await api.put<MeteringView>('/api/admin/settings/metering', {
         deduct_system_prompt: f.deduct,
+        simulate_cache: f.cache,
         downstream_rate: Number.isNaN(f.rate) ? 0 : f.rate,
       }),
     )
@@ -204,6 +206,7 @@ function sourceText(row: PriceRow): string {
         <template #info>
           <p>Kiro 在每个请求里自带系统提示（新模型约 1.9K token，4.5 代约 4.1K）。Claude 模型上游只报上下文占用百分比，按它折算的输入含这部分；扣除后记进用量和报给下游的输入和官方 API 一致。</p>
           <p>每个模型第一次用到时，用号池里的账号发一条极短的请求测出系统提示的大小，之后每天重测。测量请求记进用量，密钥显示为"系统提示测量"。</p>
+          <p>Kiro 上游自己做缓存，但不报 Claude 模型的缓存读写数。模拟提示缓存按官方规则（客户端的缓存断点、5 分钟或 1 小时过期、按 API Key 共享）算出缓存读取和写入，报给下游、按缓存价算费用；客户端没写缓存断点的请求按官方规则不缓存。</p>
           <p>下游计费 = 官方价费用 × 倍率，只在管理端显示，不扣费；按当前倍率算，改倍率后历史记录也按新倍率显示。</p>
         </template>
         <SettingRow label="扣除 Kiro 系统提示" description="输入 token 不含 Kiro 自带的系统提示" input-id="mt-deduct">
@@ -222,6 +225,9 @@ function sourceText(row: PriceRow): string {
           </template>
           <p v-else class="text-muted-foreground">还没测过，模型第一次用到时自动测量</p>
         </div>
+        <SettingRow label="模拟提示缓存" description="按官方规则报缓存读写" input-id="mt-cache">
+          <Switch id="mt-cache" v-model="form.cache" />
+        </SettingRow>
         <SettingRow label="下游倍率" description="另显示下游计费 = 官方价费用 × 倍率，留空不显示" input-id="mt-rate">
           <UnitInput id="mt-rate" v-model="form.rate" unit="倍" :min="0" :max="100" :step="0.01" label="下游倍率" />
         </SettingRow>
@@ -230,7 +236,7 @@ function sourceText(row: PriceRow): string {
 
     <SettingCard title="模型价格" description="单价为美元每百万 token" raw content-class="px-0">
       <template #info>
-        <p>号池里的模型按家族列出，各档位同价，推理 Token 按输出价算。</p>
+        <p>号池里的模型按家族列出，各档位同价，推理 Token 按输出价算。缓存写入是 5 分钟档的价格，悬停看 1 小时档。</p>
         <p>手动价优先于官方价；没有价格的模型不计费用，设价后之前的调用记录会补算，已算过的不变。</p>
       </template>
       <!-- 窄屏：卡片列表 -->
@@ -242,8 +248,8 @@ function sourceText(row: PriceRow): string {
               <span class="text-xs text-muted-foreground">{{ sourceText(row) }}</span>
             </div>
             <div v-if="row.price" class="text-xs tabular-nums">
-              输入 {{ fmtRate(current(row.price.price).input) }} · 缓存 {{ fmtRate(current(row.price.price).cache_read ?? current(row.price.price).input) }} · 输出
-              {{ fmtRate(current(row.price.price).output) }}
+              输入 {{ fmtRate(current(row.price.price).input) }} · 写入 {{ fmtRate(cacheRates(current(row.price.price)).write) }} · 读取
+              {{ fmtRate(cacheRates(current(row.price.price)).read) }} · 输出 {{ fmtRate(current(row.price.price).output) }}
             </div>
             <div v-if="note(row)" class="text-xs text-muted-foreground">{{ note(row) }}</div>
             <div v-if="tiersOf(row)" class="text-xs text-muted-foreground">{{ tiersOf(row) }}</div>
@@ -271,6 +277,7 @@ function sourceText(row: PriceRow): string {
             <TableRow>
               <TableHead class="w-full pl-6">模型</TableHead>
               <TableHead class="text-right">输入</TableHead>
+              <TableHead class="text-right whitespace-nowrap">缓存写入</TableHead>
               <TableHead class="text-right whitespace-nowrap">缓存读取</TableHead>
               <TableHead class="text-right">输出</TableHead>
               <TableHead>来源</TableHead>
@@ -286,12 +293,14 @@ function sourceText(row: PriceRow): string {
               </TableCell>
               <template v-if="row.price">
                 <TableCell class="text-right tabular-nums">{{ fmtRate(current(row.price.price).input) }}</TableCell>
-                <TableCell class="text-right tabular-nums">
-                  {{ fmtRate(current(row.price.price).cache_read ?? current(row.price.price).input) }}
+                <TableCell class="text-right tabular-nums" :title="`1 小时写入 ${fmtRate(cacheRates(current(row.price.price)).write1h)}`">
+                  {{ fmtRate(cacheRates(current(row.price.price)).write) }}
                 </TableCell>
+                <TableCell class="text-right tabular-nums">{{ fmtRate(cacheRates(current(row.price.price)).read) }}</TableCell>
                 <TableCell class="text-right tabular-nums">{{ fmtRate(current(row.price.price).output) }}</TableCell>
               </template>
               <template v-else>
+                <TableCell class="text-right text-muted-foreground">—</TableCell>
                 <TableCell class="text-right text-muted-foreground">—</TableCell>
                 <TableCell class="text-right text-muted-foreground">—</TableCell>
                 <TableCell class="text-right text-muted-foreground">—</TableCell>
@@ -312,7 +321,7 @@ function sourceText(row: PriceRow): string {
                 </div>
               </TableCell>
             </TableRow>
-            <TableEmpty v-if="view && !rows.length" :colspan="6">号池里还没有模型</TableEmpty>
+            <TableEmpty v-if="view && !rows.length" :colspan="7">号池里还没有模型</TableEmpty>
           </TableBody>
         </Table>
       </div>

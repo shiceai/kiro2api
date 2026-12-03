@@ -160,13 +160,15 @@ type ModelUsageStat struct {
 	TotalTokens  int64  `json:"total_tokens"`
 	// CostNanos 是算过费用的记录的费用合计；一条都没算过时为 nil。
 	CostNanos *int64 `json:"cost_nanos"`
+	// Credits 是上游计量的 credit 消耗合计。
+	Credits float64 `json:"credits"`
 }
 
 // UsageByModel 返回 since（Unix 毫秒）以来按请求模型聚合的用量。
 func (s *Store) UsageByModel(ctx context.Context, since int64) ([]*ModelUsageStat, error) {
 	rows, err := s.reader.QueryContext(ctx, `
 		SELECT request_model, COUNT(*), COALESCE(SUM(prompt_tokens),0),
-		       COALESCE(SUM(output_tokens),0), COALESCE(SUM(total_tokens),0), SUM(cost_nanos)
+		       COALESCE(SUM(output_tokens),0), COALESCE(SUM(total_tokens),0), SUM(cost_nanos), COALESCE(SUM(credits),0)
 		FROM usage_records WHERE created_at >= ?
 		GROUP BY request_model ORDER BY COUNT(*) DESC`, since)
 	if err != nil {
@@ -177,7 +179,7 @@ func (s *Store) UsageByModel(ctx context.Context, since int64) ([]*ModelUsageSta
 	for rows.Next() {
 		var m ModelUsageStat
 		var cost sql.NullInt64
-		if err := rows.Scan(&m.Model, &m.Requests, &m.PromptTokens, &m.OutputTokens, &m.TotalTokens, &cost); err != nil {
+		if err := rows.Scan(&m.Model, &m.Requests, &m.PromptTokens, &m.OutputTokens, &m.TotalTokens, &cost, &m.Credits); err != nil {
 			return nil, err
 		}
 		m.CostNanos = nullInt(cost)

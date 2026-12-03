@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { UsageRecord } from '@/api/client'
-import { fmtCost, fmtRate } from '@/lib/cost'
+import { cacheRates, fmtCost, fmtRate } from '@/lib/cost'
 import { downstreamCost, fmtMultiplier, useDownstreamRate } from '@/lib/metering'
 import { fmtNum } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
@@ -18,9 +18,14 @@ const rows = computed(() => {
   const c = cost.value
   if (!c) return []
   const cached = Math.min(r.cached_tokens ?? 0, r.prompt_tokens)
+  const written = Math.min(r.cache_write_tokens ?? 0, r.prompt_tokens - cached)
+  const written1h = Math.min(r.detail?.cache?.write_1h ?? 0, written)
+  const rates = cacheRates(c)
   const thoughts = r.thoughts_tokens ?? 0
-  const out = [{ label: '普通输入', tokens: r.prompt_tokens - cached, rate: c.input }]
+  const out = [{ label: '普通输入', tokens: r.prompt_tokens - cached - written, rate: c.input }]
   if (cached > 0) out.push({ label: '缓存读取', tokens: cached, rate: c.cache_read })
+  if (written > written1h) out.push({ label: '缓存写入', tokens: written - written1h, rate: rates.write })
+  if (written1h > 0) out.push({ label: '1 小时写入', tokens: written1h, rate: rates.write1h })
   out.push({ label: thoughts > 0 ? '输出 + 推理' : '输出', tokens: r.output_tokens + thoughts, rate: c.output })
   // token × 百万分之一美元每百万 token ÷ 1000 = 十亿分之一美元
   return out.map((x) => ({ ...x, nanos: Math.round((x.tokens * x.rate) / 1000) }))

@@ -133,9 +133,9 @@ function keyLabel(r: UsageLog): string {
 const accountGone = (r: UsageLog) => !r.account_email
 const keyGone = (r: UsageLog) => !r.api_key_name && !r.api_key_prefix
 
-// 普通输入 = 输入总数减去缓存读取（Gemini 的输入数包含缓存部分）。
+// 普通输入 = 输入总数减去缓存读取和缓存写入（输入总数包含这两部分）。
 function plainInput(r: UsageLog): number {
-  return Math.max(0, r.prompt_tokens - (r.cached_tokens ?? 0))
+  return Math.max(0, r.prompt_tokens - (r.cached_tokens ?? 0) - (r.cache_write_tokens ?? 0))
 }
 function optTokens(v: number | null): string {
   return v == null ? '—' : fmtNum(v)
@@ -378,6 +378,7 @@ const protocolLabel = (p: string) => protocolLabels[p] ?? 'Gemini'
           <div class="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground tabular-nums">
             <span>↓ {{ fmtNum(plainInput(r)) }} ↑ {{ fmtNum(r.output_tokens) }}</span>
             <span v-if="r.cached_tokens">缓存 {{ fmtTokens(r.cached_tokens) }}</span>
+            <span v-if="r.cache_write_tokens">写入 {{ fmtTokens(r.cache_write_tokens) }}</span>
             <span v-if="r.thoughts_tokens">推理 {{ fmtTokens(r.thoughts_tokens) }}</span>
             <span v-if="r.cost_nanos != null">{{ fmtCost(r.cost_nanos) }}</span>
             <span v-if="r.credits != null">{{ fmtCreditUsage(r.credits) }} credit</span>
@@ -490,6 +491,7 @@ const protocolLabel = (p: string) => protocolLabels[p] ?? 'Gemini'
                       <div class="flex justify-between gap-3"><dt class="text-muted-foreground">普通输入</dt><dd>{{ fmtNum(plainInput(r)) }}</dd></div>
                       <div class="flex justify-between gap-3"><dt class="text-muted-foreground">输出</dt><dd>{{ fmtNum(r.output_tokens) }}</dd></div>
                       <div class="flex justify-between gap-3"><dt class="text-muted-foreground">缓存读取</dt><dd>{{ optTokens(r.cached_tokens) }}</dd></div>
+                      <div class="flex justify-between gap-3"><dt class="text-muted-foreground">缓存写入</dt><dd>{{ optTokens(r.cache_write_tokens) }}</dd></div>
                       <div class="flex justify-between gap-3"><dt class="text-muted-foreground">推理</dt><dd>{{ optTokens(r.thoughts_tokens) }}</dd></div>
                       <div class="mt-1 flex justify-between gap-3 border-t pt-1.5 font-semibold"><dt>总 Token</dt><dd>{{ fmtNum(r.total_tokens) }}</dd></div>
                     </dl>
