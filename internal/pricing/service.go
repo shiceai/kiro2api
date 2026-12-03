@@ -144,12 +144,9 @@ func costOf(b *Book, model string, at time.Time, u Usage) *store.UsageCost {
 		return nil
 	}
 	a := e.Price.At(u.Prompt, at)
-	cache := a.Input
-	if a.CacheRead != nil {
-		cache = *a.CacheRead
-	}
+	read, write, write1h := a.cacheRates()
 	return &store.UsageCost{Nanos: a.Nanos(u), Model: e.Model, Source: e.Source,
-		Input: a.Input, CacheRead: cache, Output: a.Output, Tier: a.Tier, Promo: a.Promo}
+		Input: a.Input, CacheRead: read, CacheWrite: write, CacheWrite1h: write1h, Output: a.Output, Tier: a.Tier, Promo: a.Promo}
 }
 
 // Status 返回最近一次同步的结果，还没同步过时为零值。
@@ -352,7 +349,8 @@ func (s *Service) backfill(ctx context.Context) (int, error) {
 		var updates []store.UsageCostUpdate
 		for _, r := range rows {
 			after = r.ID
-			c := costOf(book, r.Model, time.UnixMilli(r.CreatedAt), Usage{Prompt: r.Prompt, Cached: r.Cached, Output: r.Output, Thoughts: r.Thoughts})
+			c := costOf(book, r.Model, time.UnixMilli(r.CreatedAt), Usage{Prompt: r.Prompt, Cached: r.Cached,
+				CacheWrite: r.CacheWrite, CacheWrite1h: r.CacheWrite1h, Output: r.Output, Thoughts: r.Thoughts})
 			if c != nil {
 				c.Backfilled = true
 				updates = append(updates, store.UsageCostUpdate{ID: r.ID, Cost: c})

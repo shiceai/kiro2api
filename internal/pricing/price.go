@@ -10,6 +10,25 @@ type Rates struct {
 	Output int64 `json:"output"`
 	// CacheRead 是命中缓存的输入 token 的单价；nil 表示没有单独的价格，按输入价算。
 	CacheRead *int64 `json:"cache_read,omitempty"`
+	// CacheWrite、CacheWrite1h 是写入缓存（5 分钟、1 小时）的输入 token 的单价；nil 表示没有单独的价格，
+	// 按官方的倍数算：输入价的 1.25 倍、2 倍。
+	CacheWrite   *int64 `json:"cache_write,omitempty"`
+	CacheWrite1h *int64 `json:"cache_write_1h,omitempty"`
+}
+
+// cacheRates 返回实际用的缓存读取、5 分钟写入、1 小时写入单价（没有单独价格的按输入价和官方倍数补上）。
+func (r Rates) cacheRates() (read, write, write1h int64) {
+	read, write, write1h = r.Input, r.Input*5/4, r.Input*2
+	if r.CacheRead != nil {
+		read = *r.CacheRead
+	}
+	if r.CacheWrite != nil {
+		write = *r.CacheWrite
+	}
+	if r.CacheWrite1h != nil {
+		write1h = *r.CacheWrite1h
+	}
+	return read, write, write1h
 }
 
 // Tier 是按提示长度的分档：输入 token 总数（含命中缓存的部分）超过 Threshold 时，整次请求按这一档计价。
@@ -33,10 +52,13 @@ type Price struct {
 
 // Usage 是一次请求计费用的 token 数，与用量记录一致。
 type Usage struct {
-	Prompt   int64 // 输入总数，含命中缓存的部分
-	Cached   int64 // 命中缓存的输入
-	Output   int64 // 回复，不含思考
-	Thoughts int64 // 思考，按输出价计（官方价格页写明输出价包含思考 token）
+	Prompt int64 // 输入总数，含命中缓存的部分
+	Cached int64 // 命中缓存的输入
+	// CacheWrite 是写入缓存的输入（含在 Prompt 里，和 Cached 不重叠），CacheWrite1h 是其中 1 小时档的部分。
+	CacheWrite   int64
+	CacheWrite1h int64
+	Output       int64 // 回复，不含思考
+	Thoughts     int64 // 思考，按输出价计（官方价格页写明输出价包含思考 token）
 }
 
 // Applied 是一次请求实际用的单价，以及是否用了分档价、限时价。
@@ -61,17 +83,19 @@ func (p Price) At(prompt int64, at time.Time) Applied {
 // token 数 × 百万分之一美元每百万 token = 10⁻¹² 美元，除以 1000 得十亿分之一美元。
 func (r Rates) Nanos(u Usage) int64 {
 	cached := min(max(u.Cached, 0), u.Prompt)
-	cacheRate := r.Input
-	if r.CacheRead != nil {
-		cacheRate = *r.CacheRead
-	}
-	sum := (u.Prompt-cached)*r.Input + cached*cacheRate + (u.Output+u.Thoughts)*r.Output
+	write := min(max(u.CacheWrite, 0), u.Prompt-cached)
+	write1h := min(max(u.CacheWrite1h, 0), write)
+	readRate, writeRate, write1hRate := r.cacheRates()
+	sum := (u.Prompt-cached-write)*r.Input + cached*readRate + (write-write1h)*writeRate + write1h*write1hRate +
+		(u.Output+u.Thoughts)*r.Output
 	return (sum + 500) / 1000
 }
 
 // valid 报告单价是否可用：输入、输出价不为负且不全为 0，缓存价不为负。
 func (r Rates) valid() bool {
-	return r.Input >= 0 && r.Output >= 0 && r.Input+r.Output > 0 && (r.CacheRead == nil || *r.CacheRead >= 0)
+	nonNegative := func(v *int64) bool { return v == nil || *v >= 0 }
+	return r.Input >= 0 && r.Output >= 0 && r.Input+r.Output > 0 &&
+		nonNegative(r.CacheRead) && nonNegative(r.CacheWrite) && nonNegative(r.CacheWrite1h)
 }
 
 // Valid 报告价格是否可用（手动设价时校验）。

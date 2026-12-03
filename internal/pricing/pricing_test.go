@@ -37,7 +37,8 @@ func TestParseAnthropic(t *testing.T) {
 		*opus.Price.CacheRead != 200_000 {
 		t.Fatalf("opus 5.5: %+v", opus)
 	}
-	if s := m["claude-sonnet-5-5"].Price; s.Input != 2_000_000 || *s.CacheRead != 100_000 {
+	if s := m["claude-sonnet-5-5"].Price; s.Input != 2_000_000 || *s.CacheRead != 100_000 || *s.CacheWrite != 2_500_000 ||
+		*s.CacheWrite1h != 4_000_000 {
 		t.Fatalf("sonnet 5.5: %+v", s)
 	}
 	haiku := m["claude-haiku-5-5"].Price
@@ -62,6 +63,17 @@ func TestCost(t *testing.T) {
 	// 600 × $2/M + 400 × $0.2/M + 150 × $12/M = $0.0012 + $0.00008 + $0.0018 = $0.00308
 	if a.Tier || a.Nanos(u) != 3_080_000 {
 		t.Fatalf("base cost: %+v %d", a, a.Nanos(u))
+	}
+	// 缓存写入：没有单独价格时按输入价的 1.25 倍（5 分钟）、2 倍（1 小时）。
+	// 300 × $2/M + 400 × $0.2/M + 200 × $2.5/M + 100 × $4/M + 150 × $12/M
+	// = $0.0006 + $0.00008 + $0.0005 + $0.0004 + $0.0018 = $0.00338
+	w := Usage{Prompt: 1000, Cached: 400, CacheWrite: 300, CacheWrite1h: 100, Output: 100, Thoughts: 50}
+	if got := a.Nanos(w); got != 3_380_000 {
+		t.Fatalf("cache write cost: %d", got)
+	}
+	a.CacheWrite = i64(3_000_000)
+	if got := a.Nanos(w); got != 3_480_000 {
+		t.Fatalf("manual cache write price: %d", got)
 	}
 	if a := p.At(200_001, now); !a.Tier || a.Input != 4_000_000 {
 		t.Fatalf("tier not applied: %+v", a)

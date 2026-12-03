@@ -94,11 +94,14 @@ func (s *Service) adminSyncPrices(w http.ResponseWriter, r *http.Request) {
 	s.writePrices(w, r)
 }
 
-// manualPriceRequest 是手动设价，单位美元每百万 token；cache_read 为空时缓存命中按输入价算。
+// manualPriceRequest 是手动设价，单位美元每百万 token；cache_read 为空时缓存命中按输入价算，cache_write 为空时
+// 缓存写入按官方倍数算（5 分钟 1.25 倍、1 小时 2 倍）。
 type manualPriceRequest struct {
-	Input     float64  `json:"input"`
-	Output    float64  `json:"output"`
-	CacheRead *float64 `json:"cache_read"`
+	Input        float64  `json:"input"`
+	Output       float64  `json:"output"`
+	CacheRead    *float64 `json:"cache_read"`
+	CacheWrite   *float64 `json:"cache_write"`
+	CacheWrite1h *float64 `json:"cache_write_1h"`
 }
 
 // adminSetPrice 手动设置一个模型（号池里的模型名或家族名）的价格，优先于官方价；之后补算还没算费用的用量记录。
@@ -109,10 +112,14 @@ func (s *Service) adminSetPrice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := pricing.Price{Rates: pricing.Rates{Input: microDollars(req.Input), Output: microDollars(req.Output)}}
-	if req.CacheRead != nil {
-		v := microDollars(*req.CacheRead)
-		p.CacheRead = &v
+	optional := func(v *float64) *int64 {
+		if v == nil {
+			return nil
+		}
+		m := microDollars(*v)
+		return &m
 	}
+	p.CacheRead, p.CacheWrite, p.CacheWrite1h = optional(req.CacheRead), optional(req.CacheWrite), optional(req.CacheWrite1h)
 	err := s.prices.SetManual(r.Context(), model, p)
 	switch {
 	case errors.Is(err, pricing.ErrInvalidModel):

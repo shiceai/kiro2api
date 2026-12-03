@@ -7,8 +7,8 @@ import (
 	"strings"
 )
 
-// Anthropic 价格页的 Markdown 版本（地址以 .md 结尾）。读 "Model pricing" 一节的价格表：基础输入、缓存命中、输出；
-// 缓存写入不读（Antigravity 返回的用量里没有缓存写入数）。页面格式参考 shice 项目的调研。
+// Anthropic 价格页的 Markdown 版本（地址以 .md 结尾）。读 "Model pricing" 一节的价格表：基础输入、5 分钟和 1 小时的
+// 缓存写入、缓存命中、输出（缓存写入两列没有时按官方倍数算，见 Rates）。
 const anthropicPricingURL = "https://platform.claude.com/docs/en/about-claude/pricing.md"
 
 var (
@@ -42,6 +42,8 @@ func parseAnthropic(data []byte) ([]Entry, []Skip, error) {
 	inCol, okIn := col["Base input tokens"]
 	hitCol, okHit := col["Cache hits and refreshes"]
 	outCol, okOut := col["Output tokens"]
+	writeCol, okWrite := col["5m cache writes"]
+	write1hCol, okWrite1h := col["1h cache writes"]
 	if col["Model"] != 0 || !okIn || !okHit || !okOut {
 		return nil, nil, errors.New("价格表的列和预期不符，页面可能改版")
 	}
@@ -79,6 +81,15 @@ func parseAnthropic(data []byte) ([]Entry, []Skip, error) {
 			continue
 		}
 		rates := Rates{Input: *input, Output: *output, CacheRead: hit}
+		if okWrite && okWrite1h {
+			write, ok4 := anthropicDollars(cellOf(row, writeCol))
+			write1h, ok5 := anthropicDollars(cellOf(row, write1hCol))
+			if !ok4 || !ok5 {
+				p.issue = "价格格式不认识"
+				continue
+			}
+			rates.CacheWrite, rates.CacheWrite1h = write, write1h
+		}
 		if t := anthropicTier.FindStringSubmatch(note); t != nil {
 			n, _ := strconv.ParseInt(strings.ReplaceAll(t[2], ",", ""), 10, 64)
 			if t[1] == "over" {

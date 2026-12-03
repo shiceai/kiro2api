@@ -33,6 +33,15 @@ type UsageDetail struct {
 	WebSearch *UsageWebSearch `json:"web_search,omitempty"`
 	// SystemTokens 是从输入里扣掉的 Kiro 系统提示（设置 → 价格的"扣除 Kiro 系统提示"），没扣时为 0。
 	SystemTokens int64 `json:"system_tokens,omitempty"`
+	// Cache 是提示缓存的模拟结果（设置 → 价格的"模拟提示缓存"），没模拟时为空。
+	Cache *UsageCache `json:"cache,omitempty"`
+}
+
+// UsageCache 是模拟的提示缓存：Kiro 不报 Claude 模型的缓存读写数，按官方规则算出（读写数在用量记录的
+// cached_tokens、cache_write_tokens 里）。Write1h 是缓存写入里 1 小时档的部分。
+type UsageCache struct {
+	Simulated bool  `json:"simulated"`
+	Write1h   int64 `json:"write_1h,omitempty"`
 }
 
 // UsageWebSearch 是一次联网搜索：Query 是发给上游搜索模型的搜索词（客户端最后一条用户消息，过长截断）。
@@ -104,9 +113,12 @@ type UsageCost struct {
 	Input  int64  `json:"input"`
 	// CacheRead 是命中缓存的输入的单价；官方没有单独的缓存价时与 Input 相同。
 	CacheRead int64 `json:"cache_read"`
-	Output    int64 `json:"output"`          // 输出和思考的单价
-	Tier      bool  `json:"tier,omitempty"`  // 提示超过分档阈值，用了长提示的价格
-	Promo     bool  `json:"promo,omitempty"` // 用了限时价
+	// CacheWrite、CacheWrite1h 是写入缓存（5 分钟、1 小时）的输入的单价。
+	CacheWrite   int64 `json:"cache_write,omitempty"`
+	CacheWrite1h int64 `json:"cache_write_1h,omitempty"`
+	Output       int64 `json:"output"`          // 输出和思考的单价
+	Tier         bool  `json:"tier,omitempty"`  // 提示超过分档阈值，用了长提示的价格
+	Promo        bool  `json:"promo,omitempty"` // 用了限时价
 	// Backfilled 表示记录时还没有这个模型的价格，之后按当时有效的价格补算。
 	Backfilled bool `json:"backfilled,omitempty"`
 }
