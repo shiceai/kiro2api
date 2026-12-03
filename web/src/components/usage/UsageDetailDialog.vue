@@ -69,14 +69,11 @@ interface Field {
   mono?: boolean
 }
 // inboundAPI 描述客户端调用的接口：Anthropic 的 /v1/messages、OpenAI 的 /v1/chat/completions 和 /v1/responses，
-// 或 Gemini 的方法名（假流式时上游实际用非流式）。
+// 或 Gemini 的方法名。
 function inboundAPI(r: UsageLog): string {
-  // 联网搜索时上游只用非流式，客户端要流式的按假流式记（摘要里有"假流式"标签）。
-  if (r.protocol === 'anthropic' && r.detail?.fake_stream) return 'Anthropic /v1/messages（上游用非流式）'
   if (r.protocol === 'anthropic') return r.stream ? 'Anthropic /v1/messages（流式）' : 'Anthropic /v1/messages'
   if (r.protocol === 'openai') return r.stream ? 'OpenAI /v1/chat/completions（流式）' : 'OpenAI /v1/chat/completions'
   if (r.protocol === 'openai_responses') return r.stream ? 'OpenAI /v1/responses（流式）' : 'OpenAI /v1/responses'
-  if (r.detail?.fake_stream) return 'Gemini streamGenerateContent（上游用非流式）'
   return r.stream ? 'Gemini streamGenerateContent' : 'Gemini generateContent'
 }
 
@@ -122,7 +119,7 @@ const sections = computed(() => {
 const requestFields = computed<Field[]>(() => {
   const q: UsageRequestSummary | undefined = record.value?.detail?.request
   if (!q) return []
-  const roleNames: Record<string, string> = { user: '用户', model: '模型' }
+  const roleNames: Record<string, string> = { user: '用户', assistant: '助手' }
   const roles = Object.entries(q.roles ?? {})
     .filter(([, n]) => n > 0)
     .map(([k, n]) => `${roleNames[k] ?? k} ${n}`)
@@ -148,7 +145,6 @@ const requestFields = computed<Field[]>(() => {
     { label: '图片文件', value: media || '无', wide: true },
     { label: '工具', value: tools || '无', muted: calls },
     ...(generation ? [{ label: '生成参数', value: generation, wide: true }] : []),
-    ...(q.safety?.length ? [{ label: '安全设置', value: q.safety.join('、'), wide: true }] : []),
   ]
 })
 
@@ -166,8 +162,7 @@ const rawError = computed(() => {
 const identifiers = computed(() => {
   const d = record.value?.detail
   return [
-    { label: '上游响应 ID', value: d?.response_id ?? '' },
-    { label: 'trace ID', value: d?.trace_id ?? '' },
+    { label: '上游请求 ID', value: d?.response_id ?? '' },
   ].filter((it) => it.value)
 })
 
@@ -235,7 +230,7 @@ async function downloadBody() {
         <div class="flex flex-wrap items-center gap-2">
           <HttpStatus :code="record.status_code" />
           <span class="text-base font-semibold wrap-anywhere">{{ record.request_model }}</span>
-          <Badge variant="outline" class="text-muted-foreground">{{ record.detail?.fake_stream ? '假流式' : record.stream ? '流式' : '非流式' }}</Badge>
+          <Badge variant="outline" class="text-muted-foreground">{{ record.stream ? '流式' : '非流式' }}</Badge>
           <Badge v-if="record.reasoning" variant="outline" :class="reasoningClass(record.reasoning)">
             {{ reasoningText(record.reasoning) }}
           </Badge>

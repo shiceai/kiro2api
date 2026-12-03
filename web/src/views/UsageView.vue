@@ -358,7 +358,7 @@ const protocolLabel = (p: string) => protocolLabels[p] ?? 'Gemini'
                 {{ r.request_model }}
               </button>
               <Badge v-if="r.reasoning" variant="outline" :class="reasoningClass(r.reasoning)">{{ reasoningText(r.reasoning) }}</Badge>
-              <Badge v-if="r.stream || r.detail?.fake_stream" variant="outline" class="text-muted-foreground">{{ r.detail?.fake_stream ? '假流' : '流' }}</Badge>
+              <Badge v-if="r.stream" variant="outline" class="text-muted-foreground">流</Badge>
               <Badge v-if="r.protocol !== 'gemini'" variant="outline" class="text-muted-foreground">{{ protocolLabel(r.protocol) }}</Badge>
             </div>
             <UsageStatus :record="r" inline class="shrink-0" />
@@ -437,7 +437,7 @@ const protocolLabel = (p: string) => protocolLabels[p] ?? 'Gemini'
                       <div>上游返回：{{ r.upstream_model || '—' }}</div>
                     </template>
                   </FilterButton>
-                  <Badge v-if="r.stream || r.detail?.fake_stream" variant="outline" class="text-muted-foreground">{{ r.detail?.fake_stream ? '假流' : '流' }}</Badge>
+                  <Badge v-if="r.stream" variant="outline" class="text-muted-foreground">流</Badge>
                 </span>
 
                 <span v-else-if="key === 'protocol'" class="text-muted-foreground">{{ protocolLabel(r.protocol) }}</span>

@@ -14,12 +14,8 @@ type UsageDetail struct {
 	Attempts []UsageAttempt `json:"attempts,omitempty"`
 	// Error 是最终失败的原因，成功时为空。
 	Error *UsageError `json:"error,omitempty"`
-	// ResponseID 是上游响应里的 responseId；TraceID 是上游的 trace ID（响应头 x-cloudaicompanion-trace-id
-	// 或信封里的 traceId），向上游排查时用。
+	// ResponseID 是上游的请求 ID（响应头 x-amzn-requestid），向上游排查时用。
 	ResponseID string `json:"response_id,omitempty"`
-	TraceID    string `json:"trace_id,omitempty"`
-	// FakeStream 表示客户端请求的是假流式（模型名带 假流式/ 前缀）：上游用非流式请求，结果按流式返回。
-	FakeStream bool `json:"fake_stream,omitempty"`
 	// Cost 是费用的算法（按哪个价格、用了什么单价），没有算费用时为空。
 	Cost *UsageCost `json:"cost,omitempty"`
 	// Affinity 是会话粘性的结果，没开粘性或请求里没有用户消息时为空。
@@ -64,29 +60,27 @@ const (
 	RequestBodySkipped = "skipped"
 )
 
-// UsageRequestSummary 是发给上游的 Gemini 请求的结构摘要：只有计数和大小，不含文字内容。
+// UsageRequestSummary 是客户端 Messages 请求的结构摘要：只有计数和大小，不含文字内容。
 type UsageRequestSummary struct {
-	Bytes int `json:"bytes"` // 发给上游的请求体（含信封）字节数
-	// Turns 是 contents 的条数，Roles 是按角色（user、model）的条数。
+	Bytes int `json:"bytes"` // 发给上游的请求体字节数
+	// Turns 是 messages 的条数，Roles 是按角色（user、assistant）的条数。
 	Turns int            `json:"turns"`
 	Roles map[string]int `json:"roles,omitempty"`
-	// TextChars 是 contents 里文本 part 的总字符数（含思考），SystemChars 是 systemInstruction 的。
+	// TextChars 是 messages 里文字和思考的总字符数，SystemChars 是 system 的。
 	TextChars   int `json:"text_chars"`
 	SystemChars int `json:"system_chars"`
-	// Media 是内联数据和文件引用，按 MIME 类型汇总。
+	// Media 是图片和文档，按媒体类型汇总；FunctionCalls、FunctionResponses 是 tool_use、tool_result 的个数。
 	Media             []UsageMedia `json:"media,omitempty"`
 	FunctionCalls     int          `json:"function_calls,omitempty"`
 	FunctionResponses int          `json:"function_responses,omitempty"`
-	// Tools 是函数声明个数，OtherTools 是其它工具条目（如 googleSearch）的名字。
+	// Tools 是自定义工具的个数，OtherTools 是服务端工具（如 web_search_20250305）的类型。
 	Tools      int      `json:"tools,omitempty"`
 	OtherTools []string `json:"other_tools,omitempty"`
-	// Generation 是 generationConfig 里的关键参数（输出上限、思考设置、温度等），结构化输出只记有没有。
+	// Generation 是生成参数的关键字段（max_tokens、thinking、effort）。
 	Generation map[string]any `json:"generation,omitempty"`
-	// Safety 是 safetySettings，写成"类别=阈值"。
-	Safety []string `json:"safety,omitempty"`
 }
 
-// UsageMedia 是一种 MIME 类型的内联数据（Bytes 为解码后的字节数）或文件引用（Files 个数）。
+// UsageMedia 是一种媒体类型的 base64 内容（Bytes 为解码后的字节数）或按 URL、文件引用的内容（Files 个数）。
 type UsageMedia struct {
 	MimeType string `json:"mime_type"`
 	Count    int    `json:"count"`
