@@ -39,8 +39,8 @@ func TestHiddenModels(t *testing.T) {
 		}
 		return false
 	}
-	if got := names(); !has(got, "claude-opus-5.5") || !has(got, "claude-haiku-4.5") {
-		t.Fatalf("默认应列出全部模型：%v", got)
+	if got := names(); !has(got, "claude-opus-5-5") || !has(got, "claude-haiku-4-5") {
+		t.Fatalf("默认应列出全部模型（Claude 用官方写法）：%v", got)
 	}
 
 	put := func(hidden string) *http.Response {
@@ -50,13 +50,19 @@ func TestHiddenModels(t *testing.T) {
 	if resp := put("# 不列 Opus\nClaude-Opus-5.5\n"); resp.StatusCode != http.StatusOK {
 		t.Fatalf("保存规则：%d %s", resp.StatusCode, readBody(resp))
 	}
-	if got := names(); has(got, "claude-opus-5.5") || !has(got, "claude-haiku-4.5") {
-		t.Fatalf("完整模型名（不分大小写）只隐藏这一个：%v", got)
+	if got := names(); has(got, "claude-opus-5-5") || !has(got, "claude-haiku-4-5") {
+		t.Fatalf("完整模型名（Kiro 的写法、不分大小写）只隐藏这一个：%v", got)
 	}
-	if resp := doReq(t, srv, http.MethodGet, "/v1/models/claude-opus-5.5", auth, ""); resp.StatusCode != http.StatusOK {
+	if resp := put("claude-haiku-4-5"); resp.StatusCode != http.StatusOK {
+		t.Fatalf("保存规则：%d", resp.StatusCode)
+	}
+	if got := names(); has(got, "claude-haiku-4-5") || !has(got, "claude-opus-5-5") {
+		t.Fatalf("官方写法的规则也能隐藏：%v", got)
+	}
+	if resp := doReq(t, srv, http.MethodGet, "/v1/models/claude-haiku-4-5", auth, ""); resp.StatusCode != http.StatusOK {
 		t.Fatalf("隐藏的模型按名字查应照样返回，实际 %d", resp.StatusCode)
 	}
-	body := strings.Replace(messagesBody("hi"), "claude-sonnet-4.5", "claude-opus-5.5", 1)
+	body := strings.Replace(messagesBody("hi"), "claude-sonnet-4.5", "claude-haiku-4-5", 1)
 	if resp := doReq(t, srv, http.MethodPost, "/v1/messages", auth, body); resp.StatusCode != http.StatusOK {
 		t.Fatalf("隐藏的模型应照样能调用，实际 %d %s", resp.StatusCode, readBody(resp))
 	}
@@ -74,6 +80,11 @@ func TestHiddenModels(t *testing.T) {
 	decode(t, doReq(t, srv, http.MethodGet, "/api/admin/settings/model-list", nil, ""), &view)
 	if view.Settings.Hidden != "claude-*" || len(view.Models) != 4 {
 		t.Fatalf("管理端应拿到规则和不受规则影响的对外模型：%+v", view)
+	}
+	for _, m := range view.Models {
+		if m.ID == "claude-opus-5-5" && m.UpstreamID != "claude-opus-5.5" {
+			t.Fatalf("对外模型应带上 Kiro 的 ID：%+v", m)
+		}
 	}
 	if resp := put("claude opus"); resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("规则里有空格应返回 400，实际 %d", resp.StatusCode)

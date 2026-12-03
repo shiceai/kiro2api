@@ -32,6 +32,27 @@ func TestNormalizeModel(t *testing.T) {
 	}
 }
 
+func TestOfficialModelID(t *testing.T) {
+	cases := map[string]string{
+		"claude-opus-5.5":    "claude-opus-5-5",
+		"claude-sonnet-4.6":  "claude-sonnet-4-6",
+		"claude-haiku-4.5":   "claude-haiku-4-5",
+		"claude-sonnet-5":    "claude-sonnet-5",
+		"claude-fable-5.2":   "claude-fable-5-2",
+		"claude-opus-5-5":    "claude-opus-5-5",
+		"claude-sonnet-4.5x": "claude-sonnet-4.5x", // 认不出的原样返回
+		"gpt-5.6-sol":        "gpt-5.6-sol",
+		"grok-4.7":           "grok-4.7",
+		"deepseek-3.2":       "deepseek-3.2",
+		"auto":               "auto",
+	}
+	for in, want := range cases {
+		if got := OfficialModelID(in); got != want {
+			t.Errorf("OfficialModelID(%q) = %q；想要 %q", in, got, want)
+		}
+	}
+}
+
 func TestEffortRules(t *testing.T) {
 	cases := []struct{ model, raw, want string }{
 		{"claude-sonnet-5.5", "xhigh", "xhigh"},

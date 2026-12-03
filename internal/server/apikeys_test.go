@@ -138,7 +138,7 @@ func TestAPIKeyLimits(t *testing.T) {
 
 	// 允许的模型
 	list := readBody(doReq(t, srv, http.MethodGet, "/v1/models", auth, ""))
-	if !strings.Contains(list, "claude-opus-5.5") || strings.Contains(list, "claude-sonnet-4.5") {
+	if !strings.Contains(list, `"claude-opus-5-5"`) || strings.Contains(list, "claude-sonnet-4") {
 		t.Fatalf("model list not filtered: %s", list)
 	}
 	if resp := generate("claude-sonnet-4.5"); resp.StatusCode != http.StatusForbidden {

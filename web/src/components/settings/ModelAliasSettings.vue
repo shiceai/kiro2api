@@ -9,6 +9,7 @@ import {
   type ModelAliasSettings,
   type ModelListResponse,
   type ModelListSettings,
+  type PublicModel,
 } from '@/api/client'
 import { cn } from '@/lib/utils'
 import { toastError } from '@/lib/toast'
@@ -79,17 +80,21 @@ const hiddenRules = computed(() =>
     .map((l) => l.trim().toLowerCase())
     .filter((l) => l && !l.startsWith('#')),
 )
+// names 是规则能匹配的写法：对外的 id 和 Kiro 目录里的 ID。
+const names = (m: PublicModel) => [m.id, m.upstream_id].filter((x): x is string => !!x).map((x) => x.toLowerCase())
 // hiddenBy 返回隐藏这个模型的第一条规则，没被隐藏时为空。
-const hiddenBy = (id: string) => hiddenRules.value.find((p) => globMatch(p, id.toLowerCase())) ?? ''
-const hiddenCount = computed(() => publicModels.value.filter((m) => hiddenBy(m.id)).length)
+const hiddenBy = (m: PublicModel) => hiddenRules.value.find((p) => names(m).some((n) => globMatch(p, n))) ?? ''
+// ownRule：规则就是这个模型自己的完整名字（哪种写法都算）。
+const ownRule = (m: PublicModel, rule: string) => names(m).includes(rule)
+const hiddenCount = computed(() => publicModels.value.filter((m) => hiddenBy(m)).length)
 // 点一个模型：列着的加一行它的完整名字；被它自己那行隐藏的删掉那行；被通配规则隐藏的要改规则，点了不动。
-function toggleModel(id: string) {
+function toggleModel(m: PublicModel) {
   if (!list.value) return
-  const rule = hiddenBy(id)
+  const rule = hiddenBy(m)
   if (!rule) {
     const text = list.value.hidden
-    list.value.hidden = text && !text.endsWith('\n') ? `${text}\n${id}` : `${text}${id}`
-  } else if (rule === id.toLowerCase()) {
+    list.value.hidden = text && !text.endsWith('\n') ? `${text}\n${m.id}` : `${text}${m.id}`
+  } else if (ownRule(m, rule)) {
     list.value.hidden = list.value.hidden
       .split('\n')
       .filter((l) => l.trim().toLowerCase() !== rule)
@@ -223,7 +228,7 @@ async function test() {
           <div class="flex flex-wrap gap-1.5">
             <template v-for="m in publicModels" :key="m.id">
               <button
-                v-for="rule in [hiddenBy(m.id)]"
+                v-for="rule in [hiddenBy(m)]"
                 :key="rule"
                 type="button"
                 :class="
@@ -231,12 +236,12 @@ async function test() {
                     'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
                     !rule && 'cursor-pointer hover:bg-muted',
                     rule && 'border-dashed text-muted-foreground',
-                    rule === m.id.toLowerCase() && 'cursor-pointer hover:text-foreground',
-                    rule && rule !== m.id.toLowerCase() && 'cursor-default',
+                    rule && ownRule(m, rule) && 'cursor-pointer hover:text-foreground',
+                    rule && !ownRule(m, rule) && 'cursor-default',
                   )
                 "
-                :title="!rule ? `点击隐藏 ${m.name}` : rule === m.id.toLowerCase() ? `已隐藏，点击恢复列出` : `由 ${rule} 隐藏，要列出得改这条规则`"
-                @click="toggleModel(m.id)"
+                :title="!rule ? `点击隐藏 ${m.name}` : ownRule(m, rule) ? `已隐藏，点击恢复列出` : `由 ${rule} 隐藏，要列出得改这条规则`"
+                @click="toggleModel(m)"
               >
                 <EyeOff v-if="rule" class="size-3" />
                 {{ m.id }}

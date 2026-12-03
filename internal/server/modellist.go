@@ -7,11 +7,14 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+
+	"github.com/shiceai/kiro2api/internal/kiro"
 )
 
 // 对外模型列表里隐藏的模型：下游获取模型列表（/v1/models，见 listModels）时不列出匹配的模型，
 // 按名字照样能调用，按名字查单个模型也照样返回。规则每行一条：完整的模型名（家族名，或 Key 只允许某些档位时列出的
 // 档位名）只隐藏这一个，带 * 的按通配匹配（如 claude-*，以后上游新加的同类模型也一起隐藏），# 开头是注释，不分大小写。
+// Claude 模型对外用官方写法（claude-opus-5-5），规则写官方写法或 Kiro 的 ID（claude-opus-5.5）都能匹配。
 
 // modelListView 是模型列表设置的读写形态。Hidden 是隐藏规则的文本。
 type modelListView struct {
@@ -82,10 +85,12 @@ func (s *Service) loadModelList(ctx context.Context) error {
 	return nil
 }
 
-// publicModelView 是号池对外列出的一个模型（不管隐藏规则），管理端按它预览、点选要隐藏的模型。
+// publicModelView 是号池对外列出的一个模型（不管隐藏规则），管理端按它预览、点选要隐藏的模型。ID 和 /v1/models 里的一致
+// （Claude 用官方写法），UpstreamID 是 Kiro 目录里的 ID（和 ID 不同时才有），隐藏规则写哪种都行。
 type publicModelView struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID         string `json:"id"`
+	UpstreamID string `json:"upstream_id,omitempty"`
+	Name       string `json:"name"`
 }
 
 func (s *Service) adminGetModelList(w http.ResponseWriter, r *http.Request) {
@@ -101,7 +106,11 @@ func (s *Service) adminGetModelList(w http.ResponseWriter, r *http.Request) {
 		if name == "" {
 			name = m.ID
 		}
-		models = append(models, publicModelView{ID: m.ID, Name: name})
+		v := publicModelView{ID: kiro.OfficialModelID(m.ID), Name: name}
+		if v.ID != m.ID {
+			v.UpstreamID = m.ID
+		}
+		models = append(models, v)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"settings": v, "models": models})
 }

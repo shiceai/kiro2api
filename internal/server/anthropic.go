@@ -123,22 +123,24 @@ func (s *Service) handleMessagesCountTokens(w http.ResponseWriter, r *http.Reque
 	writeJSON(w, http.StatusOK, map[string]any{"input_tokens": n})
 }
 
-// listModels 返回对外列出的模型（Anthropic 格式）：Key 限定了分组时只列这些分组的账号支持的，Key 限制了模型时只列
-// 允许的；设置里隐藏的模型不列（见 modellist.go，按名字照样能调用）。
+// listModels 返回对外列出的模型（Anthropic 格式）：Claude 模型用官方写法（claude-opus-5-5），其它模型用 Kiro 的 ID；
+// Key 限定了分组时只列这些分组的账号支持的，Key 限制了模型时只列允许的；设置里隐藏的模型不列（见 modellist.go，
+// 两种写法都能隐藏，按名字照样能调用）。
 func (s *Service) listModels(w http.ResponseWriter, r *http.Request) {
 	key := apiKeyFromContext(r.Context())
 	listed := s.relay.Models(keyScope(r.Context()))
 	models := make([]map[string]any, 0, len(listed))
 	for _, m := range listed {
-		if s.hidden.hides(m.ID) || !keyAllowsModel(key, m.ID) {
+		id := kiro.OfficialModelID(m.ID)
+		if s.hidden.hides(m.ID) || s.hidden.hides(id) || !keyAllowsModel(key, id) {
 			continue
 		}
-		models = append(models, anthropic.ModelRecord(m.ID, m.Name))
+		models = append(models, anthropic.ModelRecord(id, m.Name))
 	}
 	writeJSON(w, http.StatusOK, anthropic.ModelList(models))
 }
 
-// getModel 返回单个模型记录（模型名按别名和 Kiro 的写法解析）。
+// getModel 返回单个模型记录：模型名按别名和 Kiro 的写法解析，返回的 id 和模型列表里的一致（Claude 用官方写法）。
 func (s *Service) getModel(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "*")
 	model := s.resolveModel(name)
@@ -147,7 +149,7 @@ func (s *Service) getModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if m, ok := s.relay.LookupModel(r.Context(), keyScope(r.Context()), model); ok {
-		writeJSON(w, http.StatusOK, anthropic.ModelRecord(name, m.Name))
+		writeJSON(w, http.StatusOK, anthropic.ModelRecord(kiro.OfficialModelID(m.ID), m.Name))
 		return
 	}
 	inboundError(w, http.StatusNotFound, "model not found: "+name)

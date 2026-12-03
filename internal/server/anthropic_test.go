@@ -112,15 +112,18 @@ func TestMessagesCountTokensAndModels(t *testing.T) {
 		HasMore bool `json:"has_more"`
 	}
 	decode(t, doReq(t, srv, http.MethodGet, "/v1/models", h, ""), &list)
-	if len(list.Data) != 4 || list.Data[0].ID != "claude-haiku-4.5" || list.Data[0].Type != "model" || list.HasMore {
+	if len(list.Data) != 4 || list.Data[0].ID != "claude-haiku-4-5" || list.Data[0].Type != "model" || list.HasMore {
 		t.Fatalf("models = %+v", list)
 	}
 	var one struct {
 		ID string `json:"id"`
 	}
-	decode(t, doReq(t, srv, http.MethodGet, "/v1/models/claude-opus-5-5", h, ""), &one)
-	if one.ID != "claude-opus-5-5" {
-		t.Fatalf("model = %+v", one)
+	// 两种写法都能查，返回的 id 和列表里一致（官方写法）。
+	for _, name := range []string{"claude-opus-5-5", "claude-opus-5.5"} {
+		decode(t, doReq(t, srv, http.MethodGet, "/v1/models/"+name, h, ""), &one)
+		if one.ID != "claude-opus-5-5" {
+			t.Fatalf("%s: model = %+v", name, one)
+		}
 	}
 }
 

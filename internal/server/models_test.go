@@ -49,7 +49,7 @@ func TestModelsOverHTTP(t *testing.T) {
 		} `json:"data"`
 	}
 	decode(t, doReq(t, srv, http.MethodGet, "/v1/models", map[string]string{"x-api-key": key}, ""), &list)
-	if got := fmt.Sprint(list.Data); got != "[{claude-opus-5.5}]" {
+	if got := fmt.Sprint(list.Data); got != "[{claude-opus-5-5}]" {
 		t.Fatalf("只允许 Opus 时 models = %s", got)
 	}
 	if resp := doReq(t, srv, http.MethodPost, "/v1/messages", map[string]string{"x-api-key": key}, messagesBody("hi")); resp.StatusCode != http.StatusForbidden {

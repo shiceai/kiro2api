@@ -70,7 +70,7 @@ curl -fsSL https://github.com/shiceai/kiro2api/releases/latest/download/install.
 curl http://127.0.0.1:8250/v1/messages \
   -H "x-api-key: kiro-xxxxx" \
   -H "Content-Type: application/json" \
-  -d '{"model":"claude-sonnet-5.5","max_tokens":1024,"messages":[{"role":"user","content":"你好"}]}'
+  -d '{"model":"claude-sonnet-5-5","max_tokens":1024,"messages":[{"role":"user","content":"你好"}]}'
 ```
 
 上公网前请看[部署说明](docs/deploy.md)：HTTPS 反向代理、管理端访问限制、备份和升级、卸载，以及手动部署方式。
@@ -87,7 +87,7 @@ claude
 ```
 
 - Key 要放在 `ANTHROPIC_AUTH_TOKEN`：放在 `ANTHROPIC_API_KEY` 时，没登录过的 Claude Code 会提示 Not logged in。
-- Claude Code 发来的模型名（如 `claude-sonnet-5-5`）自动对应到号池里的模型，不用加别名；要用别的模型：`claude --model claude-opus-5.5`。
+- Claude Code 发来的模型名（如 `claude-sonnet-5-5`）自动对应到号池里的模型，不用加别名；要用别的模型：`claude --model claude-opus-5-5`。
 - 思考内容和签名原样往返；Anthropic 的服务端工具（如 WebSearch）暂不支持。
 - 用量里的缓存读写按官方规则模拟（Kiro 不报这两项），可在"设置 → 价格 → 用量口径"里关掉。
 

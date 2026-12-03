@@ -77,7 +77,7 @@ Keys page, and call the gateway (the admin console's Connect page gives ready-to
 curl http://127.0.0.1:8250/v1/messages \
   -H "x-api-key: kiro-xxxxx" \
   -H "Content-Type: application/json" \
-  -d '{"model":"claude-sonnet-5.5","max_tokens":1024,"messages":[{"role":"user","content":"Hello"}]}'
+  -d '{"model":"claude-sonnet-5-5","max_tokens":1024,"messages":[{"role":"user","content":"Hello"}]}'
 ```
 
 Before going public, read the [deployment guide](docs/deploy.md) (Chinese): HTTPS reverse proxy, admin access restrictions,
@@ -95,7 +95,7 @@ claude
 
 - Put the key in `ANTHROPIC_AUTH_TOKEN`: with `ANTHROPIC_API_KEY`, a Claude Code that has never signed in reports Not logged in.
 - Model names sent by Claude Code (such as `claude-sonnet-5-5`) map to the pool's models automatically, no aliases needed; to use
-  another model: `claude --model claude-opus-5.5`.
+  another model: `claude --model claude-opus-5-5`.
 - Thinking content and signatures round-trip unchanged; Anthropic's server tools (such as WebSearch) are not supported yet.
 - Cache reads and writes in usage are simulated by the official rules (Kiro does not report them); turn this off under
   Settings → Prices → Usage metering.

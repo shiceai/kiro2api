@@ -34,6 +34,15 @@ func NormalizeModel(model string) (string, error) {
 	return m, nil
 }
 
+// OfficialModelID 把 Kiro 目录里的 Claude 模型 ID 换成 Anthropic 官方 API 的写法（版本号用连字符，
+// claude-opus-5.5 → claude-opus-5-5），对外列模型时用；其它模型和认不出的写法原样返回。
+func OfficialModelID(id string) string {
+	if n, ok := normalizeClaude(id); ok && n == strings.ToLower(id) {
+		return strings.ReplaceAll(n, ".", "-")
+	}
+	return id
+}
+
 var claudeFamilies = []string{"sonnet", "opus", "haiku", "fable", "mythos"}
 
 func normalizeClaude(model string) (string, bool) {

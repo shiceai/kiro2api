@@ -119,10 +119,17 @@ export interface ModelAliasResponse {
 export interface ModelListSettings {
   hidden: string
 }
+// PublicModel 是号池对外列出的一个模型：id 和 /v1/models 里的一致（Claude 用官方写法），upstream_id 是 Kiro 目录里的
+// ID（和 id 不同时才有），隐藏规则写哪种都行。
+export interface PublicModel {
+  id: string
+  upstream_id?: string
+  name: string
+}
 // ModelListResponse 带上号池对外列出的模型（不管隐藏规则），管理端预览和点选用。
 export interface ModelListResponse {
   settings: ModelListSettings
-  models: { id: string; name: string }[]
+  models: PublicModel[]
 }
 // AliasTestResult 是试解析的结果：target 是交给号池的名字，rule 是命中的规则（没走规则时为 null），
 // resolved 是按家族和档位最终用的模型（号池里没有时不出现）。
