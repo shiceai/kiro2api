@@ -57,6 +57,8 @@ type Relay struct {
 	prices *pricing.Service
 
 	affinity *affinityStore // 会话粘性：对话上次用的账号
+	// overheads 是各模型测出的 Kiro 系统提示和扣除开关（见 overhead.go）。
+	overheads *overheadTable
 
 	// onEvent 是值得告警的事件回调（见 events.go），SetEventHandler 在开始服务前设置；为 nil 时不通知。
 	onEvent func(Event)
@@ -91,7 +93,7 @@ func (r *Relay) SetPricing(p *pricing.Service) {
 // 用完调用 Close。
 func New(client *kiro.Client, st *store.Store, enc store.Encryptor) *Relay {
 	r := &Relay{client: client, pool: pool.New(st, enc), store: st, enc: enc, usage: newUsageWriter(st),
-		capture: newCapturer(st), affinity: newAffinityStore(affinityLimit)}
+		capture: newCapturer(st), affinity: newAffinityStore(affinityLimit), overheads: newOverheadTable()}
 	r.cfg.Store(&runtimeConfig{})
 	r.SetPolicy(DefaultPolicy())
 	return r
@@ -740,6 +742,12 @@ func (r *Relay) callAccount(ctx context.Context, cfg *runtimeConfig, lease *pool
 	if m, ok := account.Model(lease.Model); ok && m.MaxInputTokens > 0 {
 		built.SetContextWindow(m.MaxInputTokens)
 	}
+	// 测量请求要的就是含系统提示的原始值，不扣。
+	overhead := 0
+	if req.APIKeyID != MeasureKeyID {
+		overhead = r.systemOverhead(lease.Model)
+	}
+	built.SetSystemOverhead(overhead)
 	payload, err := built.MarshalBody()
 	if err != nil {
 		return nil, nil, err
@@ -832,10 +840,14 @@ func (r *Relay) recordUsage(resp *Response) {
 	}
 	if usage != nil {
 		fillUsage(rec, usage)
+		resp.trace.systemTokens = usage.SystemTokens
 		// 上游原始的计量（上下文占用百分比、credit）是缓存计量校准要用的数据，进调试日志。
 		slog.DebugContext(logx.WithRequestID(context.Background(), resp.requestID), "上游计量",
 			"model", c.lease.Model, "context_percent", usage.ContextPercent, "credits", usage.Credits, "estimated", usage.Estimated,
-			"input", usage.InputTokens, "output", usage.OutputTokens)
+			"input", usage.InputTokens, "output", usage.OutputTokens, "system", usage.SystemTokens)
+		if usage.Estimated && usage.ContextPercent > 0 && resp.req.APIKeyID != MeasureKeyID {
+			r.noteContextUsage(c.lease.Account, c.lease.Model)
+		}
 	}
 	cost := r.cost(rec)
 	if cost != nil {

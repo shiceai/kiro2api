@@ -31,6 +31,8 @@ type UsageDetail struct {
 	RequestBody string `json:"request_body,omitempty"`
 	// WebSearch 是联网搜索请求的搜索词，不是搜索时为空。
 	WebSearch *UsageWebSearch `json:"web_search,omitempty"`
+	// SystemTokens 是从输入里扣掉的 Kiro 系统提示（设置 → 价格的"扣除 Kiro 系统提示"），没扣时为 0。
+	SystemTokens int64 `json:"system_tokens,omitempty"`
 }
 
 // UsageWebSearch 是一次联网搜索：Query 是发给上游搜索模型的搜索词（客户端最后一条用户消息，过长截断）。

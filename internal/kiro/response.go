@@ -30,6 +30,8 @@ type Usage struct {
 	// ContextPercent 是 contextUsageEvent 的原始百分比：生成结束后整段上下文（Kiro 注入的系统提示、本轮输入和输出）
 	// 占模型窗口的比例；没收到时为 0。
 	ContextPercent float64
+	// SystemTokens 是从输入里扣掉的 Kiro 系统提示（见 Request.SetSystemOverhead），没扣时为 0。
+	SystemTokens int64
 }
 
 // block 是一个输出内容块。
@@ -346,7 +348,10 @@ func (a *assembler) usage() Usage {
 	if a.ctxInput > 0 {
 		// 上下文占用含本轮输出，扣掉才是输入，否则输出算了两遍（2026-12-02 实测：输出变长时
 		// 占用涨的量和输出相当，和模型窗口大小无关）。
-		u.InputTokens = max(int64(a.ctxInput)-u.OutputTokens, 0)
+		in := max(int64(a.ctxInput)-u.OutputTokens, 0)
+		// 占用里还有 Kiro 自带的系统提示，客户端没发，官方 API 也不算；设了就扣掉（最多扣到 0）。
+		u.SystemTokens = min(int64(a.req.systemOverhead), in)
+		u.InputTokens = in - u.SystemTokens
 	}
 	return u
 }

@@ -28,10 +28,16 @@ type Request struct {
 	clientModel string
 	// contextWindow 是模型的上下文窗口（token），把上游的上下文占用百分比换算成输入 token；0 时按 200K。
 	contextWindow int
+	// systemOverhead 是 Kiro 自带的系统提示（token），按上下文占用百分比折算输入时扣掉；0 表示不扣。
+	systemOverhead int
 }
 
 // SetContextWindow 设置模型的上下文窗口（来自模型目录的 maxInputTokens）。
 func (r *Request) SetContextWindow(tokens int) { r.contextWindow = tokens }
+
+// SetSystemOverhead 设置要从输入里扣掉的 Kiro 系统提示（token），0 表示不扣。只对按上下文占用百分比折算的输入生效，
+// 上游直接报了 token 用量时不扣。
+func (r *Request) SetSystemOverhead(tokens int) { r.systemOverhead = tokens }
 
 // MarshalBody 返回发给上游的请求体。
 func (r *Request) MarshalBody() ([]byte, error) { return json.Marshal(r.body) }

@@ -39,6 +39,8 @@ type ProbeResult struct {
 	// CooldownMs、Disabled 是这次检测失败引起的冷却和停用（停用原因），和正常请求一样生效。
 	CooldownMs int64  `json:"cooldown_ms,omitempty"`
 	Disabled   string `json:"disabled,omitempty"`
+	// usage 是成功时上游的用量（测量 Kiro 系统提示用）。
+	usage *kiro.Usage
 }
 
 // Probe 用指定账号发一条测试消息（非流式），model 是账号目录里的模型 ID，req 带管理端调用方（ClientIP、UserAgent）。
@@ -93,6 +95,7 @@ func (r *Relay) probe(ctx context.Context, lease *pool.Lease, req Request, tr *t
 		resp.Close()
 		res.OK = true
 		res.Reply = replyText(raw)
+		res.usage = up.Usage
 		return res
 	}
 	raw, _ := io.ReadAll(io.LimitReader(up.Body, errorBodyLimit))

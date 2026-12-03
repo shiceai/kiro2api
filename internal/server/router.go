@@ -91,6 +91,8 @@ func (s *Service) Router() http.Handler {
 		r.Put("/settings/model-list", s.adminUpdateModelList)
 		r.Get("/settings/warmup", s.adminGetWarmup)
 		r.Put("/settings/warmup", s.adminUpdateWarmup)
+		r.Get("/settings/metering", s.adminGetMetering)
+		r.Put("/settings/metering", s.adminUpdateMetering)
 		r.Get("/settings/notify", s.adminGetNotify)
 		r.Put("/settings/notify", s.adminUpdateNotify)
 		r.Get("/notify/channels", s.adminListNotifyChannels)

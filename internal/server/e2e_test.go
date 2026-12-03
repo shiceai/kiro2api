@@ -53,6 +53,8 @@ func newTestServiceWith(t *testing.T, upstream http.Handler, opts ...func(*confi
 		t.Fatalf("service: %v", err)
 	}
 	t.Cleanup(func() { svc.Close(context.Background()) })
+	// 扣除 Kiro 系统提示默认开，会在后台发测量请求、多记用量，各测试按条数核对用量时不好算；默认关掉，测它的测试自己开。
+	svc.relay.SetDeductSystemPrompt(false)
 	return svc, st
 }
 

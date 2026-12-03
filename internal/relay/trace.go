@@ -20,6 +20,8 @@ type trace struct {
 	// request、requestBody 是失败请求的结构摘要和正文保存结果（见 recordFailure），成功时为空。
 	request     *store.UsageRequestSummary
 	requestBody string
+	// systemTokens 是从输入里扣掉的 Kiro 系统提示（见 overhead.go）。
+	systemTokens int64
 }
 
 // cooldownWaitMs 返回等冷却的累计毫秒数，没等过时为 nil。
@@ -63,12 +65,13 @@ func (t *trace) detail(c *call, uerr *store.UsageError, cost *store.UsageCost) j
 			CooldownWaitMs: t.cooldownWaitMs(),
 			AcquireMs:      ms(c.acquireDur),
 		},
-		Attempts:    t.attempts,
-		Error:       uerr,
-		Cost:        cost,
-		Affinity:    t.affinity,
-		Request:     t.request,
-		RequestBody: t.requestBody,
+		Attempts:     t.attempts,
+		Error:        uerr,
+		Cost:         cost,
+		Affinity:     t.affinity,
+		Request:      t.request,
+		RequestBody:  t.requestBody,
+		SystemTokens: t.systemTokens,
 	}
 	// 账号检测的租约不占并发名额（Limit 为 0），不记并发占用。
 	if c.lease.Limit > 0 {

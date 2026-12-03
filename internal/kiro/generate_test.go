@@ -189,8 +189,40 @@ func TestGenerateNonStream(t *testing.T) {
 		m.Get("stop_reason").String() != "max_tokens" || m.Get("usage.input_tokens").Int()+m.Get("usage.output_tokens").Int() != 25000 {
 		t.Fatalf("消息（上下文占用含输出，输入 = 2.5%% × 1M − 输出）：%s", raw)
 	}
-	if resp.Usage == nil || !resp.Usage.Estimated || resp.Usage.Credits != 0.5 || resp.Usage.OutputTokens <= 0 || resp.Usage.ContextPercent != 2.5 {
+	if resp.Usage == nil || !resp.Usage.Estimated || resp.Usage.Credits != 0.5 || resp.Usage.OutputTokens <= 0 || resp.Usage.ContextPercent != 2.5 ||
+		resp.Usage.SystemTokens != 0 {
 		t.Fatalf("用量：%+v", resp.Usage)
+	}
+}
+
+// 设了 Kiro 系统提示的大小：按上下文占用折算的输入扣掉它，回给客户端的用量也扣；最多扣到 0。
+// 上游报了 tokenUsage 时不扣。
+func TestGenerateSystemOverhead(t *testing.T) {
+	run := func(overhead int, events ...[]byte) (gjson.Result, *Usage) {
+		t.Helper()
+		req := toolRequest(t, false)
+		req.SetContextWindow(1_000_000)
+		req.SetSystemOverhead(overhead)
+		srv, _, _ := upstream(t, http.StatusOK, events...)
+		resp, err := NewClient(Options{RuntimeBase: srv.URL}).Generate(context.Background(), "", Credential{APIKey: "k"}, req, false)
+		if err != nil || resp.Status != http.StatusOK {
+			t.Fatalf("Generate：%v", err)
+		}
+		raw, _ := io.ReadAll(resp.Body)
+		return gjson.ParseBytes(raw), resp.Usage
+	}
+	answer := ev("assistantResponseEvent", `{"content":"Answer."}`)
+	m, u := run(1890, answer, ev("contextUsageEvent", `{"contextUsagePercentage":2.5}`))
+	if u.SystemTokens != 1890 || u.InputTokens+u.OutputTokens != 25000-1890 ||
+		m.Get("usage.input_tokens").Int() != u.InputTokens {
+		t.Fatalf("扣除系统提示：%+v %s", u, m.Get("usage"))
+	}
+	if _, u = run(30000, answer, ev("contextUsageEvent", `{"contextUsagePercentage":2.5}`)); u.InputTokens != 0 || u.SystemTokens != 25000-u.OutputTokens {
+		t.Fatalf("最多扣到 0：%+v", u)
+	}
+	_, u = run(1890, answer, ev("metadataEvent", `{"tokenUsage":{"uncachedInputTokens":120,"outputTokens":30}}`))
+	if u.Estimated || u.SystemTokens != 0 || u.InputTokens != 120 {
+		t.Fatalf("上游报了用量时不扣：%+v", u)
 	}
 }
 
