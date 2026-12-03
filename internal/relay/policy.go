@@ -13,7 +13,7 @@ type Policy struct {
 	Concurrency pool.TierConcurrency
 	// SlotWait 是支持该模型的账号并发都满时，等名额的最长时间。
 	SlotWait time.Duration
-	// MaxAttempts 是单次请求最多尝试的账号数。
+	// MaxAttempts 是单次请求最多尝试的次数（同一账号的重试也算一次）。
 	MaxAttempts int
 	// CooldownWait 是单次请求最多等冷却的时间：选不到账号、而最早恢复的账号在剩余时间内就能用时，先等到那时再选一轮
 	// （试过的账号也重新参与），不立即返回 429；0 表示不等。等待之后的尝试仍算在 MaxAttempts 里。

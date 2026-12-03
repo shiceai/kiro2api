@@ -112,6 +112,11 @@ type failure struct {
 	cooldown time.Duration // 这次失败让账号冷却了多久，0 表示没冷却
 }
 
+// unreachable 报告失败是否是没拿到上游响应（连不上上游或代理、流式第一个事件之前断开或超时）。
+func (f *failure) unreachable() bool {
+	return f != nil && f.kind == ""
+}
+
 // rateLimited 报告失败是否属于限流类（额度、限流、容量）。
 func (f *failure) rateLimited() bool {
 	if f == nil {
@@ -127,9 +132,12 @@ func (f *failure) rateLimited() bool {
 // exhaustedError 在没有账号可再试时（号池不可用，或尝试次数用完）给出返回给客户端的错误。
 // poolErr 是最后一次选号的错误，可为 nil（尝试次数用完）；last 是最近一次上游失败，可为 nil。
 // minCooldown 是本次请求里施加过的最短冷却，用作 Retry-After 的兜底。
+// 最后一次是连不上时回 503：用量记的也是连不上，这时号池给的恢复时间可能只是代理故障的暂停到期，不是限流。
 func exhaustedError(poolErr error, last *failure, minCooldown time.Duration) *Error {
 	var ue *pool.UnavailableError
 	switch {
+	case last.unreachable():
+		return errUnavailable(last.err)
 	case errors.As(poolErr, &ue) && !ue.RetryAt.IsZero():
 		return errRateLimited(retryAfter(time.Until(ue.RetryAt)), poolErr)
 	case errors.As(poolErr, &ue) && ue.Busy:

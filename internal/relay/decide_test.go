@@ -102,6 +102,7 @@ func TestErrFromUpstream(t *testing.T) {
 func TestExhaustedError(t *testing.T) {
 	rateLimited := &failure{kind: kiro.KindRateLimit, err: errors.New("429"), cooldown: 90 * time.Second}
 	serverError := &failure{kind: kiro.KindServerError, err: errors.New("500")}
+	unreachable := &failure{err: errors.New("proxyconnect tcp: connection refused")}
 	cases := []struct {
 		name       string
 		poolErr    error
@@ -113,6 +114,7 @@ func TestExhaustedError(t *testing.T) {
 		{"并发都满：429，1 秒后重试", &pool.UnavailableError{Busy: true}, nil, 429, time.Second},
 		{"都试过且最后是限流：429，按施加的冷却", &pool.UnavailableError{}, rateLimited, 429, 90 * time.Second},
 		{"尝试次数用完且最后是 5xx：503", nil, serverError, 503, 0},
+		{"最后是连不上：503，号池的恢复时间不当限流", &pool.UnavailableError{RetryAt: time.Now().Add(time.Minute)}, unreachable, 503, 0},
 		{"没有任何账号：503", pool.ErrNoAccount, nil, 503, 0},
 	}
 	for _, tc := range cases {
