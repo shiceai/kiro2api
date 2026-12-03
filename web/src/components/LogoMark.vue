@@ -1,21 +1,16 @@
-<!-- 标志：左边三个点（号池里的账号）汇成一个向右的箭头，号池汇成一个接口。
-     颜色用主题的 primary，深色模式自动反过来。同一图形的静态版本是 public/favicon.svg 和 README 用的
-     docs/assets/logo.svg、logo-dark.svg，改图形时几处一起改（PNG 图标用同样的图形重新渲染）。 -->
+<!-- 标志：字母 K（Kiro），上面一笔是向右上的箭头：请求从这里发出去。紫色底（浅色主题 violet-700、深色主题 violet-500），
+     白色线条，不随主题的 primary 反色。同一图形的静态版本是 public/favicon.svg 和 docs/assets/logo.svg、logo-dark.svg，
+     改图形时几处一起改（PNG 图标用同样的图形重新渲染）。 -->
 <template>
   <svg viewBox="0 0 32 32" aria-hidden="true">
-    <rect width="32" height="32" rx="8" class="fill-primary" />
+    <rect width="32" height="32" rx="8" class="fill-violet-700 dark:fill-violet-500" />
     <path
-      d="M10 9.5C14 9.5 14 16 18 16M10 22.5C14 22.5 14 16 18 16M10 16H24.5M20.8 12.3 24.5 16l-3.7 3.7"
+      d="M10.5 8V24M10.5 19.5 21.5 8.5M15.5 8.5h6v6M15.3 14.6 22 24"
       fill="none"
       stroke-width="2.4"
       stroke-linecap="round"
       stroke-linejoin="round"
-      class="stroke-primary-foreground"
+      class="stroke-white"
     />
-    <g class="fill-primary-foreground">
-      <circle cx="8" cy="9.5" r="2" />
-      <circle cx="8" cy="16" r="2" />
-      <circle cx="8" cy="22.5" r="2" />
-    </g>
   </svg>
 </template>
