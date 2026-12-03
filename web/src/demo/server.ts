@@ -20,6 +20,8 @@ import type {
   ImportResult,
   KeyModelStat,
   Live,
+  Metering,
+  MeteringView,
   ModelInfo,
   ModelStat,
   FailureSource,
@@ -340,6 +342,8 @@ function fakeRecord(at: number): UsageRecord {
       cost: price && nanos !== null ? { nanos, model: price.model, source: price.source, input: price.price.input, cache_read: price.price.cache_read ?? price.price.input, output: price.price.output } : undefined,
     },
     cost_nanos: nanos,
+    // credit 约为官方价费用（美元）的四分之一，演示用
+    credits: nanos !== null ? Number((nanos / 4e9).toPrecision(3)) : null,
   }
 }
 // demoRequestSummary 是演示用的失败请求结构摘要（不含文字）。
@@ -464,6 +468,7 @@ function logView(r: UsageRecord): UsageLog {
 }
 
 // 新号预热与请求节奏的设置（接口在下面"设置"一节）。放在这里是因为加载时 tickLive 就要用。
+let metering: Metering = { deduct_system_prompt: true, downstream_rate: 0 }
 let warmup: Warmup = { enabled: false, initial_concurrency: 1, successes: 20, age_minutes: 120, initial_interval_ms: 1500, min_interval_ms: 0 }
 
 // demoWarmup 按演示站的预热设置和账号导入时间模拟预热情况（成功数按导入后每 5 分钟一次估），
@@ -511,13 +516,13 @@ tickLive()
 // 总计假装已经按保留期清理过一批更早的记录（演示总含已清理的部分）。
 const demoArchived: UsageSummary = {
   requests: 18_420, successes: 18_105, prompt_tokens: 412_000_000, output_tokens: 9_800_000, cached_tokens: 236_000_000,
-  total_tokens: 428_000_000, cost_nanos: 612_400_000_000, unpriced: 0,
+  total_tokens: 428_000_000, cost_nanos: 612_400_000_000, unpriced: 0, credits: 0,
 }
 // callerKinds 同服务端 relay.CallerFailure：调用方自己造成的失败，不算进可用率。
 const callerKinds = new Set(['client_error', 'not_found', 'canceled', 'key_quota', 'model_not_allowed', 'client_filtered', 'context_rejected', 'remote_image', 'model_not_found', 'response_too_large'])
 const localKinds = new Set(['no_account', 'pool_paused', 'stream_idle', 'transport', 'proxy'])
 function summarize(rs: typeof usage): UsageSummary {
-  const u: UsageSummary = { requests: 0, successes: 0, prompt_tokens: 0, output_tokens: 0, cached_tokens: 0, total_tokens: 0, cost_nanos: 0, unpriced: 0 }
+  const u: UsageSummary = { requests: 0, successes: 0, prompt_tokens: 0, output_tokens: 0, cached_tokens: 0, total_tokens: 0, cost_nanos: 0, unpriced: 0, credits: 0 }
   for (const r of rs) {
     u.requests++
     if (r.status_code >= 200 && r.status_code < 300) u.successes++
@@ -527,6 +532,7 @@ function summarize(rs: typeof usage): UsageSummary {
     u.total_tokens += r.total_tokens
     if (r.cost_nanos !== null) u.cost_nanos += r.cost_nanos
     else if (r.total_tokens > 0) u.unpriced++
+    u.credits += r.credits ?? 0
   }
   return u
 }
@@ -593,10 +599,11 @@ function overview(since: number): Overview {
   for (const r of day) {
     if (!r.account_id) continue
     const a = accounts.find((x) => x.id === r.account_id)
-    const s = byAccount.get(r.account_id) ?? { account_id: r.account_id, name: a ? a.name || a.email || a.key_mask : '', email: a?.email ?? '', plan: a?.subscription?.title ?? '', tier: a?.subscription?.tier ?? '', downgraded: false, requests: 0, errors: 0, total_tokens: 0, last_at: 0, in_flight: lv.in_flight[String(r.account_id)] ?? 0 }
+    const s = byAccount.get(r.account_id) ?? { account_id: r.account_id, name: a ? a.name || a.email || a.key_mask : '', email: a?.email ?? '', plan: a?.subscription?.title ?? '', tier: a?.subscription?.tier ?? '', requests: 0, errors: 0, total_tokens: 0, credits: 0, last_at: 0, in_flight: lv.in_flight[String(r.account_id)] ?? 0 }
     s.requests++
     if (r.status_code < 200 || r.status_code >= 300) s.errors++
     s.total_tokens += r.total_tokens
+    s.credits += r.credits ?? 0
     s.last_at = Math.max(s.last_at, r.created_at)
     byAccount.set(r.account_id, s)
   }
@@ -1139,6 +1146,17 @@ on('GET', '/settings/warmup', (): WarmupResponse => ({ settings: warmup }))
 on('PUT', '/settings/warmup', (_m, _q, b): WarmupResponse => {
   warmup = { ...warmup, ...(b as Partial<Warmup>) }
   return { settings: warmup }
+})
+
+// 用量口径：演示站不发测量请求，测出的系统提示用固定值。
+const demoOverheads = () => [
+  { model: 'claude-opus-5.5', tokens: 1890, measured_at: Date.now() - 3 * HOUR },
+  { model: 'claude-sonnet-4.5', tokens: 4075, measured_at: Date.now() - 5 * HOUR },
+]
+on('GET', '/settings/metering', (): MeteringView => ({ settings: metering, overheads: demoOverheads() }))
+on('PUT', '/settings/metering', (_m, _q, b): MeteringView => {
+  metering = { ...metering, ...(b as Partial<Metering>) }
+  return { settings: metering, overheads: demoOverheads() }
 })
 
 // 告警通知（渠道的地址和密钥不回显，同服务端）。

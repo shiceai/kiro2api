@@ -401,6 +401,8 @@ export interface UsageRecord {
   detail?: UsageDetail
   // cost_nanos 是费用（十亿分之一美元）；null 表示没有算：没有 token，或还没有这个模型的价格。
   cost_nanos: number | null
+  // credits 是上游计量的 credit 消耗，上游没报时为 null。
+  credits: number | null
 }
 // UsageTimings 是最终那次尝试的耗时明细（毫秒）：cooldown_wait_ms（整个请求累计等冷却）、acquire_ms、token_ms、upstream_ms
 // 是时长，其余是从收到请求起算的时间点。
@@ -442,6 +444,8 @@ export interface UsageDetail {
   request_body?: 'saved' | 'skipped'
   // web_search 是联网搜索请求的搜索词（客户端最后一条用户消息，过长截断）。
   web_search?: { query: string }
+  // system_tokens 是从输入里扣掉的 Kiro 系统提示（设置 → 价格的"扣除 Kiro 系统提示"）。
+  system_tokens?: number
 }
 // UsageRequestSummary 是发给上游的请求的结构摘要：bytes 请求体（含信封）字节数，turns 对话条数、roles 按角色，
 // text_chars、system_chars 文字字符数，media 按 MIME 类型的内联数据（count、bytes）和文件引用（files），
@@ -516,7 +520,7 @@ export interface HourlyUsage {
   latency_p50?: number
 }
 // UsageSummary 是一段时间的用量合计：successes 是 2xx 的请求数，cached_tokens 含在 prompt_tokens 里，
-// unpriced 是有 Token 却没算出费用的请求数（费用因此偏低）。
+// unpriced 是有 Token 却没算出费用的请求数（费用因此偏低），credits 是上游计量的 credit 消耗合计。
 export interface UsageSummary {
   requests: number
   successes: number
@@ -526,6 +530,7 @@ export interface UsageSummary {
   total_tokens: number
   cost_nanos: number
   unpriced: number
+  credits: number
 }
 // HealthBucket 是请求健康的一格（15 分钟）：可用率 = success /（success + upstream + local），caller 是调用方
 // 自己造成的失败（请求本身有错、客户端断开、被 Key 或过滤规则拦下等），不算进可用率。
@@ -536,18 +541,18 @@ export interface HealthBucket {
   local: number
   caller: number
 }
-// AccountUsage 是一个账号今日的用量；name 是名称（没有时是邮箱），账号已删除时 name、email 为空；plan 是订阅的
-// 付费档位（如 Google AI Pro，没有时是当前档位，还没检查过为空），tier 是套餐档次，downgraded 表示从付费档位降到了 Starter。
+// AccountUsage 是一个账号今日的用量；name 是名称（没有时是邮箱），账号已删除时 name、email 为空；plan 是订阅名
+// （如 KIRO PRO，还没查过额度为空），tier 是套餐档次，credits 是上游计量的 credit 消耗合计。
 export interface AccountUsage {
   account_id: number
   name: string
   email: string
   plan: string
   tier?: Tier
-  downgraded: boolean
   requests: number
   errors: number
   total_tokens: number
+  credits: number
   last_at: number
   in_flight: number
 }
@@ -654,6 +659,21 @@ export interface Warmup {
 }
 export interface WarmupResponse {
   settings: Warmup
+}
+// Metering 是用量口径：deduct_system_prompt 扣除 Kiro 系统提示，downstream_rate 是下游计费倍率（0 表示不设）。
+export interface Metering {
+  deduct_system_prompt: boolean
+  downstream_rate: number
+}
+// SystemOverhead 是一个模型测出的 Kiro 系统提示（token），measured_at 是测量时间。
+export interface SystemOverhead {
+  model: string
+  tokens: number
+  measured_at: number
+}
+export interface MeteringView {
+  settings: Metering
+  overheads: SystemOverhead[]
 }
 // --- 价格 ---
 

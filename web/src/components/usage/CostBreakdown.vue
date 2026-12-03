@@ -2,14 +2,17 @@
 import { computed } from 'vue'
 import type { UsageRecord } from '@/api/client'
 import { fmtCost, fmtRate } from '@/lib/cost'
+import { downstreamCost, fmtMultiplier, useDownstreamRate } from '@/lib/metering'
 import { fmtNum } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
 
-// 一条用量的费用算法：按哪个价格（型号、官方或手动），各部分 token × 单价，合计。费用悬浮和详情弹窗共用。
+// 一条用量的费用算法：按哪个价格（型号、官方或手动），各部分 token × 单价，合计；设了下游倍率时再加一行下游计费。
+// 费用悬浮和详情弹窗共用。
 // 没算费用时说明原因：没有 token（失败的请求），或记录时还没有这个模型的价格（有了价格后会补算）。
 const props = defineProps<{ record: UsageRecord }>()
 
 const cost = computed(() => props.record.detail?.cost)
+const rate = useDownstreamRate()
 const rows = computed(() => {
   const r = props.record
   const c = cost.value
@@ -46,6 +49,10 @@ const reason = computed(() =>
       <div class="mt-1 flex justify-between gap-3 border-t pt-1.5 font-semibold">
         <dt>合计</dt>
         <dd>{{ fmtCost(cost.nanos, true) }}</dd>
+      </div>
+      <div v-if="rate > 0" class="flex justify-between gap-3">
+        <dt class="text-muted-foreground">下游计费（{{ fmtMultiplier(rate) }}）</dt>
+        <dd>{{ fmtCost(downstreamCost(cost.nanos, rate), true) }}</dd>
       </div>
     </dl>
     <p class="text-muted-foreground">

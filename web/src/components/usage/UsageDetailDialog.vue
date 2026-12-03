@@ -5,7 +5,7 @@ import { api, ApiError, type UsageLog, type UsageRequestSummary } from '@/api/cl
 import { copyText } from '@/lib/clipboard'
 import { toastError } from '@/lib/toast'
 import { fmtBytes, fmtDuration, fmtNum, fmtSpan, fmtTime } from '@/lib/utils'
-import { affinityText, PROBE_KEY_ID, PROBE_KEY_LABEL, rateOf, reasoningClass, reasoningText, resultLabel, sourceHints } from '@/lib/usage'
+import { affinityText, MEASURE_KEY_ID, MEASURE_KEY_LABEL, PROBE_KEY_ID, PROBE_KEY_LABEL, rateOf, reasoningClass, reasoningText, resultLabel, sourceHints } from '@/lib/usage'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -14,6 +14,7 @@ import LatencyBreakdown from './LatencyBreakdown.vue'
 import TokenBar from './TokenBar.vue'
 import CostBreakdown from './CostBreakdown.vue'
 import { fmtCost } from '@/lib/cost'
+import { fmtCreditUsage } from '@/lib/quota'
 import BaseDialog from '@/components/BaseDialog.vue'
 
 // 用量记录详情弹窗：打开时按 ID 取完整记录。顶部是摘要（状态、模型、类型、推理强度）和四个关键数字，
@@ -46,6 +47,7 @@ const stats = computed(() => {
     { label: 'Token', value: fmtNum(r.total_tokens) },
     { label: '速率', value: rate.text, tone: rate.tone, note: rate.note },
     { label: '费用', value: fmtCost(r.cost_nanos) },
+    { label: 'Credit', value: fmtCreditUsage(r.credits) },
   ]
 })
 
@@ -79,7 +81,9 @@ const sections = computed(() => {
     ? { label: '密钥', value: keyName, muted: `#${r.api_key_id}` }
     : r.api_key_id === PROBE_KEY_ID
       ? { label: '密钥', value: '', muted: `${PROBE_KEY_LABEL}（管理端）` }
-      : { label: '密钥', value: '', muted: `已删除 #${r.api_key_id}` }
+      : r.api_key_id === MEASURE_KEY_ID
+        ? { label: '密钥', value: '', muted: `${MEASURE_KEY_LABEL}（自动）` }
+        : { label: '密钥', value: '', muted: `已删除 #${r.api_key_id}` }
   return [
     {
       title: '模型',
@@ -226,7 +230,7 @@ async function downloadBody() {
             {{ reasoningText(record.reasoning) }}
           </Badge>
         </div>
-        <dl class="mt-3 grid grid-cols-3 gap-4 rounded-lg bg-muted/50 px-4 py-3 sm:grid-cols-5">
+        <dl class="mt-3 grid grid-cols-3 gap-4 rounded-lg bg-muted/50 px-4 py-3 sm:grid-cols-6">
           <div v-for="s in stats" :key="s.label" :title="s.note || undefined">
             <dt class="text-xs text-muted-foreground">{{ s.label }}</dt>
             <dd :class="['mt-0.5 text-base font-semibold tabular-nums', s.tone]">{{ s.value }}</dd>
@@ -264,6 +268,9 @@ async function downloadBody() {
             <div>
               <h3 class="mb-2.5 text-sm font-semibold">Token</h3>
               <TokenBar :record="record" />
+              <p v-if="record.detail?.system_tokens" class="mt-2 text-xs text-muted-foreground">
+                输入已扣除 Kiro 系统提示 {{ fmtNum(record.detail.system_tokens) }}
+              </p>
             </div>
           </section>
 

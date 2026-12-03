@@ -6,6 +6,8 @@ import { fmtNum, fmtShortTime, fmtTokens, todayStart } from '@/lib/utils'
 import { useLive } from '@/lib/live'
 import { useAutoRefresh } from '@/lib/refresh'
 import { fmtCost } from '@/lib/cost'
+import { downstreamCost, fmtMultiplier, useDownstreamRate } from '@/lib/metering'
+import { fmtCreditUsage } from '@/lib/quota'
 import { Button } from '@/components/ui/button'
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -21,7 +23,8 @@ import MetricCard, { type MetricCramped, type MetricDelta, type MetricDetail } f
 import ModelUsageCard from '@/components/overview/ModelUsageCard.vue'
 import TrendChart, { type TrendMode } from '@/components/overview/TrendChart.vue'
 
-// 概览：四张指标卡（账号、今日请求、今日 Token、今日费用，带较昨日同一时段的涨跌和总计），今日每小时趋势和
+// 概览：四张指标卡（账号、今日请求、今日 Token、今日费用，带较昨日同一时段的涨跌和总计；费用卡另有今日 credit 和
+// 下游计费，没设下游倍率时是总费用），今日每小时趋势和
 // 模型用量，账号（号池状态和各账号用量），今日请求健康。都按浏览器本地的今天零点起算；"总"含已按保留期清理掉的记录。
 const data = ref<Overview | null>(null)
 const error = ref('')
@@ -59,7 +62,18 @@ function recent(pick: (h: HourlyUsage) => number): number[] {
   return (data.value?.hourly ?? []).filter((h) => h.start + 3600_000 <= now).slice(-12).map(pick)
 }
 
-const empty: UsageSummary = { requests: 0, successes: 0, prompt_tokens: 0, output_tokens: 0, cached_tokens: 0, total_tokens: 0, cost_nanos: 0, unpriced: 0 }
+const empty: UsageSummary = {
+  requests: 0,
+  successes: 0,
+  prompt_tokens: 0,
+  output_tokens: 0,
+  cached_tokens: 0,
+  total_tokens: 0,
+  cost_nanos: 0,
+  unpriced: 0,
+  credits: 0,
+}
+const downstreamRate = useDownstreamRate()
 const cards = computed(() => {
   const d = data.value
   const today = d?.today ?? empty
@@ -67,8 +81,9 @@ const cards = computed(() => {
   const totals = d?.totals ?? { ...empty, since: 0 }
   const p = d?.pool
   const usable = p ? p.available + p.warming + p.cooling : 0
-  const unusable = p ? p.paused + p.disabled + p.unsynced : 0
+  const unusable = p ? p.paused + p.disabled : 0
   const since = sinceText(totals.since)
+  const rate = downstreamRate.value
   const costNote = today.unpriced ? `按官方价估算，不扣费；${fmtNum(today.unpriced)} 次请求的模型没有价格，没算进去` : '按官方价估算，不扣费'
   return [
     {
@@ -79,7 +94,7 @@ const cards = computed(() => {
       value: fmtNum(p?.total ?? 0),
       details: [
         { label: '可用', value: fmtNum(usable), tone: 'good', title: '能接请求的账号，含预热中和有模型在冷却的' },
-        { label: '不可用', value: fmtNum(unusable), tone: unusable ? 'bad' : undefined, title: '暂停、停用和未同步的账号' },
+        { label: '不可用', value: fmtNum(unusable), tone: unusable ? 'bad' : undefined, title: '暂停和停用的账号' },
       ] as [MetricDetail, MetricDetail],
     },
     {
@@ -115,12 +130,10 @@ const cards = computed(() => {
       valueTitle: costNote,
       delta: delta(today.cost_nanos, yday.cost_nanos, (v) => fmtCost(v)),
       details: [
-        { label: '总费用', value: fmtCost(totals.cost_nanos), title: since },
-        {
-          label: '每次均价',
-          value: today.requests ? fmtCost(Math.round(today.cost_nanos / today.requests)) : '—',
-          title: '今日费用 ÷ 今日请求数',
-        },
+        { label: 'Credit', value: fmtCreditUsage(today.credits), title: '今日上游计量的 credit 消耗' },
+        rate > 0
+          ? { label: '下游计费', value: fmtCost(downstreamCost(today.cost_nanos, rate)), title: `今日费用 × ${fmtMultiplier(rate)}（设置 → 价格）` }
+          : { label: '总费用', value: fmtCost(totals.cost_nanos), title: since },
       ] as [MetricDetail, MetricDetail],
     },
   ]
@@ -220,7 +233,7 @@ const availability = computed(() => {
           请求健康
           <InfoPopover label="请求健康">
             <p>今天每 15 分钟一格，按这一格的可用率着色：99% 以上正常，90% 以上有失败，更低是失败较多。</p>
-            <p>可用率 = 成功 /（成功 + 上游错误 + 本地错误）。调用方自己造成的失败不算：请求本身有错、客户端断开、被 Key 的额度或允许的模型、客户端过滤、被拒上下文拦下等。</p>
+            <p>可用率 = 成功 /（成功 + 上游错误 + 本地错误）。调用方自己造成的失败不算：请求本身有错、客户端断开、被 Key 的额度或允许的模型拦下等。</p>
           </InfoPopover>
         </CardTitle>
         <CardAction class="text-right">

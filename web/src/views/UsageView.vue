@@ -5,6 +5,8 @@ import { RefreshCw, X, Database, FileText } from '@lucide/vue'
 import { api, errorMessage, type UsageLog } from '@/api/client'
 import { cn, fmtDuration, fmtNum, fmtShortTime, fmtTime, fmtTokens, todayStart } from '@/lib/utils'
 import { fmtCost } from '@/lib/cost'
+import { downstreamCost, useDownstreamRate } from '@/lib/metering'
+import { fmtCreditUsage } from '@/lib/quota'
 import { stickyActionCell, stickyActionHead, useColumnPrefs, type ColumnDef } from '@/lib/columns'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -26,7 +28,7 @@ import AffinityIcon from '@/components/usage/AffinityIcon.vue'
 import UsageDetailDialog from '@/components/usage/UsageDetailDialog.vue'
 import UsageStatus from '@/components/usage/UsageStatus.vue'
 import UsageSearch from '@/components/usage/UsageSearch.vue'
-import { PROBE_KEY_ID, PROBE_KEY_LABEL, rateOf, reasoningClass, reasoningText, uaShort } from '@/lib/usage'
+import { MEASURE_KEY_ID, MEASURE_KEY_LABEL, PROBE_KEY_ID, PROBE_KEY_LABEL, rateOf, reasoningClass, reasoningText, uaShort } from '@/lib/usage'
 
 type RangeKey = '1h' | 'today' | '24h' | '7d' | '30d'
 type Dimension = 'model' | 'account' | 'apiKey'
@@ -51,8 +53,10 @@ const columnDefs: ColumnDef[] = [
   { key: 'protocol', label: '接口', defaultVisible: true },
   { key: 'reasoning', label: '推理强度', defaultVisible: true },
   { key: 'token', label: 'Token', defaultVisible: true },
-  // 按官方价估算，悬停看算式。
+  // 按官方价估算，悬停看算式；credit 是上游计量的消耗；下游计费 = 费用 × 下游倍率，设了倍率才显示（设置 → 价格）。
   { key: 'cost', label: '费用', defaultVisible: true },
+  { key: 'credit', label: 'Credit', defaultVisible: true },
+  { key: 'downstream', label: '下游计费', defaultVisible: true },
   // 流式显示"首字 / 总耗时"，非流式只有总耗时。
   { key: 'latency', label: '耗时', defaultVisible: true },
   { key: 'rate', label: '速率', defaultVisible: true },
@@ -64,13 +68,16 @@ const columnDefs: ColumnDef[] = [
   { key: 'ip', label: 'IP', defaultVisible: false },
   { key: 'client', label: '客户端', defaultVisible: false },
 ]
-const rightAligned = new Set(['token', 'cost', 'latency', 'rate'])
+const rightAligned = new Set(['token', 'cost', 'credit', 'downstream', 'latency', 'rate'])
 // 状态、推理强度是窄徽章，表头比内容宽，居中。
 const centered = new Set(['status', 'reasoning'])
 // v3：调整默认列顺序、IP 和客户端默认隐藏，换键让已保存的设置按新默认重置一次。
 const prefsKey = 'kiro2api_usage_columns_v3'
 const columnPrefs = useColumnPrefs(prefsKey, columnDefs)
 const labelOf = Object.fromEntries(columnDefs.map((d) => [d.key, d.label]))
+const downstreamRate = useDownstreamRate()
+// 表格实际显示的列：没设下游倍率时不显示下游计费。
+const columns = computed(() => columnPrefs.value.visible.filter((k) => k !== 'downstream' || downstreamRate.value > 0))
 
 const route = useRoute()
 const range = ref<RangeKey>('today')
@@ -120,6 +127,7 @@ function keyLabel(r: UsageLog): string {
   if (r.api_key_name) return r.api_key_name
   if (r.api_key_prefix) return `${r.api_key_prefix}…`
   if (r.api_key_id === PROBE_KEY_ID) return PROBE_KEY_LABEL
+  if (r.api_key_id === MEASURE_KEY_ID) return MEASURE_KEY_LABEL
   return `已删除 #${r.api_key_id}`
 }
 const accountGone = (r: UsageLog) => !r.account_email
@@ -372,6 +380,8 @@ const protocolLabel = (p: string) => protocolLabels[p] ?? 'Gemini'
             <span v-if="r.cached_tokens">缓存 {{ fmtTokens(r.cached_tokens) }}</span>
             <span v-if="r.thoughts_tokens">推理 {{ fmtTokens(r.thoughts_tokens) }}</span>
             <span v-if="r.cost_nanos != null">{{ fmtCost(r.cost_nanos) }}</span>
+            <span v-if="r.credits != null">{{ fmtCreditUsage(r.credits) }} credit</span>
+            <span v-if="downstreamCost(r.cost_nanos, downstreamRate) != null">下游 {{ fmtCost(downstreamCost(r.cost_nanos, downstreamRate)) }}</span>
             <span>耗时 <template v-if="r.first_token_ms != null">{{ fmtDuration(r.first_token_ms) }} / </template>{{ fmtDuration(r.latency_ms) }}</span>
             <span :class="rateOf(r).tone">{{ rateOf(r).text }}</span>
             <button type="button" class="ml-auto text-foreground underline-offset-2 hover:underline" @click="detailId = r.id">详情</button>
@@ -390,7 +400,7 @@ const protocolLabel = (p: string) => protocolLabels[p] ?? 'Gemini'
             <TableRow>
               <!-- 模型列吃掉多余宽度，其他列按内容收紧 -->
               <TableHead
-                v-for="key in columnPrefs.visible"
+                v-for="key in columns"
                 :key="key"
                 :class="cn('first:pl-4 last:pr-4', rightAligned.has(key) && 'text-right', centered.has(key) && 'text-center', key === 'model' && 'w-full')"
               >
@@ -415,7 +425,7 @@ const protocolLabel = (p: string) => protocolLabels[p] ?? 'Gemini'
           <TableBody>
             <TableRow v-for="r in logs" :key="r.id" class="group">
               <TableCell
-                v-for="key in columnPrefs.visible"
+                v-for="key in columns"
                 :key="key"
                 :class="cn('first:pl-4 last:pr-4', rightAligned.has(key) && 'text-right tabular-nums', centered.has(key) && 'text-center')"
               >
@@ -501,6 +511,12 @@ const protocolLabel = (p: string) => protocolLabels[p] ?? 'Gemini'
                   </HoverCardContent>
                 </HoverCard>
 
+                <span v-else-if="key === 'credit'" :class="r.credits == null && 'text-muted-foreground'">{{ fmtCreditUsage(r.credits) }}</span>
+
+                <span v-else-if="key === 'downstream'" :class="r.cost_nanos == null && 'text-muted-foreground'">
+                  {{ fmtCost(downstreamCost(r.cost_nanos, downstreamRate)) }}
+                </span>
+
                 <span v-else-if="key === 'ip'" class="text-muted-foreground tabular-nums">{{ r.client_ip || '—' }}</span>
 
                 <Tooltip v-else-if="key === 'client'">
@@ -542,7 +558,7 @@ const protocolLabel = (p: string) => protocolLabels[p] ?? 'Gemini'
                 <IconAction label="详情" size="xs" @click="detailId = r.id"><FileText /></IconAction>
               </TableCell>
             </TableRow>
-            <TableEmpty v-if="!logs.length && !error" :colspan="columnPrefs.visible.length + 1">
+            <TableEmpty v-if="!logs.length && !error" :colspan="columns.length + 1">
               {{ hasFilter ? '当前筛选条件下没有调用记录' : '这段时间没有调用记录' }}
             </TableEmpty>
           </TableBody>

@@ -30,6 +30,16 @@ export function fmtCredits(n: number): string {
   return n.toLocaleString(undefined, { maximumFractionDigits: 2 })
 }
 
+// fmtCreditUsage 是用量里 credit 消耗的写法：1 以上最多两位小数；不到 1 保留三位有效数字（如 0.00025、0.187）；
+// 上游没报为 —。
+export function fmtCreditUsage(n: number | null | undefined): string {
+  if (n == null) return '—'
+  if (n === 0) return '0'
+  if (n >= 1) return n.toLocaleString(undefined, { maximumFractionDigits: 2 })
+  if (n < 0.00001) return '<0.00001'
+  return String(Number(n.toPrecision(3)))
+}
+
 // quotaStale 判断账号的额度数据是否可能已过期：停用的账号不再刷新；启用的超过两个刷新间隔（再加 5 分钟余量）没刷新，
 // 关了后台刷新时超过一天。
 export function quotaStale(account: Account, quotaRefresh: number): boolean {

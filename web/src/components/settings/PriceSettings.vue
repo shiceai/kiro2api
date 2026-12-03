@@ -3,20 +3,26 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { Pencil, RefreshCw, RotateCcw } from '@lucide/vue'
 import { toast } from 'vue-sonner'
-import { api, errorMessage, type Price, type PriceRow, type PriceSourceStatus, type PricesView } from '@/api/client'
+import { api, errorMessage, type MeteringView, type Price, type PriceRow, type PriceSourceStatus, type PricesView } from '@/api/client'
 import { fmtRate } from '@/lib/cost'
+import { setDownstreamRate } from '@/lib/metering'
 import { toastError } from '@/lib/toast'
-import { cn, fmtAgo } from '@/lib/utils'
+import { cn, fmtAgo, fmtNum } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
+import { Switch } from '@/components/ui/switch'
 import SettingCard from './SettingCard.vue'
+import SettingGrid from './SettingGrid.vue'
+import SettingRow from './SettingRow.vue'
+import UnitInput from './UnitInput.vue'
+import UnsavedBar from './UnsavedBar.vue'
 import { Table, TableBody, TableCell, TableEmpty, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import DotBadge from '@/components/DotBadge.vue'
 import IconAction from '@/components/IconAction.vue'
 import LoadError from '@/components/LoadError.vue'
 import PriceDialog from './PriceDialog.vue'
 
-// 价格：上面是官方价格页的同步状态（可立即同步），下面是号池里各模型家族的价格，可手动设价或恢复官方价。
-// 价格只用来估算用量的费用，不扣费。
+// 价格：上面是官方价格页的同步状态（可立即同步）和用量口径（扣除 Kiro 系统提示、下游计费倍率，修改栏保存），
+// 下面是号池里各模型家族的价格，可手动设价或恢复官方价。价格只用来估算用量的费用，不扣费。
 const router = useRouter()
 const view = ref<PricesView | null>(null)
 const loadError = ref('')
@@ -31,13 +37,61 @@ const vendorLabel = (v: string) => vendorLabels[v] ?? v
 
 async function load() {
   try {
-    view.value = await api.get<PricesView>('/api/admin/prices')
+    const [prices, metering] = await Promise.all([
+      api.get<PricesView>('/api/admin/prices'),
+      api.get<MeteringView>('/api/admin/settings/metering'),
+    ])
+    view.value = prices
+    applyMetering(metering)
     loadError.value = ''
   } catch (e) {
     loadError.value = errorMessage(e)
   }
 }
 onMounted(load)
+
+// 用量口径：表单里倍率为 NaN 表示没设（输入框留空），存成 0。
+interface MeteringForm {
+  deduct: boolean
+  rate: number
+}
+const metering = ref<MeteringView | null>(null)
+const form = ref<MeteringForm | null>(null)
+const saved = ref('')
+const saving = ref(false)
+const dirty = computed(() => !!form.value && JSON.stringify(form.value) !== saved.value)
+const problem = computed(() => {
+  const r = form.value?.rate
+  if (r == null || Number.isNaN(r)) return ''
+  return r >= 0 && r <= 100 ? '' : '下游倍率应在 0～100，留空表示不设'
+})
+function applyMetering(v: MeteringView) {
+  metering.value = v
+  const r = v.settings.downstream_rate
+  form.value = { deduct: v.settings.deduct_system_prompt, rate: r > 0 ? r : NaN }
+  saved.value = JSON.stringify(form.value)
+  setDownstreamRate(r)
+}
+async function saveMetering() {
+  const f = form.value
+  if (!f || problem.value) return
+  saving.value = true
+  try {
+    applyMetering(
+      await api.put<MeteringView>('/api/admin/settings/metering', {
+        deduct_system_prompt: f.deduct,
+        downstream_rate: Number.isNaN(f.rate) ? 0 : f.rate,
+      }),
+    )
+  } catch (e) {
+    toastError('保存用量口径失败', e)
+  } finally {
+    saving.value = false
+  }
+}
+function discardMetering() {
+  form.value = JSON.parse(saved.value, (_, v) => (v === null ? NaN : v))
+}
 
 const sources = computed<PriceSourceStatus[]>(() => view.value?.status.sources ?? [])
 
@@ -121,29 +175,58 @@ function sourceText(row: PriceRow): string {
   <div class="space-y-6">
     <LoadError v-if="loadError" :message="loadError" />
 
-    <SettingCard title="官方价格" description="按官方 API 价格估算费用，只显示，不扣费" raw content-class="space-y-2 text-sm">
-      <template #info>
-        <p>每天从 Anthropic 的官方价格页同步一次。失败或疑似改版时保留原来的价格。其他厂商的模型（GPT、Grok 等）没有官方价可同步，在下面手动设价。</p>
-      </template>
-      <template #actions>
-        <Button variant="outline" size="sm" :disabled="syncing || !view" @click="sync">
-          <RefreshCw :class="syncing && 'animate-spin'" />立即同步
-        </Button>
-      </template>
-      <div v-for="s in sources" :key="s.vendor" class="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <DotBadge :tone="s.ok ? 'success' : 'danger'">{{ s.ok ? '正常' : '失败' }}</DotBadge>
-        <a :href="s.url" target="_blank" rel="noopener noreferrer" class="underline-offset-4 hover:underline">{{ vendorLabel(s.vendor) }}</a>
-        <span class="text-muted-foreground">
-          <template v-if="s.ok">读出 {{ s.prices }} 个价格</template>
-          <template v-else>{{ s.error }}</template>
-        </span>
-        <span class="text-muted-foreground">{{ s.success_at ? `${fmtAgo(s.success_at)}同步成功` : '还没有成功过' }}</span>
-      </div>
-      <p v-if="view && !sources.length" class="text-muted-foreground">
-        还没有同步过{{ view.auto_sync ? '，服务启动后会自动同步' : '' }}。
-      </p>
-      <p v-if="view && !view.auto_sync" class="text-xs text-muted-foreground">自动同步已关闭（KIRO2API_PRICE_SYNC=off），需要时点"立即同步"。</p>
-    </SettingCard>
+    <SettingGrid>
+      <SettingCard title="官方价格" description="按官方 API 价格估算费用，只显示，不扣费" raw content-class="space-y-2 text-sm">
+        <template #info>
+          <p>每天从 Anthropic 的官方价格页同步一次。失败或疑似改版时保留原来的价格。其他厂商的模型（GPT、Grok 等）没有官方价可同步，在下面手动设价。</p>
+        </template>
+        <template #actions>
+          <Button variant="outline" size="sm" :disabled="syncing || !view" @click="sync">
+            <RefreshCw :class="syncing && 'animate-spin'" />立即同步
+          </Button>
+        </template>
+        <div v-for="s in sources" :key="s.vendor" class="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <DotBadge :tone="s.ok ? 'success' : 'danger'">{{ s.ok ? '正常' : '失败' }}</DotBadge>
+          <a :href="s.url" target="_blank" rel="noopener noreferrer" class="underline-offset-4 hover:underline">{{ vendorLabel(s.vendor) }}</a>
+          <span class="text-muted-foreground">
+            <template v-if="s.ok">读出 {{ s.prices }} 个价格</template>
+            <template v-else>{{ s.error }}</template>
+          </span>
+          <span class="text-muted-foreground">{{ s.success_at ? `${fmtAgo(s.success_at)}同步成功` : '还没有成功过' }}</span>
+        </div>
+        <p v-if="view && !sources.length" class="text-muted-foreground">
+          还没有同步过{{ view.auto_sync ? '，服务启动后会自动同步' : '' }}。
+        </p>
+        <p v-if="view && !view.auto_sync" class="text-xs text-muted-foreground">自动同步已关闭（KIRO2API_PRICE_SYNC=off），需要时点"立即同步"。</p>
+      </SettingCard>
+
+      <SettingCard v-if="form" title="用量口径" description="记进用量、报给下游的 token 和管理端显示的计费">
+        <template #info>
+          <p>Kiro 在每个请求里自带系统提示（新模型约 1.9K token，4.5 代约 4.1K）。Claude 模型上游只报上下文占用百分比，按它折算的输入含这部分；扣除后记进用量和报给下游的输入和官方 API 一致。</p>
+          <p>每个模型第一次用到时，用号池里的账号发一条极短的请求测出系统提示的大小，之后每天重测。测量请求记进用量，密钥显示为"系统提示测量"。</p>
+          <p>下游计费 = 官方价费用 × 倍率，只在管理端显示，不扣费；按当前倍率算，改倍率后历史记录也按新倍率显示。</p>
+        </template>
+        <SettingRow label="扣除 Kiro 系统提示" description="输入 token 不含 Kiro 自带的系统提示" input-id="mt-deduct">
+          <Switch id="mt-deduct" v-model="form.deduct" />
+        </SettingRow>
+        <div v-if="form.deduct" class="py-4 text-xs first:pt-0 last:pb-0">
+          <template v-if="metering?.overheads.length">
+            <div class="mb-1.5 text-muted-foreground">已测出的系统提示（token）</div>
+            <dl class="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-x-4 gap-y-1 tabular-nums">
+              <template v-for="o in metering.overheads" :key="o.model">
+                <dt class="truncate">{{ o.model }}</dt>
+                <dd class="text-right">{{ fmtNum(o.tokens) }}</dd>
+                <dd class="text-right text-muted-foreground">{{ fmtAgo(o.measured_at) }}</dd>
+              </template>
+            </dl>
+          </template>
+          <p v-else class="text-muted-foreground">还没测过，模型第一次用到时自动测量</p>
+        </div>
+        <SettingRow label="下游倍率" description="另显示下游计费 = 官方价费用 × 倍率，留空不显示" input-id="mt-rate">
+          <UnitInput id="mt-rate" v-model="form.rate" unit="倍" :min="0" :max="100" :step="0.01" label="下游倍率" />
+        </SettingRow>
+      </SettingCard>
+    </SettingGrid>
 
     <SettingCard title="模型价格" description="单价为美元每百万 token" raw content-class="px-0">
       <template #info>
@@ -236,5 +319,6 @@ function sourceText(row: PriceRow): string {
     </SettingCard>
 
     <PriceDialog v-model:open="dialogOpen" :row="editing" @saved="(v) => (view = v)" />
+    <UnsavedBar :dirty="dirty" :saving="saving" :problem="problem" @save="saveMetering" @discard="discardMetering" />
   </div>
 </template>
