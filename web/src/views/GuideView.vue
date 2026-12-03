@@ -22,7 +22,7 @@ watch(base, (v) => saveBase(v))
 const cleanBase = computed(() => base.value.trim().replace(/\/+$/, '') || defaultBase())
 
 const models = ref<string[]>([])
-const model = ref('gemini-3-flash')
+const model = ref('claude-sonnet-5.5')
 onMounted(async () => {
   try {
     const res = await api.get<{ models: string[]; families: string[] }>('/api/admin/models')

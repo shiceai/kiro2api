@@ -51,9 +51,21 @@ export function buildClients(base: string, key: string, model: string): GuideCli
         { label: 'PowerShell', code: `$env:ANTHROPIC_BASE_URL = "${base}"\n$env:ANTHROPIC_AUTH_TOKEN = "${k}"\nclaude` },
       ],
       notes: [
-        `Claude Code 发来的官方模型名按"设置 → 模型 → 模型别名"映射到号池里的模型；要用别的模型：claude --model ${model}`,
-        '上游会拦截 Claude Code 的系统提示，网关默认把它降为用户消息（"客户端兼容"），不用另外设置。',
+        `Claude Code 发来的模型名（如 claude-sonnet-5-5）会自动对应号池里的模型，不用加别名；要用别的模型：claude --model ${model}`,
+        'Key 要放在 ANTHROPIC_AUTH_TOKEN：放在 ANTHROPIC_API_KEY 时，没登录过的 Claude Code 会提示 Not logged in。',
       ],
+    },
+    {
+      id: 'anthropic',
+      label: 'Anthropic SDK',
+      intro: 'base_url 填接口地址（不带 /v1），api_key 填你的 Key。',
+      snippets: [
+        {
+          label: 'Python',
+          code: `from anthropic import Anthropic\n\nclient = Anthropic(base_url="${base}", api_key="${k}")\nresp = client.messages.create(\n    model="${model}",\n    max_tokens=1024,\n    messages=[{"role": "user", "content": "你好"}],\n)\nprint(resp.content[0].text)`,
+        },
+      ],
+      notes: ['要思考时传 thinking 参数；思考块带签名，多轮对话时原样带回。'],
     },
     {
       id: 'codex',
@@ -103,32 +115,24 @@ export function buildClients(base: string, key: string, model: string): GuideCli
       label: 'Cherry Studio',
       intro: '在"设置 → 模型服务"里添加一个提供商。',
       steps: [
-        '提供商类型选 OpenAI（也可以选 Gemini 或 Anthropic）。',
-        `API 地址填 ${base}（OpenAI 类型会自动补 /v1）。`,
+        '提供商类型选 Anthropic。',
+        `API 地址填 ${base}。`,
         'API 密钥填你的 Key，点"管理"拉取模型列表，勾选要用的模型。',
       ],
       snippets: [
         { label: 'API 地址', code: base },
         { label: 'API 密钥', code: k },
       ],
-      notes: ['思考内容放在 reasoning_content 字段，Cherry Studio 会显示。'],
+      notes: [],
     },
     {
       id: 'curl',
       label: 'curl',
-      intro: '三种接口各一个例子，用来确认 Key 和模型能用。',
+      intro: '发一条消息，确认 Key 和模型能用。',
       snippets: [
-        {
-          label: 'Gemini',
-          code: `curl ${base}/v1beta/models/${model}:generateContent \\\n  -H "x-goog-api-key: ${k}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"contents":[{"role":"user","parts":[{"text":"你好"}]}]}'`,
-        },
         {
           label: 'Anthropic',
           code: `curl ${base}/v1/messages \\\n  -H "x-api-key: ${k}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${model}","max_tokens":1024,"messages":[{"role":"user","content":"你好"}]}'`,
-        },
-        {
-          label: 'OpenAI',
-          code: `curl ${base}/v1/chat/completions \\\n  -H "Authorization: Bearer ${k}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${model}","messages":[{"role":"user","content":"你好"}]}'`,
         },
       ],
       notes: [],
