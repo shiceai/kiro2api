@@ -123,7 +123,76 @@ func TestMidStreamErrorFrame(t *testing.T) {
 	}
 }
 
-// 流式中途出错时给客户端的错误事件：空闲断开 504，错误帧按分类改写，正常结束和其它错误不发。
+// 上游在流式中途断开连接：之前的内容照常给客户端，读响应体得到连接错误，改写成 502 错误事件；
+// 用量记成失败（502、transport），账号不冷却。
+func TestMidStreamUpstreamDrop(t *testing.T) {
+	e := newEnv(t, "a")
+	e.up.Script("a", mockupstream.DropMidStream)
+	resp, err := e.relay.Generate(logx.WithRequestID(context.Background(), "r-drop"), Request{Messages: messages("m1"), Stream: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := io.ReadAll(resp.Body)
+	resp.Close()
+	if !strings.Contains(string(got), "from a (") {
+		t.Fatalf("断开之前的内容应照常输出：%q", got)
+	}
+	if re := StreamFailure(err); re == nil || re.Status != http.StatusBadGateway || re.Code != "UNAVAILABLE" {
+		t.Fatalf("上游断开应改写成 502 错误事件，实际 %v → %+v", err, re)
+	}
+	if cds := e.relay.Cooldowns()[e.ids["a"]]; len(cds) != 0 {
+		t.Fatalf("连接断开不冷却账号：%+v", cds)
+	}
+
+	rec, d := e.usageByRequest("r-drop")
+	if rec.StatusCode != http.StatusBadGateway || d.Error == nil || d.Error.Kind != KindTransport ||
+		!strings.Contains(d.Error.Message, "mid-stream") || len(d.Attempts) != 1 || d.Attempts[0].Result != KindTransport {
+		t.Fatalf("用量应记成 502 失败：status %d detail %+v", rec.StatusCode, d)
+	}
+}
+
+// 客户端在输出中途断开：请求的 ctx 取消后读上游失败，或者转发失败、没读完就关闭，用量都记成客户端取消（499），
+// 不记成成功；Kiro 这时不报用量，token 和 credit 为空。
+func TestMidStreamClientLeft(t *testing.T) {
+	e := newEnv(t, "a")
+	e.up.Script("a", mockupstream.StallStream, mockupstream.StallStream)
+
+	ctx, cancel := context.WithCancel(logx.WithRequestID(context.Background(), "r-cancel"))
+	defer cancel()
+	resp, err := e.relay.Generate(ctx, Request{Messages: messages("m1"), Stream: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, 64<<10)
+	if n, err := resp.Body.Read(buf); err != nil || !strings.Contains(string(buf[:n]), "from a (") {
+		t.Fatalf("应先收到第一段内容：%q %v", buf[:n], err)
+	}
+	cancel()
+	_, err = io.ReadAll(resp.Body)
+	resp.Close()
+	if err == nil || StreamFailure(err) != nil {
+		t.Fatalf("客户端断开后读取应失败且不发错误事件：%v", err)
+	}
+
+	resp, err = e.relay.Generate(logx.WithRequestID(context.Background(), "r-left"), Request{Messages: messages("m1"), Stream: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := resp.Body.Read(buf); err != nil {
+		t.Fatal(err)
+	}
+	resp.Close()
+
+	for _, id := range []string{"r-cancel", "r-left"} {
+		rec, d := e.usageByRequest(id)
+		if rec.StatusCode != StatusClientClosed || rec.Credits != nil || rec.OutputTokens != 0 || d.Error == nil || d.Error.Kind != KindCanceled ||
+			!strings.Contains(d.Error.Message, "输出中途断开") || len(d.Attempts) != 1 || d.Attempts[0].Result != KindCanceled {
+			t.Fatalf("%s：用量应记成客户端取消：status %d detail %+v", id, rec.StatusCode, d)
+		}
+	}
+}
+
+// 流式中途出错时给客户端的错误事件：空闲断开 504，错误帧按分类改写，上游连接断开 502；正常结束和客户端断开不发。
 func TestStreamFailure(t *testing.T) {
 	cases := []struct {
 		err    error
@@ -133,6 +202,7 @@ func TestStreamFailure(t *testing.T) {
 		{&kiro.StreamError{UpstreamError: kiro.UpstreamError{Status: 429, Kind: kiro.KindRateLimit}}, http.StatusTooManyRequests},
 		{&kiro.StreamError{UpstreamError: kiro.UpstreamError{Status: 500, Kind: kiro.KindServerError, Message: "internal detail"}}, http.StatusServiceUnavailable},
 		{&kiro.StreamError{UpstreamError: kiro.UpstreamError{Status: 400, Kind: kiro.KindClientError, Message: "bad part"}}, http.StatusBadRequest},
+		{io.ErrUnexpectedEOF, http.StatusBadGateway},
 		{io.EOF, 0},
 		{context.Canceled, 0},
 	}

@@ -1,8 +1,10 @@
 package relay
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"time"
 
@@ -70,16 +72,19 @@ func upstreamCause(e kiro.UpstreamError) error {
 }
 
 // StreamFailure 把读流式响应体时遇到的错误换成发给客户端的错误事件：状态码已经发出去了，只能在流里补一个错误事件，
-// 客户端据此知道回复不完整，而不是把截断的内容当成正常结束。正常结束和其它错误（如客户端断开）返回 nil。
+// 客户端据此知道回复不完整，而不是把截断的内容当成正常结束。正常结束和客户端断开（请求取消）返回 nil，
+// 其它读取错误是上游连接中途断开，返回 502。
 func StreamFailure(err error) *Error {
 	var se *kiro.StreamError
 	switch {
+	case err == nil, errors.Is(err, io.EOF), errors.Is(err, context.Canceled):
+		return nil
 	case errors.Is(err, ErrStreamIdle):
 		return &Error{Status: http.StatusGatewayTimeout, Code: "DEADLINE_EXCEEDED", Message: "upstream stream idle timeout", Err: err}
 	case errors.As(err, &se):
 		return errMidStream(se.UpstreamError)
 	}
-	return nil
+	return &Error{Status: http.StatusBadGateway, Code: "UNAVAILABLE", Message: "upstream connection lost mid-stream", Err: err}
 }
 
 // errMidStream 是上游在流式中途推来错误帧时给客户端的错误：和非 2xx 一样不转发上游原文；限流类给 429

@@ -52,6 +52,15 @@ func (r *Response) StreamError() *StreamError {
 	return r.stream.asm.err
 }
 
+// StreamReadError 返回流式响应读上游时遇到的错误（连接断开、请求被取消等），正常结束、上游推来错误帧（见 StreamError）、
+// 还没读到错误或非流式时为 nil。要在读取结束后、和读取同一个协程里调用。
+func (r *Response) StreamReadError() error {
+	if r.stream == nil || r.stream.asm.err != nil || errors.Is(r.stream.err, io.EOF) {
+		return nil
+	}
+	return r.stream.err
+}
+
 // StreamUsage 在流式响应正常读完后返回用量；非流式、没读完或出错时为 nil。
 func (r *Response) StreamUsage() *Usage {
 	if r.stream == nil {

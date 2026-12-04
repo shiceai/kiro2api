@@ -34,6 +34,7 @@ const (
 	DropBeforeFrame  = 2004 // 回 200 响应头后、第一帧之前断开
 	StallBeforeFrame = 2005 // 回 200 响应头后不发数据，直到请求被取消
 	WithTokenUsage   = 2006 // 正常回复，并在 metadataEvent 里带 tokenUsage（含缓存读写）
+	DropMidStream    = 2007 // 回一个正文事件后断开连接
 )
 
 // DefaultModels 是没单独设置时每个账号的模型目录。
@@ -242,6 +243,13 @@ func (u *Upstream) generate(w http.ResponseWriter, r *http.Request) {
 		}
 		_, _ = w.Write(kiro.EncodeException("ThrottlingException",
 			[]byte(`{"message":"Too many requests, please wait before trying again.","reason":"USER_REQUEST_RATE_EXCEEDED"}`)))
+	case DropMidStream:
+		w.Header().Set("Content-Type", "application/vnd.amazon.eventstream")
+		writeEvents(w, event("assistantResponseEvent", map[string]any{"content": text}))
+		w.(http.Flusher).Flush()
+		if conn, _, err := w.(http.Hijacker).Hijack(); err == nil {
+			conn.Close()
+		}
 	case DropBeforeFrame, StallBeforeFrame:
 		w.Header().Set("Content-Type", "application/vnd.amazon.eventstream")
 		w.WriteHeader(http.StatusOK)

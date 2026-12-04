@@ -306,6 +306,61 @@ func TestStreamIdleSendsErrorEvent(t *testing.T) {
 	}
 }
 
+// 流式中途上游断开连接：客户端在已收到的内容后面收到 502 的 error 事件，不再把截断的回复当成正常结束。
+func TestStreamUpstreamDropSendsErrorEvent(t *testing.T) {
+	svc, _ := newTestServiceWith(t, streamUpstream(func(w http.ResponseWriter, _ *http.Request) {
+		if conn, _, err := w.(http.Hijacker).Hijack(); err == nil {
+			conn.Close()
+		}
+	}))
+	srv := httptest.NewServer(svc.Router())
+	defer srv.Close()
+	auth := importAndKey(t, srv)
+
+	resp := doReq(t, srv, http.MethodPost, "/v1/messages", auth, strings.Replace(messagesBody("hi"), `"max_tokens"`, `"stream":true,"max_tokens"`, 1))
+	body := readBody(resp)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, "partial") || !strings.Contains(body, "event: error") ||
+		!strings.Contains(body, "api_error") || !strings.Contains(body, "upstream connection lost mid-stream") || !strings.HasSuffix(body, "\n\n") {
+		t.Fatalf("stream: %d %q", resp.StatusCode, body)
+	}
+}
+
+// 客户端在输出中途断开：上游请求随之取消，用量记成客户端取消（499），不记成成功。
+func TestStreamClientLeftRecordsCanceled(t *testing.T) {
+	svc, st := newTestServiceWith(t, streamUpstream(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
+	srv := httptest.NewServer(svc.Router())
+	defer srv.Close()
+	auth := importAndKey(t, srv)
+
+	resp := doReq(t, srv, http.MethodPost, "/v1/messages", auth, strings.Replace(messagesBody("hi"), `"max_tokens"`, `"stream":true,"max_tokens"`, 1))
+	var got []byte
+	buf := make([]byte, 4096)
+	for !strings.Contains(string(got), "partial") {
+		n, err := resp.Body.Read(buf)
+		got = append(got, buf[:n]...)
+		if err != nil {
+			t.Fatalf("断开前应收到第一段内容：%q %v", got, err)
+		}
+	}
+	resp.Body.Close()
+
+	for i := 0; ; i++ {
+		recs, _ := st.RecentUsage(context.Background(), 10)
+		if len(recs) > 0 && recs[0].APIKeyID > 0 {
+			r := recs[0]
+			if r.StatusCode != relay.StatusClientClosed || r.Credits != nil || !strings.Contains(string(r.Detail), `"kind":"canceled"`) ||
+				!strings.Contains(string(r.Detail), "输出中途断开") {
+				t.Fatalf("客户端中途断开应记成取消：%+v %s", r, r.Detail)
+			}
+			return
+		}
+		if i == 100 {
+			t.Fatal("没等到用量记录")
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+}
+
 // 流式中途上游推来异常帧：客户端在已收到的内容后面收到改写过的 error 事件，不带上游原文。
 func TestStreamErrorFrameSendsErrorEvent(t *testing.T) {
 	svc, _ := newTestServiceWith(t, streamUpstream(func(w http.ResponseWriter, _ *http.Request) {
