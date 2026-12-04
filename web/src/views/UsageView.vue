@@ -68,8 +68,8 @@ const columnDefs: ColumnDef[] = [
   { key: 'client', label: '客户端', defaultVisible: false },
 ]
 const rightAligned = new Set(['token', 'cost', 'credit', 'latency', 'rate'])
-// 状态、推理强度是窄徽章，表头比内容宽，居中。
-const centered = new Set(['status', 'reasoning'])
+// 状态、推理强度是窄徽章，接口只有几种短名称，同账号页的短值列居中。
+const centered = new Set(['status', 'protocol', 'reasoning'])
 // v3：调整默认列顺序、IP 和客户端默认隐藏，换键让已保存的设置按新默认重置一次。
 const prefsKey = 'kiro2api_usage_columns_v3'
 const columnPrefs = useColumnPrefs(prefsKey, columnDefs)
@@ -442,7 +442,8 @@ const protocolLabel = (p: string) => protocolLabels[p] ?? 'Gemini'
                   <Badge v-if="r.stream" variant="outline" class="text-muted-foreground">流</Badge>
                 </span>
 
-                <span v-else-if="key === 'protocol'" class="text-muted-foreground">{{ protocolLabel(r.protocol) }}</span>
+                <!-- 不换行：模型列吃掉多余宽度时 OpenAI Responses 会被挤成两行 -->
+                <span v-else-if="key === 'protocol'" class="whitespace-nowrap text-muted-foreground">{{ protocolLabel(r.protocol) }}</span>
 
                 <template v-else-if="key === 'reasoning'">
                   <Badge v-if="r.reasoning" variant="outline" :class="reasoningClass(r.reasoning)">{{ reasoningText(r.reasoning) }}</Badge>
