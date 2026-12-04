@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"sync/atomic"
 	"time"
 )
@@ -59,8 +60,24 @@ func (r *Response) StreamUsage() *Usage {
 	return r.stream.usage
 }
 
+// NotSentError 表示请求没发到上游就失败了：连不上代理或上游、TLS 握手失败或超时、发送中途断开。上游没收到完整的请求，
+// 不会生成也不会扣 credit，重发是安全的。Error 和原错误相同，errors.As 能取到里面的原错误（如 ProxyError）。
+type NotSentError struct {
+	Err error
+}
+
+func (e *NotSentError) Error() string { return e.Err.Error() }
+func (e *NotSentError) Unwrap() error { return e.Err }
+
+// IsNotSent 报告错误是不是请求没发到上游就失败了（见 NotSentError）。
+func IsNotSent(err error) bool {
+	var ne *NotSentError
+	return errors.As(err, &ne)
+}
+
 // Generate 向 Kiro 发送生成请求（上游总是返回 event-stream），按 stream 转成流式或非流式的 Messages 响应。
-// proxy 是账号绑定的代理（空为直连）。拿到上游响应（含非 2xx）就返回，交给调用方分类；连不上时返回 error。
+// proxy 是账号绑定的代理（空为直连）。拿到上游响应（含非 2xx）就返回，交给调用方分类；连不上时返回 error，
+// 请求没完整发出去时包成 NotSentError。
 func (c *Client) Generate(ctx context.Context, proxy string, cred Credential, req *Request, stream bool) (*Response, error) {
 	rt, err := c.route(proxy)
 	if err != nil {
@@ -70,6 +87,15 @@ func (c *Client) Generate(ctx context.Context, proxy string, cred Credential, re
 	if err != nil {
 		return nil, err
 	}
+	// 请求整个写完（HTTP/1 写完请求体、HTTP/2 发出结束标记）才算发到了上游；之前失败的（包括写到一半）上游不会处理。
+	var sent atomic.Bool
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		WroteRequest: func(info httptrace.WroteRequestInfo) {
+			if info.Err == nil {
+				sent.Store(true)
+			}
+		},
+	})
 	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.runtimeURL(cred.region())+"/", bytes.NewReader(body))
 	if err != nil {
 		return nil, err
@@ -77,6 +103,9 @@ func (c *Client) Generate(ctx context.Context, proxy string, cred Credential, re
 	c.setDataHeaders(hreq.Header, cred)
 	resp, err := rt.data.Do(hreq)
 	if err != nil {
+		if !sent.Load() {
+			return nil, &NotSentError{Err: err}
+		}
 		return nil, err
 	}
 	out := &Response{Status: resp.StatusCode, Proto: resp.Proto, Header: resp.Header, Body: resp.Body, HeaderAt: time.Now()}

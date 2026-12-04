@@ -404,7 +404,7 @@ func (r *Relay) build(ctx context.Context, req *Request, start time.Time) *Error
 //
 // 非 2xx 按 decide 分类：限流、5xx、容量不足冷却后换号重试，最多 Policy.MaxAttempts 次；
 // 403 和请求本身的错误（4xx）不换号，改写后返回；Key 失效、账号停用的账号会被停用。连接失败也换号，
-// 连不上代理时这个账号还能再选中一次（见 proxyRetryDelay）。
+// 请求没发到上游（连不上代理或上游、TLS 握手失败）时这个账号还能再选中一次（见 unsentRetryDelay）。
 // 流式先读到第一个事件才返回（见 firstFrame），第一个事件之前的错误也按上面的规则换号。
 // 请求的模型按各账号目录找（先规范化），没有账号的目录里有时先刷新目录，仍不行返回 404。
 func (r *Relay) Generate(ctx context.Context, req Request) (*Response, error) {
@@ -444,8 +444,8 @@ func (r *Relay) Generate(ctx context.Context, req Request) (*Response, error) {
 	// lastUpstream 是最近一次换号重试前的上游失败，最终失败时据此补记一条用量。
 	var lastUpstream *call
 	var lastErr kiro.UpstreamError
-	// proxyFailed 记这次请求里连不上过代理的账号：第一次不暂停、仍可选中，再连不上才暂停（见 proxyRetryDelay）。
-	proxyFailed := map[int64]bool{}
+	// unsent 记这次请求里没把请求发到上游过的账号：第一次不暂停、仍可选中，再失败才暂停或换号（见 unsentRetryDelay）。
+	unsent := map[int64]bool{}
 	fail := func(err *Error) (*Response, error) {
 		if lastUpstream != nil {
 			r.recordFailure(ctx, req, tr, lastUpstream, lastErr)
@@ -508,13 +508,18 @@ func (r *Relay) Generate(ctx context.Context, req Request) (*Response, error) {
 			id := lease.Account.ID
 			r.pool.NoteFailure(id)
 			last = &failure{err: err}
-			if kiro.IsProxyError(err) && !proxyFailed[id] {
-				// 代理偶发连不上：请求没到上游，不暂停账号，稍等再选一次，这个账号仍可选中。
-				proxyFailed[id] = true
+			if kiro.IsNotSent(err) && !unsent[id] {
+				// 请求没发到上游（代理或上游偶发连不上、TLS 握手超时）：上游没收到，不扣 credit。不暂停账号，稍等再选一次，
+				// 这个账号仍可选中（号池只有一个账号时也能重试）。
+				unsent[id] = true
 				delete(tried, id)
-				delayNext = proxyRetryDelay
-				log.WarnContext(ctx, "账号的代理连不上，稍后重试", "delay", proxyRetryDelay, "err", err)
-				tr.add(try, lease, attemptStart, 0, KindProxy, err.Error(), 0)
+				delayNext = unsentRetryDelay
+				kind := KindTransport
+				if kiro.IsProxyError(err) {
+					kind = KindProxy
+				}
+				log.WarnContext(ctx, "请求没发到上游，稍后重试", "kind", kind, "delay", unsentRetryDelay, "err", err)
+				tr.add(try, lease, attemptStart, 0, kind, err.Error(), 0)
 				continue
 			}
 			kind := r.transportFailure(ctx, id, err)
@@ -767,7 +772,8 @@ func (r *Relay) noteNoAccount(model string, groups []int64, err error, readyAt t
 }
 
 // transportFailure 处理没拿到上游响应的失败，返回尝试记录里的分类：代理连不上时暂停这个账号一会儿
-// （换号也许能走别的代理），记 KindProxy；其余记 KindTransport。生成请求里账号第一次连不上代理不走这里（见 proxyRetryDelay）。
+// （换号也许能走别的代理），记 KindProxy；其余记 KindTransport。生成请求里账号第一次没把请求发到上游时不走这里
+// （见 unsentRetryDelay）。
 func (r *Relay) transportFailure(ctx context.Context, accountID int64, err error) string {
 	if !kiro.IsProxyError(err) {
 		return KindTransport

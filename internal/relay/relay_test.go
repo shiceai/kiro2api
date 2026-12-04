@@ -29,6 +29,7 @@ type env struct {
 	t     *testing.T
 	relay *Relay
 	up    *mockupstream.Upstream
+	base  string // 模拟上游的地址
 	store *store.Store
 	enc   *cryptox.Cipher
 	ids   map[string]int64 // API Key → 账号 ID
@@ -51,7 +52,7 @@ func newEnv(t *testing.T, accounts ...string) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := &env{t: t, up: up, store: st, enc: enc, ids: map[string]int64{}}
+	e := &env{t: t, up: up, base: srv.URL, store: st, enc: enc, ids: map[string]int64{}}
 	for _, key := range accounts {
 		a := &store.Account{Email: key + "@example.com", APIKey: key, MachineID: kiro.MachineID(key)}
 		if err := st.CreateAccount(context.Background(), enc, a); err != nil {

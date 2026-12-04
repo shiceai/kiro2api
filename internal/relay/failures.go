@@ -92,11 +92,12 @@ func FailureKinds(sources ...string) []string {
 	return out
 }
 
-// 代理连不上多半是偶发的（代理拒绝连接、握手被重置、连接超时）：同一请求里账号第一次连不上时不暂停，等 proxyRetryDelay
-// 再选一次，这个账号仍可选中；再连不上才暂停 proxyPause。暂停让代理恢复后很快能重新用上，也不至于每个请求都先撞一次。
+// 请求没发到上游就失败（代理拒绝连接、握手被重置、连接超时，或经代理、直连到上游的 TLS 握手超时）多半是偶发的，上游
+// 也没收到请求、不会扣 credit：同一请求里账号第一次这样失败时不暂停，等 unsentRetryDelay 再选一次，这个账号仍可选中；
+// 再失败时，代理故障暂停这个账号 proxyPause，其余换号。暂停让代理恢复后很快能重新用上，也不至于每个请求都先撞一次。
 const (
-	proxyRetryDelay = time.Second
-	proxyPause      = time.Minute
+	unsentRetryDelay = time.Second
+	proxyPause       = time.Minute
 )
 
 // StatusClientClosed 是客户端取消请求时记的状态码（nginx 的约定），客户端实际上收不到它。
