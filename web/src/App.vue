@@ -98,6 +98,7 @@ const headerClass = computed(() =>
     </SidebarProvider>
     <VersionDialog v-if="!isLogin" />
     <ConfirmDialog />
-    <Toaster :position="mobile ? 'top-center' : 'bottom-right'" :theme="toastTheme" />
+    <!-- 每条提示右上角都有关闭按钮：鼠标停在提示上时计时暂停（sonner 的做法，方便看清、点按钮），想关随时能关 -->
+    <Toaster :position="mobile ? 'top-center' : 'bottom-right'" :theme="toastTheme" close-button close-button-position="top-right" />
   </TooltipProvider>
 </template>

@@ -29,7 +29,8 @@ const delegatedProps = reactiveOmit(props, 'class', 'toastOptions')
       '--normal-text': 'var(--popover-foreground)',
       '--normal-border': 'var(--border)',
       '--border-radius': 'var(--radius)',
-      '--gray2': 'hsl(var(--popover) / 0.9)',
+      // 关闭按钮悬停的底色（主题色是 oklch，不能再套 hsl()）
+      '--gray2': 'var(--accent)',
       '--gray3': 'var(--border)',
       '--gray4': 'var(--border)',
       '--gray5': 'var(--border)',
@@ -62,8 +63,9 @@ const delegatedProps = reactiveOmit(props, 'class', 'toastOptions')
         <Loader2Icon class="size-4 animate-spin" />
       </div>
     </template>
+    <!-- 关闭按钮是 20px 的圆钮，图标 12px 才不顶边 -->
     <template #close-icon>
-      <XIcon class="size-4" />
+      <XIcon class="size-3" />
     </template>
   </Sonner>
 </template>
