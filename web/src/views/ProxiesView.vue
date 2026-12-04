@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { Check, Lock, Minus, Pencil, Plus, Power, PowerOff, Trash2, Users, Wifi } from '@lucide/vue'
+import { Check, Lock, Minus, Pencil, PencilLine, Plus, Power, PowerOff, Trash2, Users, Wifi } from '@lucide/vue'
 import { toast } from 'vue-sonner'
 import { api, isUnauthorized, errorMessage, type Proxy } from '@/api/client'
 import { stickyActionCell, stickyActionHead, useColumnPrefs, type ColumnDef } from '@/lib/columns'
@@ -24,6 +24,7 @@ import { usePaged } from '@/lib/pagination'
 import StatusBadge from '@/components/StatusBadge.vue'
 import ProxyAddDialog from '@/components/proxies/ProxyAddDialog.vue'
 import ProxyEditDialog from '@/components/proxies/ProxyEditDialog.vue'
+import ProxyRenameDialog from '@/components/proxies/ProxyRenameDialog.vue'
 
 // 代理：账号绑定代理后，它的所有请求都经代理出网。这里添加、测试（服务器发起：出口、到代理和到 Kiro 的延迟）、
 // 改名换地址、启停、删除（还有账号绑定的不能删）。停用的代理不参与自动分配，绑定它的账号暂停调度。
@@ -51,6 +52,7 @@ const busy = ref(false)
 const showAdd = ref(false)
 const editing = ref<Proxy | null>(null)
 const showEdit = ref(false)
+const showRename = ref(false)
 // 停用的代理：除勾选框、状态和操作外整体变淡，同账号页。
 const dimmed = (p: Proxy) => (p.status === 'enabled' ? undefined : 'opacity-60')
 
@@ -401,6 +403,9 @@ async function batchDelete() {
       <Button variant="ghost" size="sm" class="max-sm:px-2" :disabled="busy" @click="setStatus(selectedList, false)">
         <PowerOff /><span class="max-sm:sr-only">停用</span>
       </Button>
+      <Button variant="ghost" size="sm" class="max-sm:px-2" :disabled="busy" @click="showRename = true">
+        <PencilLine /><span class="max-sm:sr-only">重命名</span>
+      </Button>
       <Button
         variant="ghost"
         size="sm"
@@ -414,5 +419,6 @@ async function batchDelete() {
 
     <ProxyAddDialog v-model:open="showAdd" @added="onAdded" />
     <ProxyEditDialog v-model:open="showEdit" :proxy="editing" @saved="onSaved" />
+    <ProxyRenameDialog v-model:open="showRename" :proxies="selectedList" @saved="(list) => (proxies = list)" />
   </div>
 </template>

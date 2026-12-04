@@ -50,6 +50,7 @@ func forwardHandler(n *atomic.Int64) http.Handler {
 
 type testProxyView struct {
 	ID            int64  `json:"id"`
+	Name          string `json:"name"`
 	Host          string `json:"host"`
 	Username      string `json:"username"`
 	EgressIP      string `json:"egress_ip"`
@@ -113,6 +114,65 @@ func TestAddProxies(t *testing.T) {
 	}
 	if resp := doReq(t, srv, http.MethodDelete, "/api/admin/proxies/"+id, nil, ""); resp.StatusCode != http.StatusOK {
 		t.Fatalf("delete: %d", resp.StatusCode)
+	}
+}
+
+// 批量重命名：名称去掉首尾空格后写入；空名、超长（按字数算）、有代理不存在时整批不改。
+func TestRenameProxies(t *testing.T) {
+	svc, _ := newTestService(t)
+	srv := httptest.NewServer(svc.Router())
+	defer srv.Close()
+	body, _ := json.Marshal(map[string]string{"text": "10.0.0.1:8080\n10.0.0.2:8080\n10.0.0.3:8080"})
+	readBody(doReq(t, srv, http.MethodPost, "/api/admin/proxies", nil, string(body)))
+	list, _ := listProxies(t, srv)
+	if len(list) != 3 {
+		t.Fatalf("proxies: %d", len(list))
+	}
+	items := func(names ...string) string {
+		var out []map[string]any
+		for i, n := range names {
+			out = append(out, map[string]any{"id": list[i].ID, "name": n})
+		}
+		b, _ := json.Marshal(map[string]any{"items": out})
+		return string(b)
+	}
+	names := func() string {
+		cur, _ := listProxies(t, srv)
+		var out []string
+		for _, p := range cur {
+			out = append(out, p.Name)
+		}
+		return strings.Join(out, ",")
+	}
+
+	resp := doReq(t, srv, http.MethodPost, "/api/admin/proxies/rename", nil, items(" 美国-01 ", "美国-02"))
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("rename: %d %s", resp.StatusCode, readBody(resp))
+	}
+	if got := names(); got != "美国-01,美国-02,10.0.0.3:8080" {
+		t.Fatalf("names: %s", got)
+	}
+
+	long := strings.Repeat("代", proxyNameMax)
+	if resp := doReq(t, srv, http.MethodPost, "/api/admin/proxies/rename", nil, items(long, long, long)); resp.StatusCode != http.StatusOK {
+		t.Fatalf("%d 个汉字应能保存: %d %s", proxyNameMax, resp.StatusCode, readBody(resp))
+	}
+	for _, c := range []struct {
+		name string
+		body string
+		code int
+	}{
+		{"空名", items("A", " "), http.StatusBadRequest},
+		{"超长", items("A", long+"x"), http.StatusBadRequest},
+		{"没有条目", `{"items":[]}`, http.StatusBadRequest},
+		{"代理不存在", `{"items":[{"id":` + strconv.FormatInt(list[0].ID, 10) + `,"name":"A"},{"id":99999,"name":"B"}]}`, http.StatusNotFound},
+	} {
+		if resp := doReq(t, srv, http.MethodPost, "/api/admin/proxies/rename", nil, c.body); resp.StatusCode != c.code {
+			t.Fatalf("%s: %d %s", c.name, resp.StatusCode, readBody(resp))
+		}
+	}
+	if got := names(); got != strings.Join([]string{long, long, long}, ",") {
+		t.Fatalf("失败的请求不应改名: %s", got)
 	}
 }
 

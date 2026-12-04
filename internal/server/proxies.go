@@ -335,6 +335,48 @@ func (s *Service) adminUpdateProxy(w http.ResponseWriter, r *http.Request) {
 	s.writeProxies(w, r)
 }
 
+// adminRenameProxies 批量改代理名称。新名称由管理端算好（相同名称或递增编号），这里只校验；
+// 一个事务里改完，有代理不存在时都不改。
+func (s *Service) adminRenameProxies(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Items []struct {
+			ID   int64  `json:"id"`
+			Name string `json:"name"`
+		} `json:"items"`
+	}
+	if !decodeAdminJSON(w, r, 1<<18, &req) {
+		return
+	}
+	if len(req.Items) == 0 || len(req.Items) > 1000 {
+		adminError(w, http.StatusBadRequest, "每次重命名 1～1000 个代理")
+		return
+	}
+	names := make(map[int64]string, len(req.Items))
+	for _, it := range req.Items {
+		name := strings.TrimSpace(it.Name)
+		switch {
+		case name == "":
+			adminError(w, http.StatusBadRequest, "名称不能为空")
+			return
+		case utf8.RuneCountInString(name) > proxyNameMax:
+			adminError(w, http.StatusBadRequest, fmt.Sprintf("名称最多 %d 个字", proxyNameMax))
+			return
+		}
+		names[it.ID] = name
+	}
+	err := s.store.RenameProxies(r.Context(), names)
+	if errors.Is(err, store.ErrNotFound) {
+		adminError(w, http.StatusNotFound, "代理不存在")
+		return
+	}
+	if err != nil {
+		adminError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	slog.InfoContext(r.Context(), "已批量重命名代理", "proxies", len(names))
+	s.writeProxies(w, r)
+}
+
 // adminDeleteProxy 删除代理；还有账号绑定时拒绝（账号会改成直连），要先改绑。
 func (s *Service) adminDeleteProxy(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r)

@@ -69,6 +69,7 @@ func (s *Service) Router() http.Handler {
 		r.Get("/proxies", s.adminListProxies)
 		r.Post("/proxies", s.adminAddProxies)
 		r.Post("/proxies/check", s.adminCheckProxies)
+		r.Post("/proxies/rename", s.adminRenameProxies)
 		r.Post("/proxies/enable", s.adminSetProxiesStatus(store.StatusEnabled))
 		r.Post("/proxies/disable", s.adminSetProxiesStatus(store.StatusDisabled))
 		r.Put("/proxies/{id}", s.adminUpdateProxy)

@@ -93,6 +93,26 @@ func (s *Store) UpdateProxy(ctx context.Context, enc Encryptor, id int64, name, 
 	return err
 }
 
+// RenameProxies 在一个事务里改若干个代理的名称（键是代理 ID）；有代理不存在时返回 ErrNotFound，都不改。
+func (s *Store) RenameProxies(ctx context.Context, names map[int64]string) error {
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	now := nowMs()
+	for id, name := range names {
+		res, err := tx.ExecContext(ctx, `UPDATE proxies SET name=?, updated_at=? WHERE id=?`, name, now, id)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return ErrNotFound
+		}
+	}
+	return tx.Commit()
+}
+
 // GetProxy 按 ID 读取代理。
 func (s *Store) GetProxy(ctx context.Context, enc Encryptor, id int64) (*Proxy, error) {
 	p, err := scanProxy(enc, s.reader.QueryRowContext(ctx, `SELECT `+proxyCols+` FROM proxies WHERE id=?`, id))

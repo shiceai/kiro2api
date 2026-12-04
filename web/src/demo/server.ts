@@ -1153,6 +1153,12 @@ on('DELETE', '/proxies/(\\d+)', (m) => {
   proxies = proxies.filter((p) => p.id !== id)
   return proxyList()
 })
+on('POST', '/proxies/rename', (_m, _q, b) => {
+  const items = ((b.items as { id: number; name: string }[]) ?? []).map((it) => ({ p: findProxy(it.id), name: String(it.name ?? '').trim() }))
+  if (!items.length || items.some((it) => !it.name)) fail(400, '名称不能为空')
+  for (const it of items) it.p.name = it.name
+  return proxyList()
+})
 on('POST', '/proxies/(enable|disable)', (m, _q, b) => {
   const ids = new Set((b.ids as number[]) ?? [])
   for (const p of proxies) if (ids.has(p.id)) p.status = m[1] === 'enable' ? 'enabled' : 'disabled'
