@@ -321,6 +321,12 @@ function demoCost(entry: PriceEntry, t: { prompt: number; cached: number; write:
   return { nanos, model: entry.model, source: entry.source, input: r.input, cache_read: read, cache_write: write, cache_write_1h: write1h, output: r.output, ...(tier ? { tier: true } : {}) }
 }
 
+// withSearchFee 给联网搜索的费用加上搜索费：官方价每千次 $10（百万分之一美元每千次存），一次正好 1000 万纳美元。
+function withSearchFee<T extends { nanos: number }>(cost: T, search: boolean) {
+  return search ? { ...cost, nanos: cost.nanos + 10_000_000, web_searches: 1, web_search: 10_000_000 } : cost
+}
+const searchQueries = ['vue 3.6 release notes', 'go 1.27 generic methods', 'postgres 18 json_table example', 'kubernetes 1.36 deprecated apis']
+
 let usage: UsageRecord[] = []
 let nextUsageId = 1
 // genUsage 编造近 3 天的用量：白天多、夜里少；大部分一次成功，少数换号后成功、无可用账号、请求错误或上游出错。
@@ -398,9 +404,12 @@ function fakeRecord(at: number): UsageRecord {
     request = demoRequestSummary(client, m)
   }
   const ok = status === 200
+  // Claude Code 的 WebSearch 工具单独发的搜索请求：不经过模型、不扣 credit，token 是本地估算，费用另加每次 $0.01 的搜索费
+  const search = ok && client === 'claude_code' && rand() < 0.08
+  if (search) Object.assign(tokens, { prompt: between(300, 900), cached: 0, write: 0, output: between(600, 1600) })
   const last = attempts.at(-1)
   const price = ok ? priceOf(m.id) : null
-  const cost = price ? demoCost(price, tokens) : undefined
+  const cost = price ? withSearchFee(demoCost(price, tokens), search) : undefined
   // 会话粘性的依据：Claude Code 带会话头（部分是子代理），SDK 部分带 X-Session-Id，其余按首条消息
   const affinitySource = client === 'claude_code' ? (rand() < 0.2 ? 'claude_code_agent' as const : 'claude_code' as const)
     : client === 'sdk' && rand() < 0.4 ? 'header' as const : 'first_message' as const
@@ -413,7 +422,7 @@ function fakeRecord(at: number): UsageRecord {
     protocol: 'anthropic', request_model: client === 'cherry' ? m.id : m.alias,
     resolved_model: m.id, upstream_model: '', reasoning,
     prompt_tokens: ok ? tokens.prompt : 0, output_tokens: ok ? tokens.output : 0,
-    cached_tokens: ok ? tokens.cached : null, cache_write_tokens: ok ? tokens.write : null, thoughts_tokens: null,
+    cached_tokens: ok && !search ? tokens.cached : null, cache_write_tokens: ok && !search ? tokens.write : null, thoughts_tokens: null,
     total_tokens: ok ? tokens.prompt + tokens.output : 0,
     status_code: status, stream, first_token_ms: stream && ok ? firstText : null, latency_ms: ok ? total : between(40, 3000),
     created_at: at, client_ip: ip, user_agent: ua,
@@ -427,10 +436,12 @@ function fakeRecord(at: number): UsageRecord {
       request_body: requestBody,
       affinity: ok ? { result: weighted<'hit' | 'new' | 'diverted' | 'switched'>([['hit', 70], ['new', 22], ['diverted', 5], ['switched', 3]]), source: affinitySource } : undefined,
       cost,
-      ...(ok && isClaude(m) ? { system_tokens: m.system, cache: { simulated: true } } : {}),
+      ...(search
+        ? { web_search: { query: searchQueries[between(0, searchQueries.length - 1)]!, requests: 1, results: 10 } }
+        : ok && isClaude(m) ? { system_tokens: m.system, cache: { simulated: true } } : {}),
     },
     cost_nanos: cost?.nanos ?? null,
-    credits: ok ? demoCredits(m, tokens) : null,
+    credits: ok && !search ? demoCredits(m, tokens) : null,
   }
 }
 // demoRequestSummary 是演示用的失败请求结构摘要（不含文字）。

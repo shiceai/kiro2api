@@ -59,7 +59,13 @@ type Usage struct {
 	CacheWrite1h int64
 	Output       int64 // 回复，不含思考
 	Thoughts     int64 // 思考，按输出价计（官方价格页写明输出价包含思考 token）
+	// WebSearches 是联网搜索次数，按 WebSearchPrice 另算，不参与 Align。
+	WebSearches int64
 }
+
+// WebSearchPrice 是联网搜索的官方价：每千次 10 美元，按百万分之一美元存（和 token 单价的存法相同，只是按千次计）。
+// 一次的费用按十亿分之一美元算正好是这个数。各模型相同，不随价格同步变化。
+const WebSearchPrice = 10_000_000
 
 // Applied 是一次请求实际用的单价，以及是否用了分档价、限时价。
 type Applied struct {

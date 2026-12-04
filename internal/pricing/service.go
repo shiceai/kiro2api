@@ -135,6 +135,7 @@ func (s *Service) Cost(model string, at time.Time, u Usage) *store.UsageCost {
 	return costOf(s.Book(), model, at, u)
 }
 
+// 联网搜索按次另加搜索费（WebSearchPrice），记下次数和单价。
 func costOf(b *Book, model string, at time.Time, u Usage) *store.UsageCost {
 	if u.Prompt+u.Output+u.Thoughts <= 0 {
 		return nil
@@ -145,8 +146,13 @@ func costOf(b *Book, model string, at time.Time, u Usage) *store.UsageCost {
 	}
 	a := e.Price.At(u.Prompt, at)
 	read, write, write1h := a.cacheRates()
-	return &store.UsageCost{Nanos: a.Nanos(u), Model: e.Model, Source: e.Source,
+	c := &store.UsageCost{Nanos: a.Nanos(u), Model: e.Model, Source: e.Source,
 		Input: a.Input, CacheRead: read, CacheWrite: write, CacheWrite1h: write1h, Output: a.Output, Tier: a.Tier, Promo: a.Promo}
+	if u.WebSearches > 0 {
+		c.WebSearches, c.WebSearch = u.WebSearches, WebSearchPrice
+		c.Nanos += u.WebSearches * WebSearchPrice
+	}
+	return c
 }
 
 // Align 按 at 时刻有效的价格调整用量里输入的分配，让费用尽量等于 targetNanos（见 Rates.Align）。
@@ -361,7 +367,7 @@ func (s *Service) backfill(ctx context.Context) (int, error) {
 		for _, r := range rows {
 			after = r.ID
 			c := costOf(book, r.Model, time.UnixMilli(r.CreatedAt), Usage{Prompt: r.Prompt, Cached: r.Cached,
-				CacheWrite: r.CacheWrite, CacheWrite1h: r.CacheWrite1h, Output: r.Output, Thoughts: r.Thoughts})
+				CacheWrite: r.CacheWrite, CacheWrite1h: r.CacheWrite1h, Output: r.Output, Thoughts: r.Thoughts, WebSearches: r.WebSearches})
 			if c != nil {
 				c.Backfilled = true
 				updates = append(updates, store.UsageCostUpdate{ID: r.ID, Cost: c})

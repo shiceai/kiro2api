@@ -98,7 +98,8 @@ claude
   another model: `claude --model claude-opus-5-5`.
 - Thinking follows the official API: unless the client asks, Opus 4.7, Sonnet 5 and later return only the signature, not the
   thinking text (switch to always returning it under Settings → Models); signatures round-trip unchanged.
-- Anthropic's server tools (such as WebSearch) are not supported yet.
+- WebSearch goes through Kiro's search endpoint and uses no credits; usage adds the official $0.01 per search. Other server
+  tools (such as WebFetch) are not supported yet.
 - Cache reads and writes in usage are simulated by the official rules (Kiro does not report them); turn this off under
   Settings → Prices → Usage metering.
 

@@ -89,7 +89,7 @@ claude
 - Key 要放在 `ANTHROPIC_AUTH_TOKEN`：放在 `ANTHROPIC_API_KEY` 时，没登录过的 Claude Code 会提示 Not logged in。
 - Claude Code 发来的模型名（如 `claude-sonnet-5-5`）自动对应到号池里的模型，不用加别名；要用别的模型：`claude --model claude-opus-5-5`。
 - 思考照官方：客户端没要求时，Opus 4.7、Sonnet 5 及以后的模型只回签名，不回思考文字（可在"设置 → 模型"里改成总是回）；签名原样往返。
-- Anthropic 的服务端工具（如 WebSearch）暂不支持。
+- WebSearch 走 Kiro 的搜索接口，不扣 credit，用量按官方价另加每次 $0.01 的搜索费；其它服务端工具（如 WebFetch）暂不支持。
 - 用量里的缓存读写按官方规则模拟（Kiro 不报这两项），可在"设置 → 价格 → 用量口径"里关掉。
 
 ## 升级

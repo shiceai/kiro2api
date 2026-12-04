@@ -158,9 +158,10 @@ func (r *Relay) recordNoResponse(ctx context.Context, req Request, tr *trace, er
 		timings = &store.UsageTimings{CooldownWaitMs: wait}
 	}
 	r.enqueueUsage(r.rejectedRecord(ctx, req, tr.start, accountID, status, store.UsageDetail{
-		Timings:  timings,
-		Attempts: tr.attempts,
-		Error:    &store.UsageError{Kind: kind, Message: msg},
+		Timings:   timings,
+		Attempts:  tr.attempts,
+		Error:     &store.UsageError{Kind: kind, Message: msg},
+		WebSearch: tr.webSearch,
 	}))
 }
 

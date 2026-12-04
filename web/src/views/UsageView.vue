@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { CircleAlert, RefreshCw, X, Database, FileText } from '@lucide/vue'
+import { CircleAlert, RefreshCw, X, Database, FileText, Globe } from '@lucide/vue'
 import { api, errorMessage, type UsageLog } from '@/api/client'
 import { cn, fmtDuration, fmtNum, fmtShortTime, fmtTime, fmtTokens, todayStart } from '@/lib/utils'
 import { fmtCost } from '@/lib/cost'
@@ -379,6 +379,7 @@ const protocolLabel = (p: string) => protocolLabels[p] ?? 'Anthropic'
             <span v-if="r.cache_write_tokens">写入 {{ fmtTokens(r.cache_write_tokens) }}</span>
             <span v-if="r.thoughts_tokens">推理 {{ fmtTokens(r.thoughts_tokens) }}</span>
             <span v-if="r.cost_nanos != null" class="inline-flex items-center gap-1">
+              <Globe v-if="r.detail?.web_search?.requests" class="size-3" aria-label="含联网搜索费" />
               <CircleAlert v-if="alignGap(r)" class="size-3 text-amber-600 dark:text-amber-400" aria-label="没有完全对齐" />{{ fmtCost(r.cost_nanos) }}
             </span>
             <span v-if="r.credits != null">{{ fmtCreditUsage(r.credits) }} credit</span>
@@ -498,8 +499,8 @@ const protocolLabel = (p: string) => protocolLabels[p] ?? 'Anthropic'
                   </HoverCardContent>
                 </HoverCard>
 
-                <!-- 费用：没有 Token 的失败请求不计费，直接显示 —；其余悬停看算式或没算的原因。按 credit 对齐调到极限仍没对齐的，
-                     金额前加琥珀色图标，悬停里有差额和原因 -->
+                <!-- 费用：没有 Token 的失败请求不计费，直接显示 —；其余悬停看算式或没算的原因。含联网搜索费的金额前加地球图标；
+                     按 credit 对齐调到极限仍没对齐的，金额前加琥珀色图标，悬停里有差额和原因 -->
                 <span v-else-if="key === 'cost' && !r.total_tokens" class="text-muted-foreground">—</span>
                 <HoverCard v-else-if="key === 'cost'" :open-delay="150" :close-delay="80">
                   <HoverCardTrigger as-child>
@@ -507,6 +508,7 @@ const protocolLabel = (p: string) => protocolLabels[p] ?? 'Anthropic'
                       tabindex="0"
                       :class="cn('inline-flex cursor-default items-center gap-1 outline-none focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-ring/50', r.cost_nanos == null && 'text-muted-foreground')"
                     >
+                      <Globe v-if="r.detail?.web_search?.requests" class="size-3.5 text-muted-foreground" aria-label="含联网搜索费" />
                       <CircleAlert v-if="alignGap(r)" class="size-3.5 text-amber-600 dark:text-amber-400" aria-label="没有完全对齐" />
                       <span class="border-b border-dashed border-muted-foreground/40">{{ fmtCost(r.cost_nanos) }}</span>
                     </span>

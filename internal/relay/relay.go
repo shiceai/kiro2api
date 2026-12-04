@@ -436,12 +436,16 @@ func (r *Relay) Generate(ctx context.Context, req Request) (*Response, error) {
 	cfg := r.config() // 整个请求（含换号重试）用同一份配置
 	scope := pool.Scope(req.Groups)
 	model := req.built.Model
-	cachePlan := r.planCache(req, model, start)
-	req.align = r.alignFor(req, model)
+	search := req.built.WebSearch != nil
+	var cachePlan *promptcache.Plan
+	if !search { // 联网搜索不经过模型、不扣 credit（见 websearch.go）
+		cachePlan = r.planCache(req, model, start)
+		req.align = r.alignFor(req, model)
+	}
 	p := cfg.policy
 	refreshed := false
 	tried := map[int64]bool{}
-	tr := &trace{start: start}
+	tr := &trace{start: start, webSearch: webSearchDetail(req.built)}
 	// 会话粘性：同一对话优先用绑定的账号。
 	stickyKey, stickySource := "", ""
 	var prefer int64
@@ -549,9 +553,10 @@ func (r *Relay) Generate(ctx context.Context, req Request) (*Response, error) {
 		if up.Status >= 200 && up.Status < 300 {
 			body, err := firstFrame(up, req.Stream)
 			if err == nil {
-				// 流式的首字延迟：从发出请求（选号之后）到收到第一个事件，智能选号用；非流式整段生成完才返回，不计。
+				// 流式的首字延迟：从发出请求（选号之后）到收到第一个事件，智能选号用；非流式整段生成完才返回，不计；
+				// 联网搜索不是模型的首字，也不计。
 				var firstByte time.Duration
-				if req.Stream {
+				if req.Stream && !search {
 					firstByte = time.Since(attemptStart) - acquireDur
 				}
 				r.pool.NoteSuccess(lease.Account.ID, firstByte)
@@ -805,6 +810,9 @@ func (r *Relay) transportFailure(ctx context.Context, accountID int64, err error
 func (r *Relay) callAccount(ctx context.Context, cfg *runtimeConfig, lease *pool.Lease, req Request) (*kiro.Response, []byte, error) {
 	account := lease.Account
 	built := req.built
+	if built.WebSearch != nil {
+		return r.callWebSearch(ctx, account, req)
+	}
 	if m, ok := account.Model(lease.Model); ok && m.MaxInputTokens > 0 {
 		built.SetContextWindow(m.MaxInputTokens)
 	}
@@ -937,7 +945,12 @@ func (r *Relay) recordUsage(resp *Response) {
 			r.noteContextUsage(c.lease.Account, c.lease.Model)
 		}
 	}
-	cost := r.cost(rec, resp.trace.cache)
+	var searches int64
+	if ws := resp.trace.webSearch; ws != nil && usage != nil && usage.WebSearches > 0 {
+		ws.Requests, ws.Results = usage.WebSearches, up.SearchResults
+		searches = ws.Requests
+	}
+	cost := r.cost(rec, resp.trace.cache, searches)
 	if cost != nil {
 		rec.CostNanos = &cost.Nanos
 	}
@@ -988,12 +1001,13 @@ func (r *Relay) recordFailure(ctx context.Context, req Request, tr *trace, c *ca
 	r.enqueueUsage(rec)
 }
 
-// cost 按记录时的价格算费用（实际发给上游的模型）；没有价格服务、没有 token 或没有价格时返回 nil，之后有了价格再补算。
-func (r *Relay) cost(rec *store.UsageRecord, cache *store.UsageCache) *store.UsageCost {
+// cost 按记录时的价格算费用（实际发给上游的模型），searches 是联网搜索次数（另加搜索费）；没有价格服务、没有 token
+// 或没有价格时返回 nil，之后有了价格再补算。
+func (r *Relay) cost(rec *store.UsageRecord, cache *store.UsageCache, searches int64) *store.UsageCost {
 	if r.prices == nil {
 		return nil
 	}
-	u := pricing.Usage{Prompt: rec.PromptTokens, Output: rec.OutputTokens}
+	u := pricing.Usage{Prompt: rec.PromptTokens, Output: rec.OutputTokens, WebSearches: searches}
 	if rec.CachedTokens != nil {
 		u.Cached = *rec.CachedTokens
 	}

@@ -23,9 +23,11 @@ type Response struct {
 	Body   io.ReadCloser
 	// HeaderAt 是收到上游响应头的时间。
 	HeaderAt time.Time
-	// Usage 只在非流式成功时直接可用；流式用量在流读完后由 StreamUsage 提供。
-	Usage  *Usage
-	stream *eventReader
+	// Usage 只在非流式成功时直接可用；流式用量在流读完后由 StreamUsage 提供。联网搜索（见 Client.WebSearch）流式也直接给。
+	Usage *Usage
+	// SearchResults 是联网搜索回给客户端的结果条数，不是搜索时为 0。
+	SearchResults int
+	stream        *eventReader
 }
 
 // FirstTokenAt 返回流式响应第一个内容事件被读到的时间；非流式或还没有内容时为零值。
@@ -96,25 +98,8 @@ func (c *Client) Generate(ctx context.Context, proxy string, cred Credential, re
 	if err != nil {
 		return nil, err
 	}
-	// 请求整个写完（HTTP/1 写完请求体、HTTP/2 发出结束标记）才算发到了上游；之前失败的（包括写到一半）上游不会处理。
-	var sent atomic.Bool
-	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
-		WroteRequest: func(info httptrace.WroteRequestInfo) {
-			if info.Err == nil {
-				sent.Store(true)
-			}
-		},
-	})
-	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.runtimeURL(cred.region())+"/", bytes.NewReader(body))
+	resp, err := sendData(ctx, rt.data, c.runtimeURL(cred.region())+"/", body, func(h http.Header) { c.setDataHeaders(h, cred) })
 	if err != nil {
-		return nil, err
-	}
-	c.setDataHeaders(hreq.Header, cred)
-	resp, err := rt.data.Do(hreq)
-	if err != nil {
-		if !sent.Load() {
-			return nil, &NotSentError{Err: err}
-		}
 		return nil, err
 	}
 	out := &Response{Status: resp.StatusCode, Proto: resp.Proto, Header: resp.Header, Body: resp.Body, HeaderAt: time.Now()}
@@ -156,6 +141,30 @@ func (c *Client) Generate(ctx context.Context, proxy string, cred Credential, re
 	out.Header = resp.Header.Clone()
 	out.Header.Set("Content-Type", "application/json")
 	return out, nil
+}
+
+// sendData 向数据面 POST 一个请求，请求头由 setHeaders 设置。拿到响应（含非 2xx）就返回；连不上时返回 error，
+// 请求没完整发出去时包成 NotSentError：请求整个写完（HTTP/1 写完请求体、HTTP/2 发出结束标记）才算发到了上游，
+// 之前失败的（包括写到一半）上游不会处理。
+func sendData(ctx context.Context, hc *http.Client, url string, body []byte, setHeaders func(http.Header)) (*http.Response, error) {
+	var sent atomic.Bool
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		WroteRequest: func(info httptrace.WroteRequestInfo) {
+			if info.Err == nil {
+				sent.Store(true)
+			}
+		},
+	})
+	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	setHeaders(hreq.Header)
+	resp, err := hc.Do(hreq)
+	if err != nil && !sent.Load() {
+		return nil, &NotSentError{Err: err}
+	}
+	return resp, err
 }
 
 // eventReader 把上游的 event-stream 逐帧转成 Messages 的 SSE 事件。遇到错误帧时先交出已经转好的内容，

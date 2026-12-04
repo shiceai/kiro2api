@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { Check, CircleAlert, Copy, Download } from '@lucide/vue'
-import { api, ApiError, type UsageLog, type UsageRequestSummary } from '@/api/client'
+import { api, ApiError, type UsageDetail, type UsageLog, type UsageRequestSummary } from '@/api/client'
 import { copyText } from '@/lib/clipboard'
 import { toastError } from '@/lib/toast'
 import { fmtBytes, fmtDuration, fmtNum, fmtSpan, fmtTime } from '@/lib/utils'
@@ -78,6 +78,10 @@ function inboundAPI(r: UsageLog): string {
   if (r.protocol === 'openai_responses') return r.stream ? 'OpenAI /v1/responses（流式）' : 'OpenAI /v1/responses'
   return r.stream ? 'Gemini streamGenerateContent' : 'Gemini generateContent'
 }
+// webSearchField 是联网搜索一行：搜索词，搜成功的再跟上结果条数。
+function webSearchField(ws: NonNullable<UsageDetail['web_search']>): Field {
+  return { label: '联网搜索', value: ws.query, muted: ws.requests ? `${ws.results ?? 0} 条结果` : '', wide: true }
+}
 
 const sections = computed(() => {
   const r = record.value
@@ -101,7 +105,7 @@ const sections = computed(() => {
         { label: '实际发出', value: r.resolved_model || '—' },
         { label: '上游返回', value: r.upstream_model || '—' },
         { label: '接口', value: inboundAPI(r) },
-        ...(r.detail?.web_search ? [{ label: '联网搜索', value: r.detail.web_search.query, wide: true }] : []),
+        ...(r.detail?.web_search ? [webSearchField(r.detail.web_search)] : []),
       ] as Field[],
     },
     {

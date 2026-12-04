@@ -133,6 +133,9 @@ type Tool struct {
 	Name        string          `json:"name"`
 	Description string          `json:"description,omitempty"`
 	InputSchema json.RawMessage `json:"input_schema,omitempty"`
+	// AllowedDomains、BlockedDomains 是联网搜索工具限定、排除的网站（见 WebSearch）。
+	AllowedDomains []string `json:"allowed_domains,omitempty"`
+	BlockedDomains []string `json:"blocked_domains,omitempty"`
 	// CacheControl 是这个工具定义上的缓存断点，只给提示缓存的模拟用。
 	CacheControl *CacheControl `json:"cache_control,omitempty"`
 }

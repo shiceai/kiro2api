@@ -39,6 +39,8 @@ type Usage struct {
 	CacheWrite1hTokens int64
 	// CacheSimulated 为真表示缓存读写是模拟的（见 Request.SetCacheShares），不是上游报的。
 	CacheSimulated bool
+	// WebSearches 是联网搜索的次数（见 Client.WebSearch），回给客户端的 server_tool_use.web_search_requests。
+	WebSearches int64
 }
 
 // block 是一个输出内容块。
@@ -391,7 +393,7 @@ func (a *assembler) usage() Usage {
 }
 
 func usageJSON(u Usage) map[string]any {
-	return map[string]any{
+	m := map[string]any{
 		"input_tokens":                u.InputTokens,
 		"output_tokens":               u.OutputTokens,
 		"cache_read_input_tokens":     u.CacheReadTokens,
@@ -401,6 +403,10 @@ func usageJSON(u Usage) map[string]any {
 			"ephemeral_1h_input_tokens": u.CacheWrite1hTokens,
 		},
 	}
+	if u.WebSearches > 0 {
+		m["server_tool_use"] = map[string]any{"web_search_requests": u.WebSearches}
+	}
+	return m
 }
 
 // message 拼出非流式的完整消息。

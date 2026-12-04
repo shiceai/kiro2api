@@ -26,6 +26,8 @@ type trace struct {
 	inputEstimate int64
 	// cache 是提示缓存的模拟结果（见 promptcache.go），没模拟时为 nil。
 	cache *store.UsageCache
+	// webSearch 是联网搜索（见 kiro.Client.WebSearch），不是搜索时为 nil。
+	webSearch *store.UsageWebSearch
 }
 
 // cooldownWaitMs 返回等冷却的累计毫秒数，没等过时为 nil。
@@ -78,6 +80,7 @@ func (t *trace) detail(c *call, uerr *store.UsageError, cost *store.UsageCost) j
 		SystemTokens:  t.systemTokens,
 		InputEstimate: t.inputEstimate,
 		Cache:         t.cache,
+		WebSearch:     t.webSearch,
 	}
 	// 账号检测的租约不占并发名额（Limit 为 0），不记并发占用。
 	if c.lease.Limit > 0 {

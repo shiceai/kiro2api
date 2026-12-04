@@ -471,8 +471,9 @@ export interface UsageDetail {
   // saved 已保存（可在详情里下载，可能已被清理），skipped 因限速没存。
   request?: UsageRequestSummary
   request_body?: 'saved' | 'skipped'
-  // web_search 是联网搜索请求的搜索词（客户端最后一条用户消息，过长截断）。
-  web_search?: { query: string }
+  // web_search 是联网搜索：query 是搜索词（客户端最后一条用户消息，过长截断），requests 是成功的搜索次数（按官方价另算
+  // 搜索费），results 是回给客户端的结果条数；失败的请求没有后两项。
+  web_search?: { query: string; requests?: number; results?: number }
   // system_tokens 是从输入里扣掉的 Kiro 系统提示（设置 → 价格的"扣除 Kiro 系统提示"）。
   system_tokens?: number
   // cache 是模拟的提示缓存（设置 → 价格的"模拟提示缓存"）：write_1h 是缓存写入里 1 小时档的部分；aligned 表示按 credit
@@ -531,6 +532,10 @@ export interface UsageCost {
   tier?: boolean
   promo?: boolean
   backfilled?: boolean
+  // web_searches 是联网搜索次数，web_search 是搜索单价（百万分之一美元每千次）：搜索费是附加费用，已含在 nanos 里，
+  // 不参与按 credit 对齐。
+  web_searches?: number
+  web_search?: number
 }
 // UsageLog 是带账号邮箱和 API Key 名称的用量记录；账号或 Key 已删除时为空串。
 // UsageModel 是用量里出现过的一个请求模型（客户端填的名字）和它的请求数，用量页搜索的候选。
