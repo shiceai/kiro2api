@@ -853,19 +853,29 @@ const customAliases = () =>
       const name = l.split('=>')[0].trim()
       return { name, pattern: name.toLowerCase(), target: l.split('=>')[1].trim() }
     })
-// 能列进模型列表的别名（简化版）：不带 *、名字不是目录里的模型、第一条匹配的就是它、目标在目录里。
+// officialId 是对外的 id，和服务端一样：Claude 模型用官方写法（claude-opus-5.5 → claude-opus-5-5）。
+const officialId = (id: string) => id.replace(/^(claude-[a-z]+-\d+)\.(\d+)$/, '$1-$2')
+// 能列进模型列表的别名（简化版）：不带 *。目录本来就认的名字（如带日期的官方写法）不走规则，名字不是那个模型的 id 时
+// 照它实际对应的模型列出；其余要第一条匹配的就是它、目标在目录里。
 const listableAliases = () => {
   const rules = customAliases()
-  return rules
-    .filter((r) => !r.pattern.includes('*') && !knownModel(r.pattern) && rules.find((x) => aliasGlob(x.pattern, r.pattern)) === r && knownModel(r.target))
-    .map((r) => ({ id: r.name, target: r.target }))
+  const out: { id: string; target: string }[] = []
+  for (const r of rules.filter((r) => !r.pattern.includes('*'))) {
+    if (knownModel(r.pattern)) {
+      const id = normalizeModel(r.pattern)
+      if (r.pattern !== id && r.pattern !== officialId(id)) out.push({ id: r.name, target: officialId(id) })
+    } else if (rules.find((x) => aliasGlob(x.pattern, r.pattern)) === r && knownModel(r.target)) {
+      out.push({ id: r.name, target: r.target })
+    }
+  }
+  return out
 }
 // 对外模型列表的隐藏规则和列出别名的开关（演示站只存在内存里）；对外模型取 Kiro 的模型目录。
 let modelListSettings = { hidden: 'auto', list_aliases: false }
-// 对外的 id 和服务端一样：Claude 模型用官方写法（claude-opus-5.5 → claude-opus-5-5），带上 Kiro 的 ID。
+// 对外的 id 见 officialId，带上 Kiro 的 ID。
 const modelListView = () => {
   const models = catalog.models.map((m) => {
-    const id = m.id.replace(/^(claude-[a-z]+-\d+)\.(\d+)$/, '$1-$2')
+    const id = officialId(m.id)
     return { id, ...(id !== m.id && { upstream_id: m.id }), name: m.name }
   })
   return { settings: modelListSettings, models, aliases: listableAliases() }
