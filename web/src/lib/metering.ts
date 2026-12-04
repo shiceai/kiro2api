@@ -49,19 +49,27 @@ export interface AlignGap {
   reason: string
 }
 
-// alignGap 返回调到极限仍没对齐的记录的差距，对齐上了或没对齐过时为 null。原因按差距的方向和输入大小推断：
-// 少算时输入不超过扣掉的 Kiro 系统提示，说明 credit 主要花在系统提示上；否则是这轮新增的内容多。
+// Kiro 按输出扣的 credit 约是同样多新输入的 18 倍（官方价是 5 倍；2026-12-04 按 Opus 5.5、Sonnet 4.6 的实测），
+// 输出折成这个分量后不少于全部输入（含扣掉的系统提示）时，credit 主要花在输出上。
+const kiroOutputWeight = 18
+
+// alignGap 返回调到极限仍没对齐的记录的差距，对齐上了或没对齐过时为 null。少算时按 credit 主要花在哪推断原因：
+// 输出；输入不超过扣掉的 Kiro 系统提示时是系统提示；否则是这轮新增的内容多。多算（全记成读取仍偏高）很少见。
 export function alignGap(r: UsageRecord): AlignGap | null {
   const c = r.detail?.cache
   if (!c?.aligned || !c.capped) return null
   if (!c.align_rate || !c.credit_price || r.cost_nanos == null || r.credits == null) return { nanos: null, reason: '' }
   const nanos = Math.round(r.cost_nanos * c.align_rate - r.credits * c.credit_price * 1e9)
-  let reason = '输出多，全记成缓存读取仍高于 credit 折算'
+  const sys = r.detail?.system_tokens ?? 0
+  let reason = 'credit 很少，全记成缓存读取仍高于 credit 折算'
   if (nanos < 0) {
-    reason =
-      r.prompt_tokens <= (r.detail?.system_tokens ?? 0)
-        ? '输入太少，credit 主要花在 Kiro 自带的系统提示上'
-        : '这轮新增的内容远多于已缓存的部分，全记成缓存写入也不够'
+    if (r.output_tokens * kiroOutputWeight >= r.prompt_tokens + sys) {
+      reason = '输出多，Kiro 按输出扣的 credit 多，全记成缓存写入也不够'
+    } else if (r.prompt_tokens <= sys) {
+      reason = '输入太少，credit 主要花在 Kiro 自带的系统提示上'
+    } else {
+      reason = '这轮新增的内容远多于已缓存的部分，全记成缓存写入也不够'
+    }
   }
   return { nanos, reason }
 }
