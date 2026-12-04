@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/shiceai/kiro2api/internal/kiro"
 	"github.com/shiceai/kiro2api/internal/store"
@@ -26,6 +27,8 @@ const (
 	proxyBatchLimit = 500
 	// proxyCheckParallel 是同时测试的代理数。
 	proxyCheckParallel = 8
+	// proxyNameMax 是代理名称最多的字数。
+	proxyNameMax = 64
 )
 
 // proxyAccount 是绑定在代理上的账号。
@@ -301,8 +304,8 @@ func (s *Service) adminUpdateProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := strings.TrimSpace(req.Name)
-	if len(name) > 64 {
-		adminError(w, http.StatusBadRequest, "名称最多 64 个字符")
+	if utf8.RuneCountInString(name) > proxyNameMax {
+		adminError(w, http.StatusBadRequest, fmt.Sprintf("名称最多 %d 个字", proxyNameMax))
 		return
 	}
 	addr := cur.URL

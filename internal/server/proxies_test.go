@@ -103,6 +103,14 @@ func TestAddProxies(t *testing.T) {
 	if resp := doReq(t, srv, http.MethodPut, "/api/admin/proxies/"+id, nil, `{"name":"东京 1"}`); resp.StatusCode != http.StatusOK {
 		t.Fatalf("rename: %d %s", resp.StatusCode, readBody(resp))
 	}
+	// 名称长度按字数算：64 个汉字能存，65 个不行。
+	long := strings.Repeat("东", proxyNameMax)
+	for name, code := range map[string]int{long: http.StatusOK, long + "京": http.StatusBadRequest} {
+		b, _ := json.Marshal(map[string]string{"name": name})
+		if resp := doReq(t, srv, http.MethodPut, "/api/admin/proxies/"+id, nil, string(b)); resp.StatusCode != code {
+			t.Fatalf("rename %d chars: %d %s", len([]rune(name)), resp.StatusCode, readBody(resp))
+		}
+	}
 	if resp := doReq(t, srv, http.MethodDelete, "/api/admin/proxies/"+id, nil, ""); resp.StatusCode != http.StatusOK {
 		t.Fatalf("delete: %d", resp.StatusCode)
 	}
