@@ -31,4 +31,6 @@ export const notifyEvents: { key: NotifyEvent; label: string; description: strin
   { key: 'proxy_failed', label: '代理测试失败', description: '后台测试发现原来正常的代理失败' },
   { key: 'new_version', label: '有新版本', description: '每个版本一次' },
   { key: 'disk_low', label: '磁盘空间不足', description: '剩余不到 10% 或 1 GB，每天最多一次' },
+  { key: 'quota_account', label: '账号额度快用完', description: '单个账号用到告警线，每档一次' },
+  { key: 'quota_pool', label: '号池额度快用完', description: '启用账号合计用到告警线，每档一次' },
 ]

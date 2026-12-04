@@ -58,6 +58,37 @@ func TestMaskEmail(t *testing.T) {
 	}
 }
 
+// 额度告警线：1～5 个、1～100 的整数、从小到大不重复；默认值合法。
+func TestSettingsQuotaLevels(t *testing.T) {
+	if err := DefaultSettings().Validate(); err != nil {
+		t.Fatalf("defaults invalid: %v", err)
+	}
+	for _, c := range []struct {
+		levels []int
+		ok     bool
+	}{
+		{[]int{80, 95}, true},
+		{[]int{100}, true},
+		{[]int{1, 2, 3, 4, 5}, true},
+		{nil, false},
+		{[]int{1, 2, 3, 4, 5, 6}, false},
+		{[]int{0, 50}, false},
+		{[]int{50, 101}, false},
+		{[]int{90, 80}, false},
+		{[]int{80, 80}, false},
+	} {
+		s := DefaultSettings()
+		s.QuotaLevels = c.levels
+		if err := s.Validate(); (err == nil) != c.ok {
+			t.Errorf("levels %v: err %v, want ok=%v", c.levels, err, c.ok)
+		}
+	}
+	// 默认只报号池合计，单个账号的默认关。
+	if s := DefaultSettings(); !s.Enabled(EventQuotaPool) || s.Enabled(EventQuotaAccount) {
+		t.Fatalf("quota defaults: pool %v account %v", s.Enabled(EventQuotaPool), s.Enabled(EventQuotaAccount))
+	}
+}
+
 func TestConfigValidate(t *testing.T) {
 	cases := []struct {
 		typ string

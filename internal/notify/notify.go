@@ -27,6 +27,8 @@ const (
 	EventProxyFailed   = "proxy_failed"   // 代理后台测试失败
 	EventNewVersion    = "new_version"    // 有新版本
 	EventDiskLow       = "disk_low"       // 数据目录所在磁盘的剩余空间不足
+	EventQuotaAccount  = "quota_account"  // 单个账号的 credit 用到额度告警线
+	EventQuotaPool     = "quota_pool"     // 启用账号合计的 credit 用到额度告警线
 	eventTest          = "test"           // 管理端的发送测试，不受开关限制
 )
 
@@ -39,11 +41,22 @@ var defaultEvents = map[string]bool{
 	EventProxyFailed:   false,
 	EventNewVersion:    false,
 	EventDiskLow:       true,
+	// 账号多时逐个通知会很吵，默认只报号池合计。
+	EventQuotaAccount: false,
+	EventQuotaPool:    true,
 }
 
-// Settings 是通知设置：哪些事件要通知、实例名称、显示时间用的时区。
+// 额度告警线的个数上限和默认值（用掉的百分比）。
+const maxQuotaLevels = 5
+
+var defaultQuotaLevels = []int{80, 95}
+
+// Settings 是通知设置：哪些事件要通知、实例名称、显示时间用的时区、额度告警线。
 type Settings struct {
 	Events map[string]bool `json:"events"`
+	// QuotaLevels 是额度告警线：credit 用掉的百分比（1～100，从小到大），账号或号池用到哪一档就通知一次。
+	// 老设置里没有这个字段时用默认值。
+	QuotaLevels []int `json:"quota_levels"`
 	// Instance 是实例名称，写进每条通知，区分多套部署；空时不写。
 	Instance string `json:"instance"`
 	// Timezone 是 IANA 时区名（如 Asia/Shanghai），管理端保存时取浏览器的时区；空时用服务器的本地时区。
@@ -56,7 +69,7 @@ func DefaultSettings() Settings {
 	for k, v := range defaultEvents {
 		events[k] = v
 	}
-	return Settings{Events: events}
+	return Settings{Events: events, QuotaLevels: append([]int(nil), defaultQuotaLevels...)}
 }
 
 // Validate 检查设置，错误说明直接给管理端看。
@@ -69,6 +82,17 @@ func (s Settings) Validate() error {
 	if len([]rune(s.Instance)) > 40 {
 		return errors.New("实例名称最多 40 个字")
 	}
+	if n := len(s.QuotaLevels); n == 0 || n > maxQuotaLevels {
+		return fmt.Errorf("额度告警线写 1～%d 个", maxQuotaLevels)
+	}
+	for i, v := range s.QuotaLevels {
+		if v < 1 || v > 100 {
+			return errors.New("额度告警线是 1～100 的整数")
+		}
+		if i > 0 && v <= s.QuotaLevels[i-1] {
+			return errors.New("额度告警线要从小到大写，不能重复")
+		}
+	}
 	if s.Timezone != "" {
 		if _, err := time.LoadLocation(s.Timezone); err != nil {
 			return fmt.Errorf("unknown timezone %q", s.Timezone)
@@ -77,8 +101,8 @@ func (s Settings) Validate() error {
 	return nil
 }
 
-// enabled 报告事件是否要通知：设置里没有的按默认值。
-func (s Settings) enabled(event string) bool {
+// Enabled 报告事件是否要通知：设置里没有的按默认值。
+func (s Settings) Enabled(event string) bool {
 	if event == eventTest {
 		return true
 	}
@@ -241,7 +265,7 @@ func (d *Dispatcher) Notify(m Message) bool {
 		m.At = time.Now()
 	}
 	d.mu.Lock()
-	if !d.settings.enabled(m.Event) {
+	if !d.settings.Enabled(m.Event) {
 		d.mu.Unlock()
 		return false
 	}

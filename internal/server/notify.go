@@ -18,8 +18,8 @@ import (
 )
 
 // 告警通知（"设置 → 通知"）：渠道存在 notify_channels 表（配置加密），哪些事件要通知、实例名称、时区存在
-// settings 的 notify 键。事件来自 relay（账号被上游停用、Key 失效、没号可用、号池暂停）、代理后台测试和新版本检查，
-// 在这里转成通知消息交给 notify.Dispatcher 后台发送。
+// settings 的 notify 键。事件来自 relay（账号被上游停用、Key 失效、没号可用、号池暂停）、额度告警（见 quotaalert.go）、
+// 代理后台测试和新版本检查，在这里转成通知消息交给 notify.Dispatcher 后台发送。
 
 // notifySetting 存在 settings 的 notify 键。
 var notifySetting = jsonSetting[notify.Settings]{
@@ -72,7 +72,9 @@ func (s *Service) adminUpdateNotify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.notifier.SetSettings(v)
-	slog.InfoContext(r.Context(), "已更新通知设置", "events", v.Events, "timezone", v.Timezone)
+	slog.InfoContext(r.Context(), "已更新通知设置", "events", v.Events, "timezone", v.Timezone, "quota_levels", v.QuotaLevels)
+	// 刚打开额度告警或改了告警线时，按当前用量马上检查一次，不等下次刷新额度。
+	s.checkQuotaAlerts(context.WithoutCancel(r.Context()))
 	writeJSON(w, http.StatusOK, map[string]any{"settings": v})
 }
 
@@ -277,6 +279,10 @@ func (s *Service) onRelayEvent(e relay.Event) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
+		if e.Type == relay.EventQuotaRefreshed {
+			s.checkQuotaAlerts(ctx)
+			return
+		}
 		if m, ok := s.relayEventMessage(ctx, e); ok {
 			s.notifier.Notify(m)
 		}

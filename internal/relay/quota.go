@@ -140,6 +140,7 @@ func (r *Relay) refreshQuotas(ctx context.Context, q *quotaRefresher) {
 	}
 	if changed {
 		r.reloadAndReconcile(ctx)
+		r.emit(Event{Type: EventQuotaRefreshed})
 	}
 }
 

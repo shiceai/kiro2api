@@ -160,6 +160,11 @@ func (a *Account) QuotaLeft() (float64, bool) {
 	return max(a.credits.Limit-a.credits.Used, 0) / a.credits.Limit, true
 }
 
+// Credits 返回加载时算好的 credit 额度（订阅、有效的试用和奖励合计）；不知道时 ok 为 false。
+func (a *Account) Credits() (kiro.Credits, bool) {
+	return a.credits, a.hasCredits
+}
+
 // CreditsResetAt 返回 credit 额度下次重置的时间，不知道时为零值。
 func (a *Account) CreditsResetAt() time.Time {
 	if !a.hasCredits {

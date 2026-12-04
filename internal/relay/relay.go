@@ -114,6 +114,11 @@ func (r *Relay) Client() *kiro.Client {
 	return r.client
 }
 
+// Accounts 返回号池里的启用账号（内存快照，含加载时算好的 credit 额度）。
+func (r *Relay) Accounts() []*pool.Account {
+	return r.pool.Accounts()
+}
+
 // Reload 从库重新加载号池。启动时和账号变更落库后调用。
 func (r *Relay) Reload(ctx context.Context) error {
 	return r.pool.Reload(ctx)

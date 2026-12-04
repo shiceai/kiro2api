@@ -41,6 +41,8 @@ type Service struct {
 	upgrade *upgrade.Manager
 	// notifier 把账号被封、Key 失效、没号可用等事件发到管理端配置的通知渠道（见 notify.go）。
 	notifier *notify.Dispatcher
+	// quotaAlertMu 让额度告警的检查（见 quotaalert.go）一次只跑一个，免得同一档发两次。
+	quotaAlertMu sync.Mutex
 	// aliases 是生效的模型别名规则（见 modelalias.go），零值可用。
 	aliases modelAliases
 	// hidden 是对外模型列表里隐藏的模型（见 modellist.go），零值可用。
@@ -219,6 +221,8 @@ func (s *Service) Close(ctx context.Context) error {
 // reloadAccounts 在账号变更落库后刷新号池快照。
 func (s *Service) reloadAccounts(ctx context.Context) {
 	reloadSnapshot(ctx, "号池", s.relay.Reload)
+	// 账号的增删、启停、同步都会改变号池合计的额度，顺带检查额度告警（读一次设置，很快）。
+	s.checkQuotaAlerts(context.WithoutCancel(ctx))
 }
 
 // reloadKeys 在 API Key 变更落库后刷新鉴权缓存。

@@ -871,11 +871,15 @@ export type NotifyEvent =
   | 'proxy_failed'
   | 'new_version'
   | 'disk_low'
+  | 'quota_account'
+  | 'quota_pool'
 // NotifySettings 是通知设置：各事件开关、实例名称（写进每条通知，区分多套部署）、显示时间用的时区（保存时取浏览器时区）。
 export interface NotifySettings {
   events: Partial<Record<NotifyEvent, boolean>>
   instance: string
   timezone: string
+  // quota_levels 是额度告警线：credit 用掉的百分比（1～100，从小到大，最多 5 个）。
+  quota_levels: number[]
 }
 export interface NotifySettingsResponse {
   settings: NotifySettings

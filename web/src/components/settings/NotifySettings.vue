@@ -9,6 +9,7 @@ import { toastError } from '@/lib/toast'
 import { fmtAgo } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from '@/components/ui/input-group'
 import { Switch } from '@/components/ui/switch'
 import DotBadge from '@/components/DotBadge.vue'
 import IconAction from '@/components/IconAction.vue'
@@ -19,7 +20,7 @@ import SettingGrid from './SettingGrid.vue'
 import SettingRow from './SettingRow.vue'
 import UnsavedBar from './UnsavedBar.vue'
 
-// 设置页"通知"标签：通知渠道（添加、编辑、启停、发送测试、删除，各自立即保存）和通知事件（各事件开关、实例名称、
+// 设置页"通知"标签：通知渠道（添加、编辑、启停、发送测试、删除，各自立即保存）和通知事件（各事件开关、额度告警线、实例名称、
 // 时区，用修改栏保存）。
 const confirm = useConfirm()
 const channels = ref<NotifyChannel[]>([])
@@ -32,17 +33,34 @@ const dialogOpen = ref(false)
 const editing = ref<NotifyChannel | null>(null)
 const browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone
 
-function serialize(s: NotifySettings): string {
+// 额度告警线在输入框里写成"80, 95"（逗号、顿号或空格分隔），合法时才换成数组保存。
+const levelsText = ref('')
+function parseLevels(text: string): number[] | null {
+  const nums = text.split(/[\s,，、]+/).filter(Boolean).map(Number)
+  const ok =
+    nums.length >= 1 &&
+    nums.length <= 5 &&
+    nums.every((n, i) => Number.isInteger(n) && n >= 1 && n <= 100 && (i === 0 || n > nums[i - 1]!))
+  return ok ? nums : null
+}
+
+function serialize(s: NotifySettings, levels: string): string {
   const events = Object.fromEntries(Object.entries(s.events).sort(([a], [b]) => a.localeCompare(b)))
-  return JSON.stringify({ events, instance: s.instance.trim(), timezone: s.timezone })
+  return JSON.stringify({ events, instance: s.instance.trim(), timezone: s.timezone, quota_levels: parseLevels(levels) ?? levels.trim() })
 }
 // 设置加载完才判断改动（加载前表单为空）。
-const dirty = computed(() => !!form.value && serialize(form.value) !== saved.value)
-const problem = computed(() => (form.value && [...form.value.instance.trim()].length > 40 ? '实例名称最多 40 个字' : ''))
+const dirty = computed(() => !!form.value && serialize(form.value, levelsText.value) !== saved.value)
+const problem = computed(() => {
+  if (!form.value) return ''
+  if ([...form.value.instance.trim()].length > 40) return '实例名称最多 40 个字'
+  if (!parseLevels(levelsText.value)) return '额度告警线写 1～100 的整数，从小到大，最多 5 个'
+  return ''
+})
 
 function applySettings(s: NotifySettings) {
-  form.value = { events: { ...s.events }, instance: s.instance ?? '', timezone: s.timezone ?? '' }
-  saved.value = serialize(form.value)
+  form.value = { events: { ...s.events }, instance: s.instance ?? '', timezone: s.timezone ?? '', quota_levels: [...(s.quota_levels ?? [])] }
+  levelsText.value = form.value.quota_levels.join(', ')
+  saved.value = serialize(form.value, levelsText.value)
 }
 
 async function loadChannels() {
@@ -63,7 +81,11 @@ async function save() {
   if (!f || problem.value) return
   saving.value = true
   try {
-    const res = await api.put<NotifySettingsResponse>('/api/admin/settings/notify', { ...f, instance: f.instance.trim() })
+    const res = await api.put<NotifySettingsResponse>('/api/admin/settings/notify', {
+      ...f,
+      instance: f.instance.trim(),
+      quota_levels: parseLevels(levelsText.value),
+    })
     applySettings(res.settings)
   } catch (e) {
     toastError('保存通知设置失败', e)
@@ -181,9 +203,25 @@ async function remove(c: NotifyChannel) {
         <template #info>
           <p>账号在通知里写名称和打码的邮箱（如 a***@gmail.com）：通知会经过钉钉、飞书等第三方服务器，不发完整邮箱。</p>
           <p>同一件事在一段时间内只通知一次，间隔见各项说明；服务重启后重新计算。</p>
+          <p>
+            额度按订阅、有效的试用和奖励 credit 合计，不含超额付费；后台刷新额度后检查（默认每 15 分钟）。每档只通知一次，重启后不重复；
+            重置后用量降回告警线以下，再用到时重新通知。
+          </p>
         </template>
         <SettingRow v-for="ev in notifyEvents" :key="ev.key" :label="ev.label" :description="ev.description" :input-id="`ne-${ev.key}`">
           <Switch :id="`ne-${ev.key}`" v-model="form.events[ev.key]" />
+        </SettingRow>
+        <SettingRow label="额度告警线" description="credit 用到这些比例时通知，逗号分隔" input-id="ne-quota-levels">
+          <InputGroup class="w-32">
+            <InputGroupInput
+              id="ne-quota-levels"
+              v-model="levelsText"
+              autocomplete="off"
+              inputmode="numeric"
+              :aria-invalid="!parseLevels(levelsText) || undefined"
+            />
+            <InputGroupAddon align="inline-end"><InputGroupText>%</InputGroupText></InputGroupAddon>
+          </InputGroup>
         </SettingRow>
         <SettingRow label="实例名称" description="写进每条通知，区分多套部署" input-id="ne-instance">
           <Input id="ne-instance" v-model="form.instance" class="w-44" maxlength="40" placeholder="不填则不写" autocomplete="off" />
