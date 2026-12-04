@@ -231,6 +231,75 @@ func TestBuildRequestThinking(t *testing.T) {
 	}
 }
 
+// 回给客户端的思考块带不带文字：写了 display 照它；没写时 Opus 4.7 及以后、Sonnet 5 及以后、Fable、Mythos 不带，
+// 更早的模型和 Haiku 带；没要思考时不涉及。
+func TestBuildRequestThinkingDisplay(t *testing.T) {
+	cases := []struct {
+		model, thinking string
+		omit            bool
+	}{
+		{"claude-opus-5-5", `{"type":"adaptive"}`, true},
+		{"claude-opus-4-7", `{"type":"adaptive"}`, true},
+		{"claude-sonnet-5", `{"type":"enabled","budget_tokens":4000}`, true},
+		{"claude-fable-5-2", `{"type":"adaptive"}`, true},
+		{"claude-opus-4-6", `{"type":"adaptive"}`, false},
+		{"claude-sonnet-4-6", `{"type":"adaptive"}`, false},
+		{"claude-haiku-5-5", `{"type":"adaptive"}`, false},
+		{"claude-opus-5-5", `{"type":"adaptive","display":"summarized"}`, false},
+		{"claude-opus-4-6", `{"type":"adaptive","display":"omitted"}`, true},
+		{"claude-opus-5-5", `{"type":"disabled"}`, false},
+		{"claude-opus-5-5", `null`, false},
+	}
+	for _, c := range cases {
+		r, _ := build(t, `{"model":"`+c.model+`","thinking":`+c.thinking+`,"messages":[{"role":"user","content":"x"}]}`)
+		if r.OmitsThinking() != c.omit {
+			t.Errorf("%s %s：不带思考文字 = %v；想要 %v", c.model, c.thinking, r.OmitsThinking(), c.omit)
+		}
+	}
+	r, _ := build(t, `{"model":"claude-opus-5-5","thinking":{"type":"adaptive"},"messages":[{"role":"user","content":"x"}]}`)
+	if r.ShowThinking(); r.OmitsThinking() {
+		t.Fatal("ShowThinking 后应带思考文字")
+	}
+}
+
+// 客户端回传"空文字 + 签名"的思考块：按签名补回文字后照常回放给上游；查不到的不回放，带文字的不动。
+func TestRestoreThinking(t *testing.T) {
+	body := `{"model":"claude-opus-5-5","thinking":{"type":"adaptive"},"messages":[
+		{"role":"user","content":"q1"},
+		{"role":"assistant","content":[{"type":"thinking","thinking":"","signature":"s1"},{"type":"tool_use","id":"u1","name":"Bash","input":{}}]},
+		{"role":"user","content":[{"type":"tool_result","tool_use_id":"u1","content":"done"}]},
+		{"role":"assistant","content":[{"type":"thinking","thinking":"","signature":"gone"},{"type":"tool_use","id":"u2","name":"Bash","input":{}}]},
+		{"role":"user","content":[{"type":"tool_result","tool_use_id":"u2","content":"done"}]},
+		{"role":"assistant","content":[{"type":"thinking","thinking":"kept","signature":"s3"},{"type":"tool_use","id":"u3","name":"Bash","input":{}}]},
+		{"role":"user","content":[{"type":"tool_result","tool_use_id":"u3","content":"done"}]}
+	]}`
+	req, err := ParseMessagesRequest([]byte(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored := map[string]string{"s1": "thought one", "s3": "other"}
+	n, missed := RestoreThinking(req, func(sig string) (string, bool) { t, ok := stored[sig]; return t, ok })
+	if n != 1 || missed != 1 {
+		t.Fatalf("应补回 1 块、找不到 1 块，实际 %d、%d", n, missed)
+	}
+	out, err := BuildRequest(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := out.MarshalBody()
+	h := gjson.GetBytes(raw, "conversationState.history").Array()
+	if h[1].Get("assistantResponseMessage.reasoningContent.reasoningText.text").String() != "thought one" ||
+		h[1].Get("assistantResponseMessage.reasoningContent.reasoningText.signature").String() != "s1" {
+		t.Fatalf("补回的思考应回放：%s", h[1])
+	}
+	if h[3].Get("assistantResponseMessage.reasoningContent").Exists() {
+		t.Fatalf("查不到的不回放：%s", h[3])
+	}
+	if h[5].Get("assistantResponseMessage.reasoningContent.reasoningText.text").String() != "kept" {
+		t.Fatalf("带文字的不动：%s", h[5])
+	}
+}
+
 // 会话 ID：Claude Code 的 metadata.user_id（旧的字符串形态和新的 JSON 形态），没有时按内容派生、每轮相同。
 func TestConversationID(t *testing.T) {
 	for userID, want := range map[string]string{

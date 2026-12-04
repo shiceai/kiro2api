@@ -274,7 +274,9 @@ func (a *assembler) thinkingDelta(s string) {
 		a.openBlock(&block{kind: "thinking"}, map[string]any{"type": "thinking", "thinking": "", "signature": ""})
 	}
 	a.open.text.WriteString(s)
-	a.delta(a.open, map[string]any{"type": "thinking_delta", "thinking": s})
+	if !a.req.omitThinking { // 不带思考文字时只记下（估算输出、交给 thinkingSink），不发给客户端
+		a.delta(a.open, map[string]any{"type": "thinking_delta", "thinking": s})
+	}
 }
 
 func (a *assembler) signature(sig string) {
@@ -315,6 +317,13 @@ func (a *assembler) toolUse(id, name, input string, stop bool) {
 func (a *assembler) finish() Usage {
 	a.start()
 	a.closeOpen()
+	if a.req.omitThinking && a.req.thinkingSink != nil {
+		for _, b := range a.blocks {
+			if b.kind == "thinking" && b.signature != "" && b.text.Len() > 0 {
+				a.req.thinkingSink(b.signature, b.text.String())
+			}
+		}
+	}
 	usage := a.usage()
 	a.send("message_delta", map[string]any{
 		"type":  "message_delta",
@@ -402,7 +411,11 @@ func (a *assembler) message(u Usage) map[string]any {
 		case "text":
 			content = append(content, map[string]any{"type": "text", "text": b.text.String()})
 		case "thinking":
-			content = append(content, map[string]any{"type": "thinking", "thinking": b.text.String(), "signature": b.signature})
+			text := b.text.String()
+			if a.req.omitThinking {
+				text = ""
+			}
+			content = append(content, map[string]any{"type": "thinking", "thinking": text, "signature": b.signature})
 		case "redacted_thinking":
 			content = append(content, map[string]any{"type": "redacted_thinking", "data": b.data})
 		case "tool_use":

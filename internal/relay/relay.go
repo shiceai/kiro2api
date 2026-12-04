@@ -63,6 +63,9 @@ type Relay struct {
 	// promptCache 是提示缓存模拟的缓存表，cacheOn 是开关（见 promptcache.go）。
 	promptCache *promptcache.Cache
 	cacheOn     atomic.Bool
+	// thinking 是回给客户端时省掉的思考文字，showThinking 是"始终返回思考摘要"（见 thinking.go）。
+	thinking     *thinkingCache
+	showThinking atomic.Bool
 	// alignment 是按 credit 对齐的设置（见 creditalign.go），nil 表示不对齐。
 	alignment atomic.Pointer[creditAlignment]
 
@@ -99,7 +102,8 @@ func (r *Relay) SetPricing(p *pricing.Service) {
 // 用完调用 Close。
 func New(client *kiro.Client, st *store.Store, enc store.Encryptor) *Relay {
 	r := &Relay{client: client, pool: pool.New(st, enc), store: st, enc: enc, usage: newUsageWriter(st),
-		capture: newCapturer(st), affinity: newAffinityStore(affinityLimit), overheads: newOverheadTable(), promptCache: promptcache.New(0)}
+		capture: newCapturer(st), affinity: newAffinityStore(affinityLimit), overheads: newOverheadTable(), promptCache: promptcache.New(0),
+		thinking: newThinkingCache(thinkingMaxBytes)}
 	r.cfg.Store(&runtimeConfig{})
 	r.SetPolicy(DefaultPolicy())
 	return r
@@ -370,6 +374,7 @@ func (r *Relay) build(ctx context.Context, req *Request, start time.Time) *Error
 	if req.Messages == nil {
 		return &Error{Status: http.StatusBadRequest, Code: "INVALID_ARGUMENT", Message: "missing request"}
 	}
+	r.restoreThinking(ctx, req)
 	built, err := kiro.BuildRequest(req.Messages)
 	if err != nil {
 		msg := err.Error()
@@ -385,6 +390,7 @@ func (r *Relay) build(ctx context.Context, req *Request, start time.Time) *Error
 		slog.DebugContext(ctx, "去掉上游不支持的内容", "dropped", built.Dropped)
 	}
 	req.built = built
+	r.setThinkingDisplay(req)
 	return nil
 }
 

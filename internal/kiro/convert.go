@@ -103,6 +103,7 @@ func BuildRequest(req *MessagesRequest) (*Request, error) {
 	out := &Request{
 		Model:          model,
 		Thinking:       req.Thinking.enabled(),
+		omitThinking:   req.Thinking.enabled() && req.Thinking.omitsText(model),
 		ConversationID: conv,
 		Dropped:        c.dropped,
 		toolNames:      c.toolNames,
@@ -265,6 +266,29 @@ func (c *converter) historyAssistant(group []Message, keepThinking bool) *assist
 		a.ReasoningContent = historyReasoning(group)
 	}
 	return a
+}
+
+// RestoreThinking 把助手消息里"空文字 + 签名"的思考块补回思考文字（lookup 按签名查回给客户端时省掉的文字，见
+// Request.SetThinkingSink），返回补回的和查不到的块数；查不到的不动（这一轮不回放它）。在 BuildRequest 之前调用。
+func RestoreThinking(req *MessagesRequest, lookup func(signature string) (string, bool)) (restored, missed int) {
+	for i := range req.Messages {
+		if req.Messages[i].Role != "assistant" {
+			continue
+		}
+		for j := range req.Messages[i].Content {
+			b := &req.Messages[i].Content[j]
+			if b.Type != "thinking" || b.Thinking != "" || strings.TrimSpace(b.Signature) == "" {
+				continue
+			}
+			if text, ok := lookup(b.Signature); ok && text != "" {
+				b.Thinking = text
+				restored++
+			} else {
+				missed++
+			}
+		}
+	}
+	return restored, missed
 }
 
 // historyReasoning 取历史里的思考：一组助手消息里恰好一个思考块，且带签名（或是有效的 redacted 内容）时才回放；

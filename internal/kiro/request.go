@@ -37,7 +37,21 @@ type Request struct {
 	cacheShares CacheShares
 	// usageAdjust 是最终用量的调整（见 SetUsageAdjust），nil 表示不调整。
 	usageAdjust func(*Usage)
+	// omitThinking 表示回给客户端的思考块不带思考文字、只给签名（thinking.display，见 Thinking.omitsText）。
+	omitThinking bool
+	// thinkingSink 收下省掉的思考文字（见 SetThinkingSink），nil 表示不存。
+	thinkingSink func(signature, text string)
 }
+
+// OmitsThinking 报告回给客户端的思考块是否不带思考文字（只给签名）。
+func (r *Request) OmitsThinking() bool { return r.omitThinking }
+
+// ShowThinking 让回给客户端的思考块总带上思考文字，不管客户端写的 display 和模型的默认（设置里"始终返回思考摘要"）。
+func (r *Request) ShowThinking() { r.omitThinking = false }
+
+// SetThinkingSink 设置省掉的思考文字的去处：思考块不带文字时，流正常结束后把每个带签名的思考块的签名和文字交给 f。
+// 客户端回传"空文字 + 签名"时用 RestoreThinking 补回去：Kiro 回放思考要文字和签名都在。
+func (r *Request) SetThinkingSink(f func(signature, text string)) { r.thinkingSink = f }
 
 // SetUsageAdjust 设置最终用量的调整：上游没报 token 用量时，在扣掉系统提示、拆好缓存读写之后、回给客户端之前
 // 调用一次，可以改输入和缓存读写的分配（如按 credit 对齐，见 relay），输入总量要不变。

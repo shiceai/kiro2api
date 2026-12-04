@@ -131,6 +131,13 @@ export interface ModelListResponse {
   settings: ModelListSettings
   models: PublicModel[]
 }
+// ThinkingSettings 是思考过程的设置：always_show 为真时总把思考摘要回给客户端（默认照官方，新模型只给签名）。
+export interface ThinkingSettings {
+  always_show: boolean
+}
+export interface ThinkingView {
+  settings: ThinkingSettings
+}
 // AliasTestResult 是试解析的结果：target 是交给号池的名字，rule 是命中的规则（没走规则时为 null），
 // resolved 是按家族和档位最终用的模型（号池里没有时不出现）。
 export interface AliasTestResult {

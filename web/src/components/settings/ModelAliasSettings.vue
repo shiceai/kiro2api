@@ -23,11 +23,12 @@ import LoadError from '@/components/LoadError.vue'
 import SettingCard from './SettingCard.vue'
 import SettingGrid from './SettingGrid.vue'
 import SettingRow from './SettingRow.vue'
+import ThinkingCard from './ThinkingCard.vue'
 import UnsavedBar from './UnsavedBar.vue'
 import { Button } from '@/components/ui/button'
 
 // 设置页"模型"标签：模型别名（客户端用的模型名不在号池里时，按规则换成号池里的模型，所有接口都生效，"试一下"按已保存
-// 的规则解析）、对外模型列表里隐藏的模型。别名和隐藏规则共用下面的保存条。
+// 的规则解析）、对外模型列表里隐藏的模型。别名和隐藏规则共用下面的保存条；思考过程（ThinkingCard）切换即保存，不走保存条。
 const form = ref<ModelAliasSettings | null>(null)
 const presets = ref<ModelAliasResponse['presets']>([])
 const saved = ref('')
@@ -241,6 +242,7 @@ async function test() {
           </div>
         </div>
       </SettingCard>
+      <ThinkingCard />
     </SettingGrid>
 
     <UnsavedBar :dirty="dirty" :saving="saving" @save="save" @discard="discard" />

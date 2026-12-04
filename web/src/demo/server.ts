@@ -859,6 +859,13 @@ on('PUT', '/settings/model-list', (_m, _q, b) => {
   modelListSettings = { hidden }
   return modelListView()
 })
+// 思考过程：默认照官方（演示站只存在内存里）。
+let thinkingSettings = { always_show: false }
+on('GET', '/settings/thinking', () => ({ settings: thinkingSettings }))
+on('PUT', '/settings/thinking', (_m, _q, b) => {
+  thinkingSettings = { always_show: b.always_show === true }
+  return { settings: thinkingSettings }
+})
 on('GET', '/settings/model-aliases', aliasView)
 on('PUT', '/settings/model-aliases', (_m, _q, b) => {
   aliasSettings = { use_presets: b.use_presets !== false, rules: String(b.rules ?? '') }

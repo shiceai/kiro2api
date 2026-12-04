@@ -211,6 +211,31 @@ func normalizeEffort(model, raw string) string {
 	return "high"
 }
 
+// omitsThinkingByDefault：官方 API 不写 thinking.display 时不返回思考文字（只给签名）的模型：Opus 4.7 及以后、
+// Sonnet 5 及以后、Fable、Mythos；更早的模型（含 Haiku）默认返回思考摘要。model 是 Kiro 的模型 ID。
+func omitsThinkingByDefault(model string) bool {
+	rest, ok := strings.CutPrefix(strings.ToLower(strings.TrimSpace(model)), "claude-")
+	if !ok {
+		return false
+	}
+	family, version, _ := strings.Cut(rest, "-")
+	majorText, minorText, _ := strings.Cut(version, ".")
+	major, err := strconv.Atoi(majorText)
+	if err != nil {
+		return false
+	}
+	minor, _ := strconv.Atoi(minorText)
+	switch family {
+	case "fable", "mythos":
+		return true
+	case "opus":
+		return major > 4 || major == 4 && minor >= 7
+	case "sonnet":
+		return major >= 5
+	}
+	return false
+}
+
 // keepsPriorThinking：上游会接受已结束回合里的思考历史的模型（新模型）；其余模型只回放当前回合的思考。
 func keepsPriorThinking(model string) bool {
 	rest, ok := strings.CutPrefix(strings.ToLower(strings.TrimSpace(model)), "claude-")

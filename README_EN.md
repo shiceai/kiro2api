@@ -96,7 +96,9 @@ claude
 - Put the key in `ANTHROPIC_AUTH_TOKEN`: with `ANTHROPIC_API_KEY`, a Claude Code that has never signed in reports Not logged in.
 - Model names sent by Claude Code (such as `claude-sonnet-5-5`) map to the pool's models automatically, no aliases needed; to use
   another model: `claude --model claude-opus-5-5`.
-- Thinking content and signatures round-trip unchanged; Anthropic's server tools (such as WebSearch) are not supported yet.
+- Thinking follows the official API: unless the client asks, Opus 4.7, Sonnet 5 and later return only the signature, not the
+  thinking text (switch to always returning it under Settings → Models); signatures round-trip unchanged.
+- Anthropic's server tools (such as WebSearch) are not supported yet.
 - Cache reads and writes in usage are simulated by the official rules (Kiro does not report them); turn this off under
   Settings → Prices → Usage metering.
 

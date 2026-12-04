@@ -137,10 +137,23 @@ type Tool struct {
 	CacheControl *CacheControl `json:"cache_control,omitempty"`
 }
 
-// Thinking 是思考配置：type 为 enabled（带 budget_tokens）、adaptive 或 disabled。
+// Thinking 是思考配置：type 为 enabled（带 budget_tokens）、adaptive 或 disabled；display 为 summarized 或 omitted，
+// 决定回给客户端的思考块带不带思考文字，不写时按模型的官方默认（见 omitsThinkingByDefault）。
 type Thinking struct {
 	Type         string `json:"type"`
 	BudgetTokens int    `json:"budget_tokens,omitempty"`
+	Display      string `json:"display,omitempty"`
+}
+
+// omitsText 报告回给客户端的思考块是否不带思考文字（只给签名）：写了 display 就照它，没写时按模型的官方默认。
+func (t *Thinking) omitsText(model string) bool {
+	switch t.Display {
+	case "omitted":
+		return true
+	case "summarized":
+		return false
+	}
+	return omitsThinkingByDefault(model)
 }
 
 // enabled 报告客户端是否要了思考。

@@ -78,6 +78,7 @@ func toolRequest(t *testing.T, thinking bool) *Request {
 // 用量取 metadataEvent 的 tokenUsage，credit 累加。
 func TestGenerateStream(t *testing.T) {
 	req := toolRequest(t, true)
+	req.ShowThinking() // Sonnet 5.5 默认不带思考文字，这里看带文字的事件
 	short := ""
 	for k := range req.toolNames {
 		short = k
@@ -192,6 +193,57 @@ func TestGenerateNonStream(t *testing.T) {
 	if resp.Usage == nil || !resp.Usage.Estimated || resp.Usage.Credits != 0.5 || resp.Usage.OutputTokens <= 0 || resp.Usage.ContextPercent != 2.5 ||
 		resp.Usage.SystemTokens != 0 {
 		t.Fatalf("用量：%+v", resp.Usage)
+	}
+}
+
+// 思考块不带文字（新模型默认）：流式只有块的开始、签名和结束，非流式的思考文字为空、签名照给；省掉的文字交给 sink；
+// 输出估算照样算上思考，和带文字时一样。
+func TestGenerateOmitThinking(t *testing.T) {
+	events := [][]byte{
+		ev("reasoningContentEvent", `{"text":"let me think it over carefully"}`),
+		ev("reasoningContentEvent", `{"signature":"sig=="}`),
+		ev("assistantResponseEvent", `{"content":"Answer."}`),
+		ev("contextUsageEvent", `{"contextUsagePercentage":2.5}`),
+	}
+	run := func(stream, show bool) (string, *Usage, map[string]string) {
+		t.Helper()
+		req := toolRequest(t, true)
+		req.SetContextWindow(1_000_000)
+		if show {
+			req.ShowThinking()
+		}
+		stored := map[string]string{}
+		req.SetThinkingSink(func(sig, text string) { stored[sig] = text })
+		srv, _, _ := upstream(t, http.StatusOK, events...)
+		resp, err := NewClient(Options{RuntimeBase: srv.URL}).Generate(context.Background(), "", Credential{APIKey: "k"}, req, stream)
+		if err != nil || resp.Status != http.StatusOK {
+			t.Fatalf("Generate：%v", err)
+		}
+		raw, _ := io.ReadAll(resp.Body)
+		u := resp.Usage
+		if u == nil {
+			u = resp.StreamUsage()
+		}
+		return string(raw), u, stored
+	}
+
+	raw, u, stored := run(true, false)
+	if strings.Contains(raw, "thinking_delta") || strings.Contains(raw, "carefully") || !strings.Contains(raw, `"signature":"sig=="`) {
+		t.Fatalf("流式不带思考文字、签名照给：%s", raw)
+	}
+	if stored["sig=="] != "let me think it over carefully" {
+		t.Fatalf("省掉的文字应交给 sink：%v", stored)
+	}
+	_, shown, storedShown := run(true, true)
+	if u.OutputTokens != shown.OutputTokens || len(storedShown) != 0 {
+		t.Fatalf("输出估算应和带文字时一样（%d / %d），带文字时不存：%v", u.OutputTokens, shown.OutputTokens, storedShown)
+	}
+
+	raw, _, stored = run(false, false)
+	m := gjson.Parse(raw)
+	if m.Get("content.0.type").String() != "thinking" || m.Get("content.0.thinking").String() != "" ||
+		m.Get("content.0.signature").String() != "sig==" || stored["sig=="] == "" {
+		t.Fatalf("非流式思考文字为空、签名照给：%s %v", raw, stored)
 	}
 }
 
