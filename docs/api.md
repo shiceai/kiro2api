@@ -10,7 +10,8 @@
 - `POST /v1/messages`：流式和非流式。
 - `POST /v1/messages/count_tokens`：本地估算（上游没有计数接口），按发给上游的转换规则数文字，不数图片。
 - `GET /v1/models`、`GET /v1/models/{id}`：Anthropic 格式的模型列表和单个模型。
-- API Key 放在 `x-api-key` 或 `Authorization: Bearer` 里。请求体最大 16 MiB。
+- API Key 放在 `x-api-key` 或 `Authorization: Bearer` 里。请求体最大 32 MiB（和官方一样），超过时返回 413，用量里记一条"请求体太大"
+  （模型取请求体前面读到的部分，取不到时为空）。
 - 错误按 Anthropic 的格式返回（`{"type":"error","error":{...}}`）。流式响应开始后上游再出错时，流里补一个 `error` 事件，
   客户端据此知道回复不完整。
 

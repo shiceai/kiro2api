@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/tidwall/gjson"
 
 	"github.com/shiceai/kiro2api/internal/anthropic"
 	"github.com/shiceai/kiro2api/internal/kiro"
@@ -19,12 +20,17 @@ import (
 // Anthropic Messages 入站：/v1/messages、/v1/messages/count_tokens、/v1/models。请求交给执行层（选号、换号、
 // 会话粘性、用量记录），执行层返回的已经是 Messages 格式（转换见 internal/kiro），原样转发。
 
-// readMessagesRequest 读取并解析 Messages 请求体，失败时已写回 413 或 400。
-func readMessagesRequest(w http.ResponseWriter, r *http.Request) (*kiro.MessagesRequest, bool) {
+// readMessagesRequest 读取并解析 Messages 请求体，失败时已写回 413 或 400。record 为真（生成请求）时，超过上限的
+// 也记一条用量（见 recordTooLarge）；计数请求不记。
+func (s *Service) readMessagesRequest(w http.ResponseWriter, r *http.Request, start time.Time, record bool) (*kiro.MessagesRequest, bool) {
 	body, err := readRequestBody(w, r, inboundBodyLimit)
 	switch {
 	case errors.Is(err, errBodyTooLarge):
-		inboundError(w, http.StatusRequestEntityTooLarge, "request body exceeds 16 MiB")
+		msg := fmt.Sprintf("request body exceeds %d MiB", inboundBodyLimit>>20)
+		if record {
+			s.recordTooLarge(r, body, start, msg)
+		}
+		inboundError(w, http.StatusRequestEntityTooLarge, msg)
 		return nil, false
 	case err != nil:
 		inboundError(w, http.StatusBadRequest, "read body: "+err.Error())
@@ -42,10 +48,20 @@ func readMessagesRequest(w http.ResponseWriter, r *http.Request) (*kiro.Messages
 	return req, true
 }
 
+// recordTooLarge 给超过上限的生成请求记一条用量，用量页能看到，不用翻日志。请求体没读完，模型和是否流式从读到的部分里
+// 尽量取（这两个字段排在大段内容后面时取不到）；大小取 Content-Length（分块上传时没有），写在说明里。
+func (s *Service) recordTooLarge(r *http.Request, partial []byte, start time.Time, msg string) {
+	req := inboundRequest(r, gjson.GetBytes(partial, "model").String(), gjson.GetBytes(partial, "stream").Bool())
+	if r.ContentLength > 0 {
+		msg += fmt.Sprintf(" (%.1f MiB)", float64(r.ContentLength)/(1<<20))
+	}
+	s.relay.RecordRejected(r.Context(), req, start, http.StatusRequestEntityTooLarge, relay.KindRequestTooLarge, msg)
+}
+
 // handleMessages 处理 POST /v1/messages。
 func (s *Service) handleMessages(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
-	in, ok := readMessagesRequest(w, r)
+	in, ok := s.readMessagesRequest(w, r, start, true)
 	if !ok {
 		return
 	}
@@ -105,7 +121,7 @@ func streamMessages(w http.ResponseWriter, body io.Reader) {
 
 // handleMessagesCountTokens 处理 POST /v1/messages/count_tokens：本地估算（上游没有计数接口），按发给上游的转换规则数文字。
 func (s *Service) handleMessagesCountTokens(w http.ResponseWriter, r *http.Request) {
-	in, ok := readMessagesRequest(w, r)
+	in, ok := s.readMessagesRequest(w, r, time.Now(), false)
 	if !ok {
 		return
 	}

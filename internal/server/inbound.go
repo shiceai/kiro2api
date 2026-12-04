@@ -18,7 +18,9 @@ import (
 // 入站请求的公共部分：请求体上限、错误格式、Key 的额度和模型限制、构造执行层请求、写执行层的错误。
 // 入站接口目前只有 Anthropic Messages（见 anthropic.go），错误一律用它的格式。
 
-const inboundBodyLimit = 16 << 20
+// inboundBodyLimit 是入站请求体的上限，和官方 Messages 接口一样是 32 MB（这里按 MiB，不比官方严）。超过的回 413，
+// 生成请求另记一条用量（见 recordTooLarge）。
+const inboundBodyLimit = 32 << 20
 
 // inboundError 写一个 Messages 格式的错误。
 func inboundError(w http.ResponseWriter, status int, msg string) {

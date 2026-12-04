@@ -25,6 +25,7 @@ const (
 	KindKeyQuota        = "key_quota"         // API Key 的 Token 额度用完
 	KindModelNotAllowed = "model_not_allowed" // API Key 不允许请求这个模型
 	KindInvalidRequest  = "invalid_request"   // 请求本身有问题，转换成上游请求时就发现了（没有发往上游）
+	KindRequestTooLarge = "request_too_large" // 请求体超过入站上限（没读完，没有发往上游）
 )
 
 // 失败来源：用量页给失败记录标出错误是谁给的，并按它筛选（上游错误、本地错误）。
@@ -50,6 +51,7 @@ var failureSources = map[string]string{
 	KindKeyQuota:                        SourceGateway,
 	KindModelNotAllowed:                 SourceGateway,
 	KindInvalidRequest:                  SourceGateway,
+	KindRequestTooLarge:                 SourceGateway,
 	KindPoolPaused:                      SourceGateway,
 	KindModelNotFound:                   SourceGateway,
 	KindNoAccount:                       SourceGateway,
@@ -69,6 +71,7 @@ func FailureSource(kind string) string {
 var callerKinds = map[string]bool{
 	string(kiro.KindClientError): true,
 	KindInvalidRequest:           true,
+	KindRequestTooLarge:          true,
 	KindCanceled:                 true,
 	KindKeyQuota:                 true,
 	KindModelNotAllowed:          true,

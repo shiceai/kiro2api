@@ -1,10 +1,12 @@
 package server
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/shiceai/kiro2api/internal/mockupstream"
 )
@@ -53,9 +55,9 @@ func TestGenerateFailureHidesInternalError(t *testing.T) {
 	}
 }
 
-// 请求体超限返回 413，不静默截断；管理端非法 JSON 返回 400，空请求体按 {} 处理。
+// 请求体超限返回 413，不静默截断，生成请求另记一条用量（计数请求不记）；管理端非法 JSON 返回 400，空请求体按 {} 处理。
 func TestRequestBodyLimits(t *testing.T) {
-	svc, _ := newTestService(t)
+	svc, st := newTestService(t)
 	srv := httptest.NewServer(svc.Router())
 	defer srv.Close()
 
@@ -77,8 +79,8 @@ func TestRequestBodyLimits(t *testing.T) {
 		body    string
 		want    int
 	}{
-		{"生成请求超过 16 MiB", "/v1/messages", auth, huge, http.StatusRequestEntityTooLarge},
-		{"计数请求超过 16 MiB", "/v1/messages/count_tokens", auth, huge, http.StatusRequestEntityTooLarge},
+		{"生成请求超过 32 MiB", "/v1/messages", auth, huge, http.StatusRequestEntityTooLarge},
+		{"计数请求超过 32 MiB", "/v1/messages/count_tokens", auth, huge, http.StatusRequestEntityTooLarge},
 		{"导入账号超过 4 KiB", "/api/admin/accounts/import", nil, `{"api_key":"` + strings.Repeat("a", 1<<13) + `"}`, http.StatusRequestEntityTooLarge},
 		{"创建 Key 非法 JSON", "/api/admin/keys", nil, `{"name":`, http.StatusBadRequest},
 		{"导入账号非法 JSON", "/api/admin/accounts/import", nil, `not json`, http.StatusBadRequest},
@@ -89,6 +91,23 @@ func TestRequestBodyLimits(t *testing.T) {
 		if resp.StatusCode != tc.want {
 			t.Errorf("%s：期望 %d，实际 %d %.200s", tc.name, tc.want, resp.StatusCode, body)
 		}
+	}
+
+	// 用量异步落库：只有生成请求那条，模型从请求体开头取到，说明里带上大小。
+	for i := 0; ; i++ {
+		recs, _ := st.RecentUsage(context.Background(), 10)
+		if len(recs) > 0 || i == 100 {
+			if len(recs) != 1 {
+				t.Fatalf("应只记生成请求的一条用量：%d 条", len(recs))
+			}
+			r := recs[0]
+			if r.StatusCode != http.StatusRequestEntityTooLarge || r.RequestModel != "claude-sonnet-4.5" || r.APIKeyID == 0 ||
+				!strings.Contains(string(r.Detail), `"kind":"request_too_large"`) || !strings.Contains(string(r.Detail), "exceeds 32 MiB (32.0 MiB)") {
+				t.Fatalf("请求体太大的用量记录不对：%+v %s", r, r.Detail)
+			}
+			break
+		}
+		time.Sleep(30 * time.Millisecond)
 	}
 }
 

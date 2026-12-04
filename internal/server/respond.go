@@ -28,7 +28,7 @@ func readRequestBody(w http.ResponseWriter, r *http.Request, limit int64) ([]byt
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	var tooLarge *http.MaxBytesError
 	if errors.As(err, &tooLarge) {
-		return nil, errBodyTooLarge
+		return body, errBodyTooLarge // 带上已经读到的部分，调用方可以从里面取字段
 	}
 	return body, err
 }
