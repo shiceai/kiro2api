@@ -1,14 +1,17 @@
 <script setup lang="ts">
 import { onMounted, ref, useTemplateRef } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Loader2 } from '@lucide/vue'
+import { Eye, EyeOff, Loader2 } from '@lucide/vue'
 import { ApiError, fetchSession, isDemo, setAdminPassword } from '@/api/client'
+import { appName, repoUrl } from '@/lib/brand'
 import { versionInfo } from '@/lib/version'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent } from '@/components/ui/card'
 import { Field, FieldError, FieldLabel } from '@/components/ui/field'
-import { Input } from '@/components/ui/input'
-import AppLogo from '@/components/AppLogo.vue'
+import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '@/components/ui/input-group'
+import GitHubIcon from '@/components/GitHubIcon.vue'
+import LogoMark from '@/components/LogoMark.vue'
+import ThemeToggle from '@/components/ThemeToggle.vue'
 
 // 登录：提交时先用输入的口令请求 /api/admin/session 当场校验，对了才保存并进入；口令失效被踢回来时
 // 地址里带着 redirect，登录后回到原来的页面。
@@ -18,6 +21,7 @@ const route = useRoute()
 const router = useRouter()
 // 演示站的口令固定是 demo，预先填好。
 const pw = ref(isDemo ? 'demo' : '')
+const show = ref(false)
 const error = ref('')
 const busy = ref(false)
 const input = useTemplateRef<{ $el: HTMLInputElement }>('input')
@@ -59,38 +63,65 @@ async function submit() {
 </script>
 
 <template>
-  <div class="flex min-h-dvh flex-col items-center justify-center gap-6 bg-muted/40 p-4">
-    <AppLogo />
-    <Card class="w-full max-w-sm">
-      <CardHeader>
-        <CardTitle>登录控制台</CardTitle>
-        <CardDescription>{{ isDemo ? '演示站，口令是 demo，数据是模拟的。' : '输入启动时设置的管理口令。' }}</CardDescription>
-      </CardHeader>
-      <CardContent>
-        <form class="grid gap-4" @submit.prevent="submit">
-          <!-- 给密码管理器的用户名：只有口令框的表单，1Password 等有时认不准，保存的条目也没有用户名 -->
-          <input type="text" name="username" autocomplete="username" value="admin" hidden />
-          <Field :data-invalid="!!error || undefined">
-            <FieldLabel for="admin-password">管理口令</FieldLabel>
-            <Input
-              id="admin-password"
-              ref="input"
-              v-model="pw"
-              type="password"
-              name="password"
-              autocomplete="current-password"
-              placeholder="KIRO2API_ADMIN_PASSWORD"
-              :aria-invalid="!!error || undefined"
-              aria-describedby="admin-password-error"
-              @input="error = ''"
-            />
-            <FieldError id="admin-password-error" :errors="error ? [error] : []" />
-          </Field>
-          <Button type="submit" class="w-full" :disabled="busy">
-            <Loader2 v-if="busy" class="animate-spin" />{{ busy ? '验证中…' : '进入' }}
-          </Button>
-        </form>
-      </CardContent>
-    </Card>
+  <div class="relative isolate flex min-h-dvh flex-col items-center justify-center overflow-hidden bg-background px-4 py-16">
+    <!-- 背景：顶部的品牌色柔光，纯 CSS，离线可用。不铺网格之类的纹理，免得线条穿过文字干扰阅读 -->
+    <div
+      aria-hidden="true"
+      class="pointer-events-none absolute top-0 left-1/2 -z-10 h-80 w-[min(44rem,100%)] -translate-x-1/2 -translate-y-1/2 rounded-full bg-violet-500/20 blur-3xl"
+    />
+
+    <!-- 登录前也能切换主题、去仓库。ThemeToggle 的根不渲染元素，按钮直接排在这一行里 -->
+    <div class="absolute top-[max(0.75rem,env(safe-area-inset-top))] right-3 flex items-center gap-1">
+      <ThemeToggle />
+      <Button variant="ghost" size="icon" as-child>
+        <a :href="repoUrl" target="_blank" rel="noopener noreferrer" aria-label="GitHub"><GitHubIcon class="size-4" /></a>
+      </Button>
+    </div>
+
+    <div class="w-full max-w-sm">
+      <div class="mb-8 flex flex-col items-center gap-5 text-center">
+        <LogoMark class="size-12 rounded-xl shadow-lg shadow-violet-500/25" />
+        <div class="space-y-1.5">
+          <h1 class="text-2xl font-semibold tracking-tight">登录 {{ appName }}</h1>
+          <p class="text-sm text-muted-foreground">{{ isDemo ? '演示站，口令是 demo，数据是模拟的' : '输入启动时设置的管理口令' }}</p>
+        </div>
+      </div>
+
+      <Card class="bg-card/70 shadow-xl shadow-violet-950/5 backdrop-blur-md">
+        <CardContent>
+          <form class="grid gap-5" @submit.prevent="submit">
+            <!-- 给密码管理器的用户名：只有口令框的表单，1Password 等有时认不准，保存的条目也没有用户名 -->
+            <input type="text" name="username" autocomplete="username" value="admin" hidden />
+            <Field :data-invalid="!!error || undefined">
+              <FieldLabel for="admin-password">管理口令</FieldLabel>
+              <InputGroup>
+                <InputGroupInput
+                  id="admin-password"
+                  ref="input"
+                  v-model="pw"
+                  :type="show ? 'text' : 'password'"
+                  name="password"
+                  autocomplete="current-password"
+                  placeholder="KIRO2API_ADMIN_PASSWORD"
+                  :aria-invalid="!!error || undefined"
+                  aria-describedby="admin-password-error"
+                  @input="error = ''"
+                />
+                <InputGroupAddon align="inline-end">
+                  <InputGroupButton size="icon-xs" :aria-label="show ? '隐藏口令' : '显示口令'" @click="show = !show">
+                    <EyeOff v-if="show" />
+                    <Eye v-else />
+                  </InputGroupButton>
+                </InputGroupAddon>
+              </InputGroup>
+              <FieldError id="admin-password-error" :errors="error ? [error] : []" />
+            </Field>
+            <Button type="submit" class="w-full" :disabled="busy">
+              <Loader2 v-if="busy" class="animate-spin" />{{ busy ? '验证中…' : '登录' }}
+            </Button>
+          </form>
+        </CardContent>
+      </Card>
+    </div>
   </div>
 </template>
