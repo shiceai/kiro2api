@@ -6,8 +6,9 @@ import { toast } from 'vue-sonner'
 import { api, errorMessage, type MeteringView, type Price, type PriceRow, type PriceSourceStatus, type PricesView } from '@/api/client'
 import { cacheRates, fmtRate } from '@/lib/cost'
 import { setMetering } from '@/lib/metering'
+import { officialModelId } from '@/lib/models'
 import { toastError } from '@/lib/toast'
-import { cn, fmtAgo, fmtNum } from '@/lib/utils'
+import { fmtAgo, fmtNum } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import SettingCard from './SettingCard.vue'
@@ -21,8 +22,9 @@ import IconAction from '@/components/IconAction.vue'
 import LoadError from '@/components/LoadError.vue'
 import PriceDialog from './PriceDialog.vue'
 
-// 价格：上面是官方价格页的同步状态（可立即同步）和用量口径（扣除 Kiro 系统提示、下游计费倍率，修改栏保存），
-// 下面是号池里各模型家族的价格，可手动设价或恢复官方价。价格只用来估算用量的费用，不扣费。
+// 价格：上面是官方价格页的同步状态（可立即同步）、用量口径（扣除 Kiro 系统提示、模拟提示缓存）和成本折算（Credit 单价、
+// 下游倍率、按 credit 对齐），后两张卡片是同一个设置，共用保存栏；下面是号池里各模型家族的价格，有价格的列成表格，
+// 没有价格的排成标签，都可手动设价，手动价可恢复官方价。价格只用来估算用量的费用，不扣费。
 const router = useRouter()
 const view = ref<PricesView | null>(null)
 const loadError = ref('')
@@ -155,11 +157,10 @@ async function revert(row: PriceRow) {
   }
 }
 
-// 有价格的在前，各自按名字排。
-const rows = computed(() => {
-  const list = [...(view.value?.models ?? [])]
-  return list.sort((a, b) => Number(!a.price) - Number(!b.price) || a.model.localeCompare(b.model))
-})
+// 有价格的列进表格，没有价格的排成标签（点一下设价），各自按名字排。
+const allRows = computed(() => [...(view.value?.models ?? [])].sort((a, b) => a.model.localeCompare(b.model)))
+const rows = computed(() => allRows.value.filter((r) => r.price))
+const unpriced = computed(() => allRows.value.filter((r) => !r.price))
 
 const tierOrder = ['low', 'medium', 'high', 'xhigh']
 // 号池里属于这个家族的档位，如 low、medium、high；没有档位的模型不显示。
@@ -177,21 +178,22 @@ function current(p: Price) {
 }
 const kTokens = (n: number) => `${Math.round(n / 1000)}K`
 const md = (ms: number) => `${new Date(ms).getMonth() + 1} 月 ${new Date(ms).getDate()} 日`
-// 价格下面的补充说明：用的是别的型号的官方价（别名）、限时价什么时候恢复原价、长提示的分档价。
+// 价格下面的补充说明：用的是别的型号的官方价（别名；只是同一模型的官方写法时不提）、限时价什么时候恢复原价、长提示的分档价。
 function note(row: PriceRow): string {
   const e = row.price
   if (!e) return ''
   const p = e.price
   const parts: string[] = []
-  if (e.model !== row.model) parts.push(`按 ${e.model} 的官方价`)
+  if (e.model !== row.model && e.model !== officialModelId(row.model)) parts.push(`按 ${e.model} 的官方价`)
   if (p.promo && p.promo.end > now) parts.push(`限时价，${md(p.promo.end)}起输入 ${fmtRate(p.input)}、输出 ${fmtRate(p.output)}`)
   else if (p.tier) parts.push(`提示超过 ${kTokens(p.tier.threshold)} 时输入 ${fmtRate(p.tier.input)}、输出 ${fmtRate(p.tier.output)}`)
   return parts.join('；')
 }
 function sourceText(row: PriceRow): string {
-  if (!row.price) return '没有价格'
-  return row.price.source === 'manual' ? '手动' : '官方'
+  return row.price?.source === 'manual' ? '手动' : '官方'
 }
+// 价格表空着时的说明：号池里没有模型，或模型都还没有价格（都在下面的标签里）。
+const emptyText = computed(() => (allRows.value.length ? '还没有模型有价格' : '号池里还没有模型'))
 </script>
 
 <template>
@@ -223,39 +225,48 @@ function sourceText(row: PriceRow): string {
         <p v-if="view && !view.auto_sync" class="text-xs text-muted-foreground">自动同步已关闭（KIRO2API_PRICE_SYNC=off），需要时点"立即同步"。</p>
       </SettingCard>
 
-      <SettingCard v-if="form" title="用量口径" description="记进用量、报给下游的 token 和管理端显示的计费">
+      <!-- 用量口径和成本折算是同一个设置（用量口径），拆成两张卡片：前者决定 token 怎么算，后者是 credit 和倍率；共用保存栏 -->
+      <SettingCard v-if="form" title="用量口径" description="记进用量、报给下游的 token 怎么算">
         <template #info>
           <p>Kiro 在每个请求里自带系统提示（新模型约 1.9K token，4.5 代约 4.1K）。Claude 模型上游只报上下文占用百分比，按它折算的输入含这部分；扣除后记进用量和报给下游的输入和官方 API 一致。</p>
           <p>每个模型第一次用到时，用号池里的账号发一条极短的请求测出系统提示的大小，之后每天重测。测量请求记进用量，密钥显示为"系统提示测量"。</p>
           <p>Kiro 上游自己做缓存，但不报 Claude 模型的缓存读写数。模拟提示缓存按官方规则（客户端的缓存断点、5 分钟或 1 小时过期、按 API Key 共享）算出缓存读取和写入，报给下游、按缓存价算费用；客户端没写缓存断点的请求按官方规则不缓存。</p>
-          <p>下游倍率只给管理员看成本：下游计费 = 官方价费用 × 倍率，只在管理端显示，不扣费；按当前倍率算，改倍率后历史记录也按新倍率显示。</p>
-          <p>按 credit 对齐用自己的对齐倍率（下游实际收费的倍率），和下游倍率分开：请求结束后按实际扣的 credit 调整缓存读取、写入和普通输入的分配（总量不变），让官方价费用 × 对齐倍率 = credit × 单价，下游按这个倍率计费时每条记录都和 credit 折算一致。每条记录存下对齐时的倍率和单价，之后改设置不影响已有记录。开着时报给下游的缓存读写不再是官方口径，缓存命中率也跟着变。输出多的请求（Kiro 按输出扣的 credit 折合官方输出价的约两成，对齐倍率低于这个比例时补不上）、输入很少或新增内容远多于已缓存部分的请求调到极限也对不齐，用量页会标出来。</p>
-          <p>Credit 单价用来把 credit 折合成美元，悬停 credit 时显示。Kiro 付费套餐里的 credit 是 $0.02（如 Pro $20 含 1000），加购的是 $0.04；加购用得多的可以设成两者之间。同样按当前单价算。</p>
         </template>
         <SettingRow label="扣除 Kiro 系统提示" description="输入 token 不含 Kiro 自带的系统提示" input-id="mt-deduct">
           <Switch id="mt-deduct" v-model="form.deduct" />
         </SettingRow>
+        <!-- 已测出的系统提示：附属于上面的开关，浅底框和设置行区分 -->
         <div v-if="form.deduct" class="py-4 text-xs first:pt-0 last:pb-0">
-          <template v-if="metering?.overheads.length">
-            <div class="mb-1.5 text-muted-foreground">已测出的系统提示（token）</div>
-            <dl class="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-x-4 gap-y-1 tabular-nums">
-              <template v-for="o in metering.overheads" :key="o.model">
-                <dt class="truncate">{{ o.model }}</dt>
-                <dd class="text-right">{{ fmtNum(o.tokens) }}</dd>
-                <dd class="text-right text-muted-foreground">{{ fmtAgo(o.measured_at) }}</dd>
-              </template>
-            </dl>
-          </template>
-          <p v-else class="text-muted-foreground">还没测过，模型第一次用到时自动测量</p>
+          <div class="rounded-md bg-muted/50 px-3 py-2.5">
+            <template v-if="metering?.overheads.length">
+              <div class="mb-1.5 text-muted-foreground">已测出的系统提示（token）</div>
+              <dl class="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-x-4 gap-y-1 tabular-nums">
+                <template v-for="o in metering.overheads" :key="o.model">
+                  <dt class="truncate">{{ o.model }}</dt>
+                  <dd class="text-right">{{ fmtNum(o.tokens) }}</dd>
+                  <dd class="text-right text-muted-foreground">{{ fmtAgo(o.measured_at) }}</dd>
+                </template>
+              </dl>
+            </template>
+            <p v-else class="text-muted-foreground">还没测过，模型第一次用到时自动测量</p>
+          </div>
         </div>
         <SettingRow label="模拟提示缓存" description="按官方规则报缓存读写" input-id="mt-cache">
           <Switch id="mt-cache" v-model="form.cache" />
         </SettingRow>
-        <SettingRow label="下游倍率" description="给管理员看的下游计费，留空不显示" input-id="mt-rate">
-          <UnitInput id="mt-rate" v-model="form.rate" unit="倍" :min="0" :max="100" :step="0.01" label="下游倍率" />
-        </SettingRow>
+      </SettingCard>
+
+      <SettingCard v-if="form" title="成本折算" description="credit 折合美元、下游计费和按 credit 对齐">
+        <template #info>
+          <p>Credit 单价用来把 credit 折合成美元，悬停 credit 时显示。Kiro 付费套餐里的 credit 是 $0.02（如 Pro $20 含 1000），加购的是 $0.04；加购用得多的可以设成两者之间。按当前单价算。</p>
+          <p>下游倍率只给管理员看成本：下游计费 = 官方价费用 × 倍率，只在管理端显示，不扣费；按当前倍率算，改倍率后历史记录也按新倍率显示。</p>
+          <p>按 credit 对齐用自己的对齐倍率（下游实际收费的倍率），和下游倍率分开：请求结束后按实际扣的 credit 调整缓存读取、写入和普通输入的分配（总量不变），让官方价费用 × 对齐倍率 = credit × 单价，下游按这个倍率计费时每条记录都和 credit 折算一致。每条记录存下对齐时的倍率和单价，之后改设置不影响已有记录。开着时报给下游的缓存读写不再是官方口径，缓存命中率也跟着变。输出多的请求（Kiro 按输出扣的 credit 折合官方输出价的约两成，对齐倍率低于这个比例时补不上）、输入很少或新增内容远多于已缓存部分的请求调到极限也对不齐，用量页会标出来。</p>
+        </template>
         <SettingRow label="Credit 单价" description="悬停 credit 时折合成美元，留空不折合" input-id="mt-credit-price">
           <UnitInput id="mt-credit-price" v-model="form.creditPrice" unit="美元" :min="0" :max="100" :step="0.001" label="Credit 单价" />
+        </SettingRow>
+        <SettingRow label="下游倍率" description="给管理员看的下游计费，留空不显示" input-id="mt-rate">
+          <UnitInput id="mt-rate" v-model="form.rate" unit="倍" :min="0" :max="100" :step="0.01" label="下游倍率" />
         </SettingRow>
         <SettingRow
           label="缓存读写按 credit 对齐"
@@ -264,8 +275,9 @@ function sourceText(row: PriceRow): string {
         >
           <Switch id="mt-align" v-model="form.align" :disabled="!canAlign && !form.align" />
         </SettingRow>
-        <SettingRow label="对齐倍率" description="下游实际按官方价收费的倍率，如 0.1" input-id="mt-align-rate">
-          <UnitInput id="mt-align-rate" v-model="form.alignRate" unit="倍" :min="0" :max="100" :step="0.01" :disabled="!form.align" label="对齐倍率" />
+        <!-- 对齐倍率只在打开对齐时出现 -->
+        <SettingRow v-if="form.align" label="对齐倍率" description="下游实际按官方价收费的倍率，如 0.1" input-id="mt-align-rate">
+          <UnitInput id="mt-align-rate" v-model="form.alignRate" unit="倍" :min="0" :max="100" :step="0.01" label="对齐倍率" />
         </SettingRow>
       </SettingCard>
     </SettingGrid>
@@ -275,7 +287,7 @@ function sourceText(row: PriceRow): string {
         <p>号池里的模型按家族列出，各档位同价，推理 Token 按输出价算。缓存写入是 5 分钟档的价格，悬停看 1 小时档。</p>
         <p>手动价优先于官方价；没有价格的模型不计费用，设价后之前的调用记录会补算，已算过的不变。</p>
       </template>
-      <!-- 窄屏：卡片列表 -->
+      <!-- 窄屏：卡片列表（只列有价格的，没有价格的在最下面排成标签） -->
       <div class="divide-y border-t sm:hidden">
         <div v-for="row in rows" :key="row.model" class="flex items-start gap-3 px-6 py-3">
           <div class="min-w-0 flex-1 space-y-1">
@@ -303,10 +315,10 @@ function sourceText(row: PriceRow): string {
             </IconAction>
           </div>
         </div>
-        <p v-if="view && !rows.length" class="px-4 py-8 text-center text-sm text-muted-foreground">号池里还没有模型</p>
+        <p v-if="view && !rows.length" class="px-4 py-8 text-center text-sm text-muted-foreground">{{ emptyText }}</p>
       </div>
 
-      <!-- 宽屏：表格 -->
+      <!-- 宽屏：表格（只列有价格的） -->
       <div class="hidden border-t sm:block">
         <Table>
           <TableHeader>
@@ -335,13 +347,7 @@ function sourceText(row: PriceRow): string {
                 <TableCell class="text-right tabular-nums">{{ fmtRate(cacheRates(current(row.price.price)).read) }}</TableCell>
                 <TableCell class="text-right tabular-nums">{{ fmtRate(current(row.price.price).output) }}</TableCell>
               </template>
-              <template v-else>
-                <TableCell class="text-right text-muted-foreground">—</TableCell>
-                <TableCell class="text-right text-muted-foreground">—</TableCell>
-                <TableCell class="text-right text-muted-foreground">—</TableCell>
-                <TableCell class="text-right text-muted-foreground">—</TableCell>
-              </template>
-              <TableCell :class="cn('whitespace-nowrap', !row.price && 'text-muted-foreground')">{{ sourceText(row) }}</TableCell>
+              <TableCell class="whitespace-nowrap">{{ sourceText(row) }}</TableCell>
               <TableCell class="px-6">
                 <div class="flex justify-center gap-0.5">
                   <IconAction label="设置价格" @click="edit(row)"><Pencil /></IconAction>
@@ -357,9 +363,29 @@ function sourceText(row: PriceRow): string {
                 </div>
               </TableCell>
             </TableRow>
-            <TableEmpty v-if="view && !rows.length" :colspan="7">号池里还没有模型</TableEmpty>
+            <TableEmpty v-if="view && !rows.length" :colspan="7">{{ emptyText }}</TableEmpty>
           </TableBody>
         </Table>
+      </div>
+
+      <!-- 没有价格的模型：排成标签（同模型列表卡片里的对外模型），点一下打开设价弹窗；设了价就进上面的表格 -->
+      <div v-if="unpriced.length" class="space-y-2 border-t px-6 pt-4">
+        <div class="flex items-baseline justify-between gap-3 text-sm">
+          没有价格
+          <span class="text-xs text-muted-foreground tabular-nums">{{ unpriced.length }} 个，不计费用</span>
+        </div>
+        <div class="flex flex-wrap gap-1.5">
+          <button
+            v-for="row in unpriced"
+            :key="row.model"
+            type="button"
+            class="inline-flex cursor-pointer items-center rounded-md border px-2 py-0.5 text-xs outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50"
+            :title="tiersOf(row) ? `${tiersOf(row)}；点击设置价格` : `点击设置 ${row.model} 的价格`"
+            @click="edit(row)"
+          >
+            {{ row.model }}
+          </button>
+        </div>
       </div>
     </SettingCard>
 

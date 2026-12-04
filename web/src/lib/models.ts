@@ -83,6 +83,10 @@ export function modelOptions(accounts: Account[]): ModelOption[] {
   })
 }
 
+// officialModelId 是 Claude 模型的官方写法，同服务端 kiro.OfficialModelID：Kiro 的 claude-opus-5.5 写成 claude-opus-5-5，
+// 其它模型原样。
+export const officialModelId = (id: string) => id.replace(/^(claude-[a-z]+-\d+)\.(\d+)$/, '$1-$2')
+
 // 对外模型列表的隐藏规则，和服务端一样：每行一个完整模型名或带 * 的通配，# 开头是注释，不分大小写；
 // 规则写对外的 id（Claude 是官方写法）或 Kiro 目录里的 ID 都能匹配。
 const escapeRe = (x: string) => x.replace(/[.+?^${}()|[\]\\]/g, (c) => '\\' + c)
