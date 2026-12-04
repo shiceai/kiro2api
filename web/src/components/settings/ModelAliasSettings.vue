@@ -177,36 +177,40 @@ async function test() {
           </Popover>
           <Switch id="alias-presets" v-model="form.use_presets" />
         </SettingRow>
-        <Field class="py-4 last:pb-0">
+        <!-- 规则里的 => 关掉字体的上下文替换（calt），否则显示成箭头，照着输入箭头字符的规则不生效 -->
+        <Field class="py-4 first:pt-0">
           <FieldLabel for="alias-rules">自定义规则</FieldLabel>
           <Textarea
             id="alias-rules"
             v-model="form.rules"
             rows="6"
             spellcheck="false"
-            class="text-[13px]"
+            class="text-[13px] [font-feature-settings:'calt'_0]"
             placeholder="claude-3*haiku* => claude-haiku-4.5&#10;# 旧版本统一用新模型：&#10;claude-3-7-sonnet => claude-sonnet-4.5"
           />
-          <FieldDescription>每行一条 别名 =&gt; 目标，别名可以用 * 通配，# 开头是注释</FieldDescription>
+          <FieldDescription class="[font-feature-settings:'calt'_0]">每行一条 别名 =&gt; 目标，别名可以用 * 通配，# 开头是注释</FieldDescription>
+        </Field>
+        <Field class="pt-4">
+          <FieldLabel for="alias-test">试一下</FieldLabel>
+          <form class="flex gap-2" @submit.prevent="test">
+            <Input id="alias-test" v-model="testModel" placeholder="如 claude-sonnet-5-5-20261015" class="min-w-0 flex-1" />
+            <Button type="submit" variant="outline" :disabled="testing || !testModel.trim()">解析</Button>
+          </form>
+          <FieldDescription>按已保存的规则，看一个模型名最终用哪个模型</FieldDescription>
+          <dl v-if="result" class="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-x-3 gap-y-2 text-sm">
+            <dt class="text-muted-foreground">命中规则</dt>
+            <dd v-if="result.rule">{{ result.rule.pattern }} → {{ result.rule.target }}</dd>
+            <dd v-else class="text-muted-foreground">没有（{{ result.target === result.model.toLowerCase() ? '原名' : '去掉后缀后' }}直接用）</dd>
+            <dt class="text-muted-foreground">交给号池</dt>
+            <dd class="wrap-anywhere">{{ result.target }}</dd>
+            <dt class="text-muted-foreground">实际模型</dt>
+            <dd v-if="result.resolved" class="wrap-anywhere">{{ result.resolved }}</dd>
+            <dd v-else class="text-destructive">号池里没有这个模型</dd>
+          </dl>
         </Field>
       </SettingCard>
-
-      <SettingCard title="试一下" description="看一个模型名最终会用哪个模型（按已保存的规则）">
-        <form class="flex gap-2" @submit.prevent="test">
-          <Input v-model="testModel" aria-label="模型名" placeholder="如 claude-sonnet-5-5-20261015" class="min-w-0 flex-1" />
-          <Button type="submit" variant="outline" :disabled="testing || !testModel.trim()">解析</Button>
-        </form>
-        <dl v-if="result" class="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-x-3 gap-y-2 pt-4 text-sm">
-          <dt class="text-muted-foreground">命中规则</dt>
-          <dd v-if="result.rule">{{ result.rule.pattern }} → {{ result.rule.target }}</dd>
-          <dd v-else class="text-muted-foreground">没有（{{ result.target === result.model.toLowerCase() ? '原名' : '去掉后缀后' }}直接用）</dd>
-          <dt class="text-muted-foreground">交给号池</dt>
-          <dd class="wrap-anywhere">{{ result.target }}</dd>
-          <dt class="text-muted-foreground">实际模型</dt>
-          <dd v-if="result.resolved" class="wrap-anywhere">{{ result.resolved }}</dd>
-          <dd v-else class="text-destructive">号池里没有这个模型</dd>
-        </dl>
-      </SettingCard>
+      <!-- 思考过程放在模型列表前面：两列时和模型别名排在左列，右列是较长的模型列表，两边大致等高 -->
+      <ThinkingCard />
 
       <SettingCard v-if="list" title="模型列表" description="调整下游获取到的模型列表，不影响调用">
         <template #info>
@@ -267,7 +271,6 @@ async function test() {
           </div>
         </div>
       </SettingCard>
-      <ThinkingCard />
     </SettingGrid>
 
     <UnsavedBar :dirty="dirty" :saving="saving" @save="save" @discard="discard" />
