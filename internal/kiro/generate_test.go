@@ -217,12 +217,15 @@ func TestGenerateSystemOverhead(t *testing.T) {
 		m.Get("usage.input_tokens").Int() != u.InputTokens {
 		t.Fatalf("扣除系统提示：%+v %s", u, m.Get("usage"))
 	}
+	if u.InputEstimate <= 0 || u.InputEstimate == u.InputTokens {
+		t.Fatalf("按占用折算时应带上本地估算的输入，和折算的输入分开：%+v", u)
+	}
 	if _, u = run(30000, answer, ev("contextUsageEvent", `{"contextUsagePercentage":2.5}`)); u.InputTokens != 0 || u.SystemTokens != 25000-u.OutputTokens {
 		t.Fatalf("最多扣到 0：%+v", u)
 	}
 	_, u = run(1890, answer, ev("metadataEvent", `{"tokenUsage":{"uncachedInputTokens":120,"outputTokens":30}}`))
-	if u.Estimated || u.SystemTokens != 0 || u.InputTokens != 120 {
-		t.Fatalf("上游报了用量时不扣：%+v", u)
+	if u.Estimated || u.SystemTokens != 0 || u.InputTokens != 120 || u.InputEstimate != 0 {
+		t.Fatalf("上游报了用量时不扣、不带本地估算：%+v", u)
 	}
 }
 

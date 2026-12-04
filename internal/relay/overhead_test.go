@@ -75,6 +75,11 @@ func TestSystemOverhead(t *testing.T) {
 	if got := systemTokens(deducted); got != int64(o.Tokens) || deducted.PromptTokens+int64(o.Tokens) < 2900 || deducted.PromptTokens > 100 {
 		t.Fatalf("扣除后的输入 %d、扣掉 %d，测出 %d", deducted.PromptTokens, got, o.Tokens)
 	}
+	var dd store.UsageDetail
+	_ = json.Unmarshal(deducted.Detail, &dd)
+	if dd.InputEstimate <= 0 {
+		t.Fatalf("详情应记下本地估算的输入：%s", deducted.Detail)
+	}
 	measured := 0
 	for _, r := range records[2:] {
 		if r.APIKeyID == MeasureKeyID {

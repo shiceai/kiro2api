@@ -22,6 +22,8 @@ type trace struct {
 	requestBody string
 	// systemTokens 是从输入里扣掉的 Kiro 系统提示（见 overhead.go）。
 	systemTokens int64
+	// inputEstimate 是本地估算的输入（只在输入按上下文占用折算时有），记进详情对照用。
+	inputEstimate int64
 	// cache 是提示缓存的模拟结果（见 promptcache.go），没模拟时为 nil。
 	cache *store.UsageCache
 }
@@ -67,14 +69,15 @@ func (t *trace) detail(c *call, uerr *store.UsageError, cost *store.UsageCost) j
 			CooldownWaitMs: t.cooldownWaitMs(),
 			AcquireMs:      ms(c.acquireDur),
 		},
-		Attempts:     t.attempts,
-		Error:        uerr,
-		Cost:         cost,
-		Affinity:     t.affinity,
-		Request:      t.request,
-		RequestBody:  t.requestBody,
-		SystemTokens: t.systemTokens,
-		Cache:        t.cache,
+		Attempts:      t.attempts,
+		Error:         uerr,
+		Cost:          cost,
+		Affinity:      t.affinity,
+		Request:       t.request,
+		RequestBody:   t.requestBody,
+		SystemTokens:  t.systemTokens,
+		InputEstimate: t.inputEstimate,
+		Cache:         t.cache,
 	}
 	// 账号检测的租约不占并发名额（Limit 为 0），不记并发占用。
 	if c.lease.Limit > 0 {

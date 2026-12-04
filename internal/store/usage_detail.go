@@ -29,6 +29,9 @@ type UsageDetail struct {
 	WebSearch *UsageWebSearch `json:"web_search,omitempty"`
 	// SystemTokens 是从输入里扣掉的 Kiro 系统提示（设置 → 价格的"扣除 Kiro 系统提示"），没扣时为 0。
 	SystemTokens int64 `json:"system_tokens,omitempty"`
+	// InputEstimate 是本地估算的输入 token，只在输入按上下文占用折算时记，和折算出的输入（含扣掉的系统提示）对照用：
+	// Kiro 没返回的思考在占用里、被算进了输入。只记录，不参与计费。
+	InputEstimate int64 `json:"input_estimate,omitempty"`
 	// Cache 是提示缓存的模拟结果（设置 → 价格的"模拟提示缓存"），没模拟时为空。
 	Cache *UsageCache `json:"cache,omitempty"`
 }

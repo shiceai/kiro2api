@@ -32,6 +32,9 @@ type Usage struct {
 	ContextPercent float64
 	// SystemTokens 是从输入里扣掉的 Kiro 系统提示（见 Request.SetSystemOverhead），没扣时为 0。
 	SystemTokens int64
+	// InputEstimate 是本地估算的输入（Request.InputEstimate），只在输入按上下文占用折算时给，没用时为 0。
+	// 和折算出的输入对照用：Kiro 只返回思考的摘要（不要思考时也会思考、不返回），没返回的思考在占用里、被算进了输入。
+	InputEstimate int64
 	// CacheWrite1hTokens 是 CacheWriteTokens 里 1 小时档的部分。
 	CacheWrite1hTokens int64
 	// CacheSimulated 为真表示缓存读写是模拟的（见 Request.SetCacheShares），不是上游报的。
@@ -366,6 +369,7 @@ func (a *assembler) usage() Usage {
 		// 占用里还有 Kiro 自带的系统提示，客户端没发，官方 API 也不算；设了就扣掉（最多扣到 0）。
 		u.SystemTokens = min(int64(a.req.systemOverhead), in)
 		u.InputTokens = in - u.SystemTokens
+		u.InputEstimate = int64(a.req.InputEstimate)
 	}
 	if s := a.req.cacheShares; s.simulated() {
 		u.InputTokens, u.CacheReadTokens, u.CacheWriteTokens, u.CacheWrite1hTokens = s.split(u.InputTokens)
