@@ -104,10 +104,13 @@ type listedAlias struct {
 //     但名字能用，照样列出，目标是它实际对应的模型（对外 ID）；名字就是那个模型的对外 ID 或 Kiro 的 ID 时不列，免得重复；
 //   - 被前面的规则抢先的不列（名字换成了别的目标，和这条规则写的不一样）。
 //
+// 同一个名字（不分大小写）只列一次：号池本来就认的名字写了几条只差大小写的规则时，每条都能通过上面的判断。
+//
 // 目标要在 scope 的账号目录里（只查内存），allow 允许解析后的模型名（Key 的"允许的模型"按换过之后的模型判断，和调用一致）。
 func (s *Service) aliasModels(scope pool.Scope, allow func(model string) bool) []listedAlias {
 	rules := s.aliases.list()
 	out := []listedAlias{}
+	seen := map[string]bool{}
 	for i := range rules {
 		r := &rules[i]
 		if strings.Contains(r.Pattern, "*") {
@@ -130,9 +133,11 @@ func (s *Service) aliasModels(scope pool.Scope, allow func(model string) bool) [
 		default:
 			continue
 		}
-		if !s.relay.HasModel(scope, res.Target) || !allow(res.Target) {
+		key := strings.ToLower(name)
+		if seen[key] || !s.relay.HasModel(scope, res.Target) || !allow(res.Target) {
 			continue
 		}
+		seen[key] = true
 		out = append(out, listedAlias{ID: name, Target: target})
 	}
 	return out

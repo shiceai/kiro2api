@@ -860,12 +860,16 @@ const officialId = (id: string) => id.replace(/^(claude-[a-z]+-\d+)\.(\d+)$/, '$
 const listableAliases = () => {
   const rules = customAliases()
   const out: { id: string; target: string }[] = []
+  // 同一个名字（不分大小写）只列一次，同服务端。
+  const push = (id: string, target: string) => {
+    if (!out.some((a) => a.id.toLowerCase() === id.toLowerCase())) out.push({ id, target })
+  }
   for (const r of rules.filter((r) => !r.pattern.includes('*'))) {
     if (knownModel(r.pattern)) {
       const id = normalizeModel(r.pattern)
-      if (r.pattern !== id && r.pattern !== officialId(id)) out.push({ id: r.name, target: officialId(id) })
+      if (r.pattern !== id && r.pattern !== officialId(id)) push(r.name, officialId(id))
     } else if (rules.find((x) => aliasGlob(x.pattern, r.pattern)) === r && knownModel(r.target)) {
-      out.push({ id: r.name, target: r.target })
+      push(r.name, r.target)
     }
   }
   return out

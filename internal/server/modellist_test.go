@@ -119,6 +119,7 @@ func TestListAliases(t *testing.T) {
 		"my-pro => claude-sonnet-5.5",                   // 被第一条抢先
 		"old-20250101 => claude-opus-5.5",               // 日期后缀会被去掉，这条匹配不到
 		"claude-haiku-4-5-20251001 => claude-haiku-4-5", // 号池本来就认（去掉日期就是 Haiku 4.5）
+		"Claude-Haiku-4-5-20251001 => claude-haiku-4-5", // 同一个名字只差大小写：只列一次
 	}, "\n")
 	raw, _ := json.Marshal(modelAliasView{UsePresets: true, Rules: rules})
 	if resp := doReq(t, srv, http.MethodPut, "/api/admin/settings/model-aliases", nil, string(raw)); resp.StatusCode != http.StatusOK {
