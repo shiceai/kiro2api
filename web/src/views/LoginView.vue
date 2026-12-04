@@ -12,6 +12,8 @@ import AppLogo from '@/components/AppLogo.vue'
 
 // 登录：提交时先用输入的口令请求 /api/admin/session 当场校验，对了才保存并进入；口令失效被踢回来时
 // 地址里带着 redirect，登录后回到原来的页面。
+// 照顾密码管理器（1Password 等）：它们填完口令紧接着点登录，中间不让页面更新，所以登录按钮不能因为口令为空而禁用
+// （点到的会是还没更新的禁用按钮，点了没反应）；提交时以输入框里的值为准，不依赖填充时派发 input 事件。
 const route = useRoute()
 const router = useRouter()
 // 演示站的口令固定是 demo，预先填好。
@@ -29,7 +31,13 @@ function target(): string {
 }
 
 async function submit() {
-  if (!pw.value || busy.value) return
+  if (busy.value) return
+  pw.value = input.value?.$el?.value ?? pw.value
+  if (!pw.value) {
+    error.value = '输入管理口令'
+    input.value?.$el?.focus()
+    return
+  }
   busy.value = true
   error.value = ''
   try {
@@ -60,6 +68,8 @@ async function submit() {
       </CardHeader>
       <CardContent>
         <form class="grid gap-4" @submit.prevent="submit">
+          <!-- 给密码管理器的用户名：只有口令框的表单，1Password 等有时认不准，保存的条目也没有用户名 -->
+          <input type="text" name="username" autocomplete="username" value="admin" hidden />
           <Field :data-invalid="!!error || undefined">
             <FieldLabel for="admin-password">管理口令</FieldLabel>
             <Input
@@ -67,6 +77,7 @@ async function submit() {
               ref="input"
               v-model="pw"
               type="password"
+              name="password"
               autocomplete="current-password"
               placeholder="KIRO2API_ADMIN_PASSWORD"
               :aria-invalid="!!error || undefined"
@@ -75,7 +86,7 @@ async function submit() {
             />
             <FieldError id="admin-password-error" :errors="error ? [error] : []" />
           </Field>
-          <Button type="submit" class="w-full" :disabled="!pw || busy">
+          <Button type="submit" class="w-full" :disabled="busy">
             <Loader2 v-if="busy" class="animate-spin" />{{ busy ? '验证中…' : '进入' }}
           </Button>
         </form>
