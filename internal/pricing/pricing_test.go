@@ -25,7 +25,7 @@ func byModel(entries []Entry) map[string]Entry {
 	return m
 }
 
-// Anthropic 价格页：显示名换算成型号 ID，退役的不读，短、长提示两行合成分档价。
+// Anthropic 价格页：显示名换算成型号 ID，退役但仍列着价格的照样读，短、长提示两行合成分档价。
 func TestParseAnthropic(t *testing.T) {
 	entries, _, err := parseAnthropic(readFixture(t, "anthropic_pricing.md"))
 	if err != nil {
@@ -45,8 +45,12 @@ func TestParseAnthropic(t *testing.T) {
 	if haiku.Input != 100_000 || haiku.Tier == nil || haiku.Tier.Threshold != 100_000 || haiku.Tier.Input != 500_000 {
 		t.Fatalf("haiku 5.5: %+v tier %+v", haiku, haiku.Tier)
 	}
-	if _, ok := m["claude-opus-4-1"]; ok {
-		t.Fatal("retired model should be skipped")
+	// 标了退役、仍列着价格的照样读（说明里套着括号："retired, except on … (Google managed) and Bedrock"）
+	if p := m["claude-opus-4-1"].Price; p.Input != 15_000_000 || p.Output != 75_000_000 || *p.CacheWrite1h != 30_000_000 {
+		t.Fatalf("retired opus 4.1: %+v", p)
+	}
+	if p := m["claude-sonnet-4"].Price; p.Input != 3_000_000 || *p.CacheRead != 300_000 {
+		t.Fatalf("retired sonnet 4: %+v", p)
 	}
 	if _, _, err := parseAnthropic([]byte("# Pricing\n\n## Other\n")); err == nil {
 		t.Fatal("page without Model pricing should fail")

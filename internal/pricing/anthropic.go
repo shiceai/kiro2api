@@ -21,7 +21,8 @@ var (
 )
 
 // parseAnthropic 解析 Anthropic 价格页。型号 ID 按显示名换算（"Claude Opus 5.5" → claude-opus-5-5，
-// Kiro 的 claude-opus-5.5 查价时换成这个写法，见 Candidates）；已退役（retired）的型号不读；"for prompts up to / over N tokens" 两行合成一档分档价。
+// Kiro 的 claude-opus-5.5 查价时换成这个写法，见 Candidates）；标了已退役（retired）、仍列着价格的型号照样读：
+// Kiro 还在提供其中一些（如 Sonnet 4.5），价格设置只列号池里有的模型；"for prompts up to / over N tokens" 两行合成一档分档价。
 func parseAnthropic(data []byte) ([]Entry, []Skip, error) {
 	text := strings.ReplaceAll(string(data), "\r", "")
 	_, section, found := strings.Cut(text, "\n## Model pricing")
@@ -63,9 +64,6 @@ func parseAnthropic(data []byte) ([]Entry, []Skip, error) {
 			continue
 		}
 		name, note := m[1], m[2]
-		if strings.Contains(note, "retired") {
-			continue
-		}
 		model := strings.NewReplacer(" ", "-", ".", "-").Replace(strings.ToLower(name))
 		p := byModel[model]
 		if p == nil {
@@ -100,7 +98,7 @@ func parseAnthropic(data []byte) ([]Entry, []Skip, error) {
 				continue
 			}
 			p.upTo = n
-		} else if note != "" && !strings.Contains(note, "limited availability") {
+		} else if note != "" && !strings.Contains(note, "limited availability") && !strings.Contains(note, "retired") {
 			p.issue = "型号说明不认识"
 			continue
 		}
