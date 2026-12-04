@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { api, type ModelListResponse } from '@/api/client'
+import { hiddenBy, hiddenRules } from '@/lib/models'
 import { buildClients, defaultBase, guideKey, keyPlaceholder, loadBase, saveBase } from '@/lib/guide'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -21,13 +22,14 @@ const base = ref(loadBase())
 watch(base, (v) => saveBase(v))
 const cleanBase = computed(() => base.value.trim().replace(/\/+$/, '') || defaultBase())
 
-// 模型名和下游 /v1/models 里的一致（Claude 用官方写法）。
+// 模型名和下游 /v1/models 里的一致（Claude 用官方写法，隐藏的不列）。
 const models = ref<string[]>([])
 const model = ref('claude-sonnet-5-5')
 onMounted(async () => {
   try {
     const res = await api.get<ModelListResponse>('/api/admin/settings/model-list')
-    const list = res.models.map((m) => m.id)
+    const rules = hiddenRules(res.settings.hidden)
+    const list = res.models.filter((m) => !hiddenBy(rules, m)).map((m) => m.id)
     models.value = list
     if (list.length && !list.includes(model.value)) model.value = list[0]!
   } catch {

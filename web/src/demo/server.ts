@@ -842,7 +842,7 @@ let aliasSettings = { use_presets: true, rules: '' }
 const aliasView = () => ({ settings: aliasSettings, presets: aliasPresets })
 const escapeRegExp = (x: string) => x.replace(/[.+?^${}()|[\]\\]/g, (c) => '\\' + c)
 // 对外模型列表的隐藏规则（演示站只存在内存里）；对外模型取 Kiro 的模型目录。
-let modelListSettings = { hidden: '' }
+let modelListSettings = { hidden: 'auto' }
 // 对外的 id 和服务端一样：Claude 模型用官方写法（claude-opus-5.5 → claude-opus-5-5），带上 Kiro 的 ID。
 const modelListView = () => {
   const models = catalog.models.map((m) => {

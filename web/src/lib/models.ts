@@ -1,5 +1,5 @@
 // 模型目录：账号页的模型数、模型筛选、冷却列表共用。Kiro 的目录里每个模型就是一个能请求的模型，不分档位。
-import type { Account, Cooldown, ModelInfo } from '@/api/client'
+import type { Account, Cooldown, ModelInfo, PublicModel } from '@/api/client'
 
 // ModelEntry 是一个模型：ids 是它对应的模型 ID（就是它自己），tiers 恒为空（保留字段）。
 export interface ModelEntry {
@@ -82,3 +82,24 @@ export function modelOptions(accounts: Account[]): ModelOption[] {
     }
   })
 }
+
+// 对外模型列表的隐藏规则，和服务端一样：每行一个完整模型名或带 * 的通配，# 开头是注释，不分大小写；
+// 规则写对外的 id（Claude 是官方写法）或 Kiro 目录里的 ID 都能匹配。
+const escapeRe = (x: string) => x.replace(/[.+?^${}()|[\]\\]/g, (c) => '\\' + c)
+const globMatch = (pattern: string, s: string) => new RegExp('^' + pattern.split('*').map(escapeRe).join('.*') + '$').test(s)
+
+// hiddenRules 把规则文本拆成小写的模式。
+export function hiddenRules(text: string): string[] {
+  return text
+    .split('\n')
+    .map((l) => l.trim().toLowerCase())
+    .filter((l) => l && !l.startsWith('#'))
+}
+
+// publicModelNames 是规则能匹配的写法：对外的 id 和 Kiro 目录里的 ID（小写）。
+export const publicModelNames = (m: PublicModel) =>
+  [m.id, m.upstream_id].filter((x): x is string => !!x).map((x) => x.toLowerCase())
+
+// hiddenBy 返回隐藏这个模型的第一条规则，没被隐藏时为空。
+export const hiddenBy = (rules: string[], m: PublicModel) =>
+  rules.find((p) => publicModelNames(m).some((n) => globMatch(p, n))) ?? ''

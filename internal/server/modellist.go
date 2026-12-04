@@ -21,12 +21,13 @@ type modelListView struct {
 	Hidden string `json:"hidden"`
 }
 
-// modelListSetting 存在 settings 的 model_list 键，默认不隐藏任何模型。
+// modelListSetting 存在 settings 的 model_list 键，默认隐藏 auto：Kiro 自己挑模型回答，不是 Anthropic 的模型名，
+// 下游不知道按什么计费，官方价格和缓存模拟也都没有；按名字照样能调用，要列出删掉这条规则。
 var modelListSetting = jsonSetting[modelListView]{
 	key:      "model_list",
 	name:     "模型列表设置",
 	limit:    1 << 16,
-	defaults: func() modelListView { return modelListView{} },
+	defaults: func() modelListView { return modelListView{Hidden: "auto"} },
 	validate: func(v modelListView) error {
 		_, err := parseHiddenRules(v.Hidden)
 		return err

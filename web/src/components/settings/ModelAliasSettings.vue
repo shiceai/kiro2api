@@ -11,6 +11,7 @@ import {
   type ModelListSettings,
   type PublicModel,
 } from '@/api/client'
+import { hiddenBy as hiddenByRule, hiddenRules, publicModelNames } from '@/lib/models'
 import { cn } from '@/lib/utils'
 import { toastError } from '@/lib/toast'
 import { Field, FieldDescription, FieldLabel } from '@/components/ui/field'
@@ -71,21 +72,11 @@ onMounted(async () => {
   }
 })
 
-// 隐藏规则的预览和点选，规则和服务端一样：每行一个完整模型名或带 * 的通配，# 开头是注释，不分大小写。
-const escapeRe = (x: string) => x.replace(/[.+?^${}()|[\]\\]/g, (c) => '\\' + c)
-const globMatch = (pattern: string, s: string) => new RegExp('^' + pattern.split('*').map(escapeRe).join('.*') + '$').test(s)
-const hiddenRules = computed(() =>
-  (list.value?.hidden ?? '')
-    .split('\n')
-    .map((l) => l.trim().toLowerCase())
-    .filter((l) => l && !l.startsWith('#')),
-)
-// names 是规则能匹配的写法：对外的 id 和 Kiro 目录里的 ID。
-const names = (m: PublicModel) => [m.id, m.upstream_id].filter((x): x is string => !!x).map((x) => x.toLowerCase())
-// hiddenBy 返回隐藏这个模型的第一条规则，没被隐藏时为空。
-const hiddenBy = (m: PublicModel) => hiddenRules.value.find((p) => names(m).some((n) => globMatch(p, n))) ?? ''
+// 隐藏规则的预览和点选（匹配规则见 lib/models.ts，和服务端一样）。
+const hidePatterns = computed(() => hiddenRules(list.value?.hidden ?? ''))
+const hiddenBy = (m: PublicModel) => hiddenByRule(hidePatterns.value, m)
 // ownRule：规则就是这个模型自己的完整名字（哪种写法都算）。
-const ownRule = (m: PublicModel, rule: string) => names(m).includes(rule)
+const ownRule = (m: PublicModel, rule: string) => publicModelNames(m).includes(rule)
 const hiddenCount = computed(() => publicModels.value.filter((m) => hiddenBy(m)).length)
 // 点一个模型：列着的加一行它的完整名字；被它自己那行隐藏的删掉那行；被通配规则隐藏的要改规则，点了不动。
 function toggleModel(m: PublicModel) {

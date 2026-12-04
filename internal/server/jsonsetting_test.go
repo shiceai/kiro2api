@@ -63,8 +63,8 @@ func TestJSONSettingEndpoints(t *testing.T) {
 	}
 	const ml = "/api/admin/settings/model-list"
 	decode(t, doReq(t, srv, http.MethodGet, ml, nil, ""), &got)
-	if got.Settings != modelListSetting.defaults() {
-		t.Fatalf("默认值不对：%+v", got.Settings)
+	if got.Settings != modelListSetting.defaults() || got.Settings.Hidden != "auto" || !svc.hidden.hides("auto") {
+		t.Fatalf("默认应隐藏 auto：%+v", got.Settings)
 	}
 	if r := doReq(t, srv, http.MethodPut, ml, nil, `{"hidden":"two words"}`); r.StatusCode != http.StatusBadRequest {
 		t.Fatalf("不合法的规则应返回 400，实际 %d", r.StatusCode)
