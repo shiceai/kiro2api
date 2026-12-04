@@ -209,4 +209,12 @@ func TestMessagesModelAlias(t *testing.T) {
 		logs.Records[0].ResolvedModel != "claude-sonnet-4.5" || logs.Records[0].Protocol != "anthropic" {
 		t.Fatalf("usage = %+v", logs.Records)
 	}
+	// 用量页的其它接口选项能筛，只是没有记录；不认识的接口 400。
+	decode(t, doReq(t, srv, http.MethodGet, "/api/admin/usage/logs?protocol=openai", nil, ""), &logs)
+	if len(logs.Records) != 0 {
+		t.Fatalf("openai 应筛不出记录：%+v", logs.Records)
+	}
+	if resp := doReq(t, srv, http.MethodGet, "/api/admin/usage/logs?protocol=foo", nil, ""); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("不认识的接口应 400：%d", resp.StatusCode)
+	}
 }

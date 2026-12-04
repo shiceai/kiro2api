@@ -94,7 +94,7 @@ interface DimFilter {
 // 状态：错误按来源分两档，上游错误（上游返回的）和本地错误（网关拦截或中止、连不上上游、客户端断开）。
 const status = ref<'all' | 'success' | 'upstream' | 'local'>('all')
 const stream = ref<'all' | 'stream' | 'sync'>('all')
-const protocol = ref<'all' | 'gemini' | 'anthropic' | 'openai' | 'openai_responses'>('all')
+const protocol = ref<'all' | 'anthropic' | 'openai' | 'openai_responses' | 'gemini'>('all')
 const dimFilters = ref<Partial<Record<Dimension, DimFilter>>>({})
 const activeDims = computed(() => (['model', 'account', 'apiKey'] as const).filter((d) => dimFilters.value[d]))
 const requestId = ref('')
@@ -285,15 +285,16 @@ const statusOptions = [
   { value: 'local', label: '本地错误' },
 ] as const
 const streamOptions = [{ value: 'all', label: '全部' }, { value: 'stream', label: '流式' }, { value: 'sync', label: '非流式' }] as const
-const protocolLabels: Record<string, string> = { gemini: 'Gemini', anthropic: 'Anthropic', openai: 'OpenAI', openai_responses: 'OpenAI Responses' }
+// 接口：Kiro2API 目前只有 Anthropic 入站，排第一；其余先留着，等做 OpenAI 入站时一起调整。
+const protocolLabels: Record<string, string> = { anthropic: 'Anthropic', openai: 'OpenAI', openai_responses: 'OpenAI Responses', gemini: 'Gemini' }
 const protocolOptions = [
   { value: 'all', label: '全部' },
-  { value: 'gemini', label: 'Gemini' },
   { value: 'anthropic', label: 'Anthropic' },
   { value: 'openai', label: 'OpenAI' },
   { value: 'openai_responses', label: 'OpenAI Responses' },
+  { value: 'gemini', label: 'Gemini' },
 ] as const
-const protocolLabel = (p: string) => protocolLabels[p] ?? 'Gemini'
+const protocolLabel = (p: string) => protocolLabels[p] ?? 'Anthropic'
 </script>
 
 <template>
@@ -359,7 +360,7 @@ const protocolLabel = (p: string) => protocolLabels[p] ?? 'Gemini'
               </button>
               <Badge v-if="r.reasoning" variant="outline" :class="reasoningClass(r.reasoning)">{{ reasoningText(r.reasoning) }}</Badge>
               <Badge v-if="r.stream" variant="outline" class="text-muted-foreground">流</Badge>
-              <Badge v-if="r.protocol !== 'gemini'" variant="outline" class="text-muted-foreground">{{ protocolLabel(r.protocol) }}</Badge>
+              <Badge v-if="r.protocol !== 'anthropic'" variant="outline" class="text-muted-foreground">{{ protocolLabel(r.protocol) }}</Badge>
             </div>
             <UsageStatus :record="r" inline class="shrink-0" />
           </div>
