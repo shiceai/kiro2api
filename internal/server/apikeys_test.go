@@ -299,7 +299,7 @@ func TestKeyStatsAndModelNames(t *testing.T) {
 }
 
 func TestKeyAllowsModel(t *testing.T) {
-	k := &store.APIKey{APIKeySettings: store.APIKeySettings{AllowedModels: []string{"claude-sonnet-4.5", "Claude-Opus-*", "grok-4.7"}}}
+	k := &store.APIKey{APIKeySettings: store.APIKeySettings{AllowedModels: []string{"claude-sonnet-4.5", "Claude-Opus-*", "grok-4.7", "claude-haiku-4-5"}}}
 	cases := map[string]bool{
 		"claude-sonnet-4.5":          true,  // 原样
 		"claude-sonnet-4-5-20250929": true,  // Anthropic 写法规范化后匹配
@@ -307,6 +307,10 @@ func TestKeyAllowsModel(t *testing.T) {
 		"claude-opus-5-5":            true,  // 通配，不分大小写
 		"grok-4.7":                   true,
 		"gpt-5.6-terra":              false,
+		"claude-haiku-4-5":           true, // 官方写法原样
+		"claude-haiku-4-5-20251001":  true, // 规范化后按官方写法匹配（Claude Code 调 Haiku 用的名字）
+		"claude-haiku-4.5":           true, // Kiro 的 ID，按官方写法匹配
+		"claude-haiku-5-5":           false,
 	}
 	for model, want := range cases {
 		if got := keyAllowsModel(k, model); got != want {

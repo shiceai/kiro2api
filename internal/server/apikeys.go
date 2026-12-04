@@ -201,8 +201,8 @@ func keyExpired(k *store.APIKey, now time.Time) bool {
 }
 
 // keyAllowsModel 报告 Key 是否允许请求这个模型：没有限制时都允许；否则按模型名匹配列表，不分大小写，* 匹配任意个
-// 字符。客户端的写法（claude-sonnet-4-5-20250929）和规范化后的 Kiro 模型 ID（claude-sonnet-4.5，见 kiro.NormalizeModel）
-// 任一匹配都允许。
+// 字符。客户端的写法（claude-sonnet-4-5-20250929）、规范化后的 Kiro 模型 ID（claude-sonnet-4.5，见 kiro.NormalizeModel）
+// 和模型列表里的官方写法（claude-sonnet-4-5，见 kiro.OfficialModelID）任一匹配都允许。
 func keyAllowsModel(k *store.APIKey, model string) bool {
 	if k == nil || len(k.AllowedModels) == 0 {
 		return true
@@ -219,8 +219,14 @@ func keyAllowsModel(k *store.APIKey, model string) bool {
 	if matches(model) {
 		return true
 	}
-	if n, err := kiro.NormalizeModel(model); err == nil && strings.ToLower(n) != model {
-		return matches(strings.ToLower(n))
+	n, err := kiro.NormalizeModel(model)
+	if err != nil {
+		return false
+	}
+	for _, name := range []string{n, kiro.OfficialModelID(n)} {
+		if name = strings.ToLower(name); name != model && matches(name) {
+			return true
+		}
 	}
 	return false
 }
