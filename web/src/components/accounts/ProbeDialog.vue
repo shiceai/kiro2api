@@ -35,13 +35,18 @@ const result = ref<ProbeResult | null>(null)
 const error = ref('')
 const enabling = ref(false)
 
-// 每次打开都回到默认模型，不沿用上次（可能是别的账号、更贵的模型）。
-watch(open, (o) => {
-  if (!o) return
-  model.value = defaultModel()
-  result.value = null
-  error.value = ''
-})
+// 每次打开都回到默认模型，不沿用上次（可能是别的账号、更贵的模型）。账号页第一次点"检测"时组件是带着打开状态
+// 创建的（v-if），要 immediate，否则第一次打开没有选中模型、不能开始检测。
+watch(
+  open,
+  (o) => {
+    if (!o) return
+    model.value = defaultModel()
+    result.value = null
+    error.value = ''
+  },
+  { immediate: true },
+)
 
 async function run() {
   busy.value = true
