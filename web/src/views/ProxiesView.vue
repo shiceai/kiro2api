@@ -31,6 +31,7 @@ const router = useRouter()
 const confirm = useConfirm()
 const proxies = ref<Proxy[]>([])
 // 宽屏表格的可选列：显示哪些、什么顺序在"显示列"里设置，存在浏览器本地。勾选框、名称和操作列固定。
+// 对齐同账号页：名称、地址这类长文字靠左，其余短值的列居中。
 const columnDefs: ColumnDef[] = [
   { key: 'address', label: '地址', defaultVisible: true },
   { key: 'status', label: '状态', defaultVisible: true },
@@ -50,7 +51,8 @@ const busy = ref(false)
 const showAdd = ref(false)
 const editing = ref<Proxy | null>(null)
 const showEdit = ref(false)
-
+// 停用的代理：除勾选框、状态和操作外整体变淡，同账号页。
+const dimmed = (p: Proxy) => (p.status === 'enabled' ? undefined : 'opacity-60')
 
 async function load() {
   try {
@@ -218,15 +220,16 @@ async function batchDelete() {
       <div v-for="p in pageItems" :key="p.id" :class="['flex items-start gap-3 p-4', selected.has(p.id) && 'bg-muted/50']">
         <Checkbox :model-value="selected.has(p.id)" :aria-label="`选择 ${p.name}`" class="mt-0.5" @update:model-value="(v) => pick(p.id, v)" />
         <div class="min-w-0 flex-1 space-y-1">
+          <!-- 停用的代理：名称、地址、测试结果、账号变淡，状态和问题提示不变淡 -->
           <div class="flex flex-wrap items-center gap-1.5">
-            <span class="mr-0.5 text-sm break-all">{{ p.name }}</span>
+            <span :class="['mr-0.5 text-sm break-all', dimmed(p)]">{{ p.name }}</span>
             <StatusBadge :enabled="p.status === 'enabled'" />
             <DotBadge v-if="issueOf(p)" :tone="issueOf(p)!.tone">{{ issueOf(p)!.label }}</DotBadge>
           </div>
-          <div class="flex items-center gap-1 text-xs break-all text-muted-foreground">
+          <div :class="['flex items-center gap-1 text-xs break-all text-muted-foreground', dimmed(p)]">
             <Lock v-if="p.username" class="size-3 shrink-0" />{{ proxyAddress(p) }}
           </div>
-          <div class="flex flex-wrap gap-x-3 gap-y-1 text-xs tabular-nums">
+          <div :class="['flex flex-wrap gap-x-3 gap-y-1 text-xs tabular-nums', dimmed(p)]">
             <span>{{ p.egress_ip || '—' }}</span>
             <span v-if="regionText(p)">{{ regionText(p) }}</span>
             <span v-if="p.connect_ms"><span class="text-muted-foreground">到代理 </span><span :class="latencyTone(p.connect_ms)">{{ p.connect_ms }} ms</span></span>
@@ -234,7 +237,7 @@ async function batchDelete() {
             <span class="text-muted-foreground">{{ p.checked_at ? `${fmtAgo(p.checked_at)}测试` : '未测试' }}</span>
           </div>
           <div v-if="issueOf(p)?.tip" class="text-xs text-muted-foreground">{{ issueOf(p)!.tip }}</div>
-          <div class="text-xs break-all text-muted-foreground">
+          <div :class="['text-xs break-all text-muted-foreground', dimmed(p)]">
             {{ p.accounts.length ? p.accounts.map((a) => a.email).join('、') : '没有绑定账号' }}
           </div>
         </div>
@@ -276,10 +279,10 @@ async function batchDelete() {
             <TableHead class="w-full">名称</TableHead>
             <template v-for="key in columns.visible" :key="key">
               <TableHead v-if="key === 'address'">地址</TableHead>
-              <TableHead v-else-if="key === 'status'">状态</TableHead>
-              <TableHead v-else-if="key === 'egressIp'">出口 IP</TableHead>
-              <TableHead v-else-if="key === 'region'">地区</TableHead>
-              <TableHead v-else-if="key === 'connect' || key === 'latency'" class="text-right whitespace-nowrap">
+              <TableHead v-else-if="key === 'status'" class="text-center">状态</TableHead>
+              <TableHead v-else-if="key === 'egressIp'" class="text-center">出口 IP</TableHead>
+              <TableHead v-else-if="key === 'region'" class="text-center">地区</TableHead>
+              <TableHead v-else-if="key === 'connect' || key === 'latency'" class="text-center whitespace-nowrap">
                 <Tooltip>
                   <TooltipTrigger as-child>
                     <span class="cursor-help border-b border-dashed border-muted-foreground/40">{{ key === 'connect' ? '到代理' : '到 Kiro' }}</span>
@@ -287,8 +290,8 @@ async function batchDelete() {
                   <TooltipContent>{{ key === 'connect' ? '服务器和代理建立 TCP 连接的耗时' : '服务器经代理请求 Kiro 的往返，不含建连和握手' }}</TooltipContent>
                 </Tooltip>
               </TableHead>
-              <TableHead v-else-if="key === 'accounts'" class="text-right">账号</TableHead>
-              <TableHead v-else-if="key === 'checkedAt'">测试时间</TableHead>
+              <TableHead v-else-if="key === 'accounts'" class="text-center">账号</TableHead>
+              <TableHead v-else-if="key === 'checkedAt'" class="text-center">测试时间</TableHead>
             </template>
             <TableHead :class="['px-4 text-center', stickyActionHead]">操作</TableHead>
           </TableRow>
@@ -298,11 +301,12 @@ async function batchDelete() {
             <TableCell class="pr-0 pl-4">
               <Checkbox :model-value="selected.has(p.id)" :aria-label="`选择 ${p.name}`" @update:model-value="(v) => pick(p.id, v)" />
             </TableCell>
-            <TableCell>{{ p.name }}</TableCell>
+            <!-- 停用的代理除勾选框、状态和操作外的单元格都变淡 -->
+            <TableCell :class="dimmed(p)">{{ p.name }}</TableCell>
             <template v-for="key in columns.visible" :key="key">
               <!-- 图标加文字用块级 flex 在单元格里居中，leading-none 让文字的框贴着字形，和图标中心对齐；
                    行内 flex 会拿图标底边对齐基线，整组偏高 -->
-              <TableCell v-if="key === 'address'" class="whitespace-nowrap text-muted-foreground">
+              <TableCell v-if="key === 'address'" class="whitespace-nowrap text-muted-foreground" :class="dimmed(p)">
                 <div class="flex items-center gap-1 leading-none">
                   <Tooltip v-if="p.username">
                     <TooltipTrigger as-child>
@@ -314,7 +318,7 @@ async function batchDelete() {
                 </div>
               </TableCell>
               <TableCell v-else-if="key === 'status'">
-                <div class="flex items-center gap-1.5">
+                <div class="flex items-center justify-center gap-1.5">
                   <StatusBadge :enabled="p.status === 'enabled'" />
                   <Tooltip v-if="issueOf(p)?.tip">
                     <TooltipTrigger as-child>
@@ -325,8 +329,8 @@ async function batchDelete() {
                   <DotBadge v-else-if="issueOf(p)" :tone="issueOf(p)!.tone">{{ issueOf(p)!.label }}</DotBadge>
                 </div>
               </TableCell>
-              <TableCell v-else-if="key === 'egressIp'" class="whitespace-nowrap tabular-nums">{{ p.egress_ip || '—' }}</TableCell>
-              <TableCell v-else-if="key === 'region'" class="whitespace-nowrap">
+              <TableCell v-else-if="key === 'egressIp'" class="text-center whitespace-nowrap tabular-nums" :class="dimmed(p)">{{ p.egress_ip || '—' }}</TableCell>
+              <TableCell v-else-if="key === 'region'" class="text-center whitespace-nowrap" :class="dimmed(p)">
                 <Tooltip v-if="p.egress_org">
                   <TooltipTrigger as-child>
                     <span class="cursor-default">{{ regionText(p) || '—' }}</span>
@@ -340,14 +344,14 @@ async function batchDelete() {
               </TableCell>
               <TableCell
                 v-else-if="key === 'connect' || key === 'latency'"
-                :class="cn('text-right whitespace-nowrap tabular-nums', msOf(p, key) ? latencyTone(msOf(p, key)) : 'text-muted-foreground')"
+                :class="cn('text-center whitespace-nowrap tabular-nums', msOf(p, key) ? latencyTone(msOf(p, key)) : 'text-muted-foreground', dimmed(p))"
               >
                 {{ msOf(p, key) ? `${msOf(p, key)} ms` : '—' }}
               </TableCell>
-              <TableCell v-else-if="key === 'accounts'" class="text-right">
+              <TableCell v-else-if="key === 'accounts'" class="text-center" :class="dimmed(p)">
                 <Tooltip v-if="p.accounts.length">
                   <TooltipTrigger as-child>
-                    <div class="ml-auto flex w-fit cursor-default items-center gap-1 leading-none tabular-nums">
+                    <div class="mx-auto flex w-fit cursor-default items-center gap-1 leading-none tabular-nums">
                       <Users class="size-3.5 text-muted-foreground" />{{ p.accounts.length }}
                     </div>
                   </TooltipTrigger>
@@ -355,7 +359,7 @@ async function batchDelete() {
                 </Tooltip>
                 <span v-else class="text-muted-foreground">—</span>
               </TableCell>
-              <TableCell v-else-if="key === 'checkedAt'" class="whitespace-nowrap text-muted-foreground" :title="p.checked_at ? fmtTime(p.checked_at) : undefined">
+              <TableCell v-else-if="key === 'checkedAt'" class="text-center whitespace-nowrap text-muted-foreground" :class="dimmed(p)" :title="p.checked_at ? fmtTime(p.checked_at) : undefined">
                 {{ p.checked_at ? fmtAgo(p.checked_at) : '—' }}
               </TableCell>
             </template>
