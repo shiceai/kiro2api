@@ -9,16 +9,20 @@ import (
 	"sync"
 
 	"github.com/shiceai/kiro2api/internal/kiro"
+	"github.com/shiceai/kiro2api/internal/pool"
 )
 
 // 对外模型列表里隐藏的模型：下游获取模型列表（/v1/models，见 listModels）时不列出匹配的模型，
 // 按名字照样能调用，按名字查单个模型也照样返回。规则每行一条：完整的模型名（家族名，或 Key 只允许某些档位时列出的
 // 档位名）只隐藏这一个，带 * 的按通配匹配（如 claude-*，以后上游新加的同类模型也一起隐藏），# 开头是注释，不分大小写。
 // Claude 模型对外用官方写法（claude-opus-5-5），规则写官方写法或 Kiro 的 ID（claude-opus-5.5）都能匹配。
+// 打开"列出自定义别名"时，不带 * 的自定义别名也列进去（见 aliasModels），隐藏规则对别名同样生效。
 
-// modelListView 是模型列表设置的读写形态。Hidden 是隐藏规则的文本。
+// modelListView 是模型列表设置的读写形态。Hidden 是隐藏规则的文本，ListAliases 为真时列出自定义别名（默认关，
+// 升级后已有的别名不会突然出现在下游列表里）。
 type modelListView struct {
-	Hidden string `json:"hidden"`
+	Hidden      string `json:"hidden"`
+	ListAliases bool   `json:"list_aliases"`
 }
 
 // modelListSetting 存在 settings 的 model_list 键，默认隐藏 auto：Kiro 自己挑模型回答，不是 Anthropic 的模型名，
@@ -83,7 +87,35 @@ func (s *Service) loadModelList(ctx context.Context) error {
 	}
 	patterns, _ := parseHiddenRules(v.Hidden) // 已校验过
 	s.hidden.set(patterns)
+	s.listAliases.Store(v.ListAliases)
 	return nil
+}
+
+// listedAlias 是能列进模型列表的一个自定义别名：ID 是规则里写的别名（保留大小写），Target 是它的目标。
+type listedAlias struct {
+	ID     string `json:"id"`
+	Target string `json:"target"`
+}
+
+// aliasModels 返回能列进模型列表的自定义别名，按规则顺序，不管开关和隐藏规则。只看不带 * 的规则（通配和预置规则没有
+// 具体名字），按这个名字走一遍和请求相同的解析：命中的要正是这条规则（和真实模型重名、被前面的规则抢先、带日期后缀
+// 被去掉等情况下别名不生效），目标在 scope 的账号目录里（只查内存），allow 允许目标（Key 的"允许的模型"按换过之后的
+// 模型判断，和调用一致）。
+func (s *Service) aliasModels(scope pool.Scope, allow func(model string) bool) []listedAlias {
+	rules := s.aliases.list()
+	out := []listedAlias{}
+	for i := range rules {
+		r := &rules[i]
+		if strings.Contains(r.Pattern, "*") {
+			continue
+		}
+		res := resolveModelAlias(r.listName(), rules, s.relay.KnownModel)
+		if res.Rule != r || !s.relay.HasModel(scope, r.Target) || !allow(r.Target) {
+			continue
+		}
+		out = append(out, listedAlias{ID: r.listName(), Target: r.Target})
+	}
+	return out
 }
 
 // publicModelView 是号池对外列出的一个模型（不管隐藏规则），管理端按它预览、点选要隐藏的模型。ID 和 /v1/models 里的一致
@@ -113,7 +145,9 @@ func (s *Service) adminGetModelList(w http.ResponseWriter, r *http.Request) {
 		}
 		models = append(models, v)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"settings": v, "models": models})
+	// aliases 是能列出的自定义别名（按已保存的别名规则，不管开关），开关打开时管理端把它们也放进预览。
+	aliases := s.aliasModels(nil, func(string) bool { return true })
+	writeJSON(w, http.StatusOK, map[string]any{"settings": v, "models": models, "aliases": aliases})
 }
 
 func (s *Service) adminUpdateModelList(w http.ResponseWriter, r *http.Request) {
@@ -123,6 +157,7 @@ func (s *Service) adminUpdateModelList(w http.ResponseWriter, r *http.Request) {
 	}
 	patterns, _ := parseHiddenRules(v.Hidden)
 	s.hidden.set(patterns)
-	slog.InfoContext(r.Context(), "已修改模型列表设置", "hidden_rules", len(patterns))
+	s.listAliases.Store(v.ListAliases)
+	slog.InfoContext(r.Context(), "已修改模型列表设置", "hidden_rules", len(patterns), "list_aliases", v.ListAliases)
 	s.adminGetModelList(w, r)
 }

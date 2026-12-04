@@ -125,10 +125,11 @@ func (s *Service) handleMessagesCountTokens(w http.ResponseWriter, r *http.Reque
 
 // listModels 返回对外列出的模型（Anthropic 格式）：Claude 模型用官方写法（claude-opus-5-5），其它模型用 Kiro 的 ID；
 // Key 限定了分组时只列这些分组的账号支持的，Key 限制了模型时只列允许的；设置里隐藏的模型不列（见 modellist.go，
-// 两种写法都能隐藏，按名字照样能调用）。
+// 两种写法都能隐藏，按名字照样能调用）；打开"列出自定义别名"时，能用的自定义别名排在后面，显示名就是别名（见 aliasModels）。
 func (s *Service) listModels(w http.ResponseWriter, r *http.Request) {
 	key := apiKeyFromContext(r.Context())
-	listed := s.relay.Models(keyScope(r.Context()))
+	scope := keyScope(r.Context())
+	listed := s.relay.Models(scope)
 	models := make([]map[string]any, 0, len(listed))
 	for _, m := range listed {
 		id := kiro.OfficialModelID(m.ID)
@@ -136,6 +137,13 @@ func (s *Service) listModels(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		models = append(models, anthropic.ModelRecord(id, m.Name))
+	}
+	if s.listAliases.Load() {
+		for _, a := range s.aliasModels(scope, func(m string) bool { return keyAllowsModel(key, m) }) {
+			if !s.hidden.hides(a.ID) {
+				models = append(models, anthropic.ModelRecord(a.ID, a.ID))
+			}
+		}
 	}
 	writeJSON(w, http.StatusOK, anthropic.ModelList(models))
 }

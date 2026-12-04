@@ -841,22 +841,41 @@ const aliasPresets: { pattern: string; target: string }[] = []
 let aliasSettings = { use_presets: true, rules: '' }
 const aliasView = () => ({ settings: aliasSettings, presets: aliasPresets })
 const escapeRegExp = (x: string) => x.replace(/[.+?^${}()|[\]\\]/g, (c) => '\\' + c)
-// 对外模型列表的隐藏规则（演示站只存在内存里）；对外模型取 Kiro 的模型目录。
-let modelListSettings = { hidden: 'auto' }
+const knownModel = (id: string) => inCatalog(normalizeModel(id))
+const aliasGlob = (p: string, x: string) => new RegExp('^' + p.split('*').map(escapeRegExp).join('.*') + '$').test(x)
+// customAliases 是自定义规则：name 是规则里写的别名（保留大小写），pattern 是小写的模式。
+const customAliases = () =>
+  aliasSettings.rules
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith('#') && l.includes('=>'))
+    .map((l) => {
+      const name = l.split('=>')[0].trim()
+      return { name, pattern: name.toLowerCase(), target: l.split('=>')[1].trim() }
+    })
+// 能列进模型列表的别名（简化版）：不带 *、名字不是目录里的模型、第一条匹配的就是它、目标在目录里。
+const listableAliases = () => {
+  const rules = customAliases()
+  return rules
+    .filter((r) => !r.pattern.includes('*') && !knownModel(r.pattern) && rules.find((x) => aliasGlob(x.pattern, r.pattern)) === r && knownModel(r.target))
+    .map((r) => ({ id: r.name, target: r.target }))
+}
+// 对外模型列表的隐藏规则和列出别名的开关（演示站只存在内存里）；对外模型取 Kiro 的模型目录。
+let modelListSettings = { hidden: 'auto', list_aliases: false }
 // 对外的 id 和服务端一样：Claude 模型用官方写法（claude-opus-5.5 → claude-opus-5-5），带上 Kiro 的 ID。
 const modelListView = () => {
   const models = catalog.models.map((m) => {
     const id = m.id.replace(/^(claude-[a-z]+-\d+)\.(\d+)$/, '$1-$2')
     return { id, ...(id !== m.id && { upstream_id: m.id }), name: m.name }
   })
-  return { settings: modelListSettings, models }
+  return { settings: modelListSettings, models, aliases: listableAliases() }
 }
 on('GET', '/settings/model-list', modelListView)
 on('PUT', '/settings/model-list', (_m, _q, b) => {
   const hidden = String(b.hidden ?? '')
   const bad = hidden.split('\n').findIndex((l) => !l.trim().startsWith('#') && /\S\s+\S/.test(l.trim()))
   if (bad >= 0) fail(400, `第 ${bad + 1} 行不能有空格：每行写一个模型名或通配规则`)
-  modelListSettings = { hidden }
+  modelListSettings = { hidden, list_aliases: b.list_aliases === true }
   return modelListView()
 })
 // 思考过程：默认照官方（演示站只存在内存里）。
@@ -873,13 +892,9 @@ on('PUT', '/settings/model-aliases', (_m, _q, b) => {
 })
 on('POST', '/settings/model-aliases/test', (_m, _q, b) => {
   const model = String(b.model ?? '')
-  const known = (id: string) => inCatalog(normalizeModel(id))
-  const glob = (p: string, x: string) => new RegExp('^' + p.split('*').map(escapeRegExp).join('.*') + '$').test(x)
-  const custom = aliasSettings.rules
-    .split('\n')
-    .map((l) => l.trim())
-    .filter((l) => l && !l.startsWith('#') && l.includes('=>'))
-    .map((l) => ({ pattern: l.split('=>')[0].trim().toLowerCase(), target: l.split('=>')[1].trim() }))
+  const known = knownModel
+  const glob = aliasGlob
+  const custom = customAliases().map(({ pattern, target }) => ({ pattern, target }))
   const rules = [...custom, ...(aliasSettings.use_presets ? aliasPresets : [])]
   let normalized = model.trim().toLowerCase()
   for (let prev = ''; prev !== normalized; ) {

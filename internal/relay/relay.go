@@ -163,11 +163,17 @@ func (r *Relay) Models(scope pool.Scope) []kiro.ModelInfo {
 // KnownModel 报告号池目录里有没有这个模型（按 kiro.NormalizeModel 规范化后比较），只查内存、不刷新目录。
 // 模型别名解析用它判断客户端的模型名要不要映射。
 func (r *Relay) KnownModel(requested string) bool {
+	return r.HasModel(nil, requested)
+}
+
+// HasModel 报告 scope 里的账号目录有没有这个模型（按 kiro.NormalizeModel 规范化后比较），只查内存、不刷新目录。
+// 下游模型列表列别名时用它判断目标在不在，列一次模型不会因为某个目标不存在去请求上游。
+func (r *Relay) HasModel(scope pool.Scope, requested string) bool {
 	id, err := kiro.NormalizeModel(requested)
 	if err != nil {
 		return false
 	}
-	_, ok := r.pool.Lookup(nil, id)
+	_, ok := r.pool.Lookup(scope, id)
 	return ok
 }
 

@@ -115,9 +115,11 @@ export interface ModelAliasResponse {
   settings: ModelAliasSettings
   presets: AliasRule[]
 }
-// ModelListSettings 是对外模型列表的设置：hidden 是隐藏规则，每行一个完整模型名或带 * 的通配，# 开头是注释。
+// ModelListSettings 是对外模型列表的设置：hidden 是隐藏规则，每行一个完整模型名或带 * 的通配，# 开头是注释；
+// list_aliases 为真时不带 * 的自定义别名也列出。
 export interface ModelListSettings {
   hidden: string
+  list_aliases: boolean
 }
 // PublicModel 是号池对外列出的一个模型：id 和 /v1/models 里的一致（Claude 用官方写法），upstream_id 是 Kiro 目录里的
 // ID（和 id 不同时才有），隐藏规则写哪种都行。
@@ -126,10 +128,12 @@ export interface PublicModel {
   upstream_id?: string
   name: string
 }
-// ModelListResponse 带上号池对外列出的模型（不管隐藏规则），管理端预览和点选用。
+// ModelListResponse 带上号池对外列出的模型（不管隐藏规则）和能列出的自定义别名（按已保存的别名规则，不管开关），
+// 管理端预览和点选用。
 export interface ModelListResponse {
   settings: ModelListSettings
   models: PublicModel[]
+  aliases: { id: string; target: string }[]
 }
 // ThinkingSettings 是思考过程的设置：always_show 为真时总把思考摘要回给客户端（默认照官方，新模型只给签名）。
 export interface ThinkingSettings {

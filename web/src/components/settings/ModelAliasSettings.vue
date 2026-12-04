@@ -28,17 +28,20 @@ import UnsavedBar from './UnsavedBar.vue'
 import { Button } from '@/components/ui/button'
 
 // 设置页"模型"标签：模型别名（客户端用的模型名不在号池里时，按规则换成号池里的模型，所有接口都生效，"试一下"按已保存
-// 的规则解析）、对外模型列表里隐藏的模型。别名和隐藏规则共用下面的保存条；思考过程（ThinkingCard）切换即保存，不走保存条。
+// 的规则解析）、对外模型列表（隐藏的模型、列出自定义别名）。别名和模型列表共用下面的保存条；思考过程（ThinkingCard）
+// 切换即保存，不走保存条。
 const form = ref<ModelAliasSettings | null>(null)
 const presets = ref<ModelAliasResponse['presets']>([])
 const saved = ref('')
 const loadError = ref('')
 const saving = ref(false)
 
-// 对外模型列表：隐藏规则（list）和号池对外列出的模型（不管规则，预览和点选用）。
+// 对外模型列表：隐藏规则和列出别名的开关（list）、号池对外列出的模型和能列出的自定义别名（不管规则和开关，
+// 按已保存的别名规则，预览和点选用）。
 const list = ref<ModelListSettings | null>(null)
 const listSaved = ref('')
 const publicModels = ref<ModelListResponse['models']>([])
+const aliasModels = ref<ModelListResponse['aliases']>([])
 
 const testModel = ref('claude-haiku-5-5')
 const testing = ref(false)
@@ -58,6 +61,7 @@ function applyList(res: ModelListResponse) {
   list.value = { ...res.settings }
   listSaved.value = JSON.stringify(res.settings)
   publicModels.value = res.models ?? []
+  aliasModels.value = res.aliases ?? []
 }
 
 onMounted(async () => {
@@ -78,7 +82,13 @@ const hidePatterns = computed(() => hiddenRules(list.value?.hidden ?? ''))
 const hiddenBy = (m: PublicModel) => hiddenByRule(hidePatterns.value, m)
 // ownRule：规则就是这个模型自己的完整名字（哪种写法都算）。
 const ownRule = (m: PublicModel, rule: string) => publicModelNames(m).includes(rule)
-const hiddenCount = computed(() => publicModels.value.filter((m) => hiddenBy(m)).length)
+// 预览的对外模型：号池的模型，开关打开时后面加上能列出的别名（target 是别名的目标）。
+type PreviewModel = PublicModel & { target?: string }
+const previewModels = computed<PreviewModel[]>(() => [
+  ...publicModels.value,
+  ...(list.value?.list_aliases ? aliasModels.value.map((a) => ({ id: a.id, name: a.id, target: a.target })) : []),
+])
+const hiddenCount = computed(() => previewModels.value.filter((m) => hiddenBy(m)).length)
 // 点一个模型：列着的加一行它的完整名字；被它自己那行隐藏的删掉那行；被通配规则隐藏的要改规则，点了不动。
 function toggleModel(m: PublicModel) {
   if (!list.value) return
@@ -102,6 +112,11 @@ async function save() {
       try {
         apply(await api.put<ModelAliasResponse>('/api/admin/settings/model-aliases', form.value))
         result.value = null // 规则变了，之前的试解析结果作废
+        // 能列出的别名按已保存的规则算：重新取一次，只换别名，不动没保存的隐藏规则；取不到时预览下次进页面再更新
+        api
+          .get<ModelListResponse>('/api/admin/settings/model-list')
+          .then((res) => (aliasModels.value = res.aliases ?? []))
+          .catch(() => {})
       } catch (e) {
         toastError('保存模型别名失败', e)
       }
@@ -193,12 +208,16 @@ async function test() {
         </dl>
       </SettingCard>
 
-      <SettingCard v-if="list" title="模型列表" description="下游获取模型列表时不列这些模型，按名字照样能调用">
+      <SettingCard v-if="list" title="模型列表" description="调整下游获取到的模型列表，不影响调用">
         <template #info>
-          <p>只影响 /v1/models 的列表；按名字查单个模型和调用都不受影响，管理端照常显示全部模型。</p>
+          <p>只影响 /v1/models 的列表；隐藏的模型按名字查单个模型和调用都不受影响，管理端照常显示全部模型。</p>
           <p>写通配规则（如 claude-*）时，以后上游新加的同类模型也一起隐藏。想让某个密钥用不了某些模型，在密钥的"允许的模型"里限制。</p>
+          <p>列出的别名排在号池模型后面，显示名就是别名。只列真能用的：目标在号池里，没有和号池模型重名、也没被前面的规则抢先；密钥的"允许的模型"按目标判断。</p>
         </template>
-        <Field class="pb-4">
+        <SettingRow label="列出自定义别名" description="不带 * 的别名也出现在模型列表里" input-id="list-aliases">
+          <Switch id="list-aliases" v-model="list.list_aliases" />
+        </SettingRow>
+        <Field class="py-4">
           <FieldLabel for="hidden-models">隐藏的模型</FieldLabel>
           <Textarea
             id="hidden-models"
@@ -210,15 +229,16 @@ async function test() {
           />
           <FieldDescription>每行一个完整模型名，或用 * 通配；# 开头是注释</FieldDescription>
         </Field>
-        <!-- 号池对外列出的模型：被隐藏的虚线框、灰字带图标。点一下把它的完整名字加进或移出规则，被通配规则隐藏的要改规则 -->
+        <!-- 号池对外列出的模型（开关打开时后面是别名，标"别名"）：被隐藏的虚线框、灰字带图标。点一下把它的完整名字
+             加进或移出规则，被通配规则隐藏的要改规则 -->
         <div class="space-y-2 pt-4">
           <div class="flex items-baseline justify-between gap-3 text-sm">
             对外模型
-            <span class="text-xs text-muted-foreground tabular-nums">隐藏 {{ hiddenCount }} 个，列出 {{ publicModels.length - hiddenCount }} 个</span>
+            <span class="text-xs text-muted-foreground tabular-nums">隐藏 {{ hiddenCount }} 个，列出 {{ previewModels.length - hiddenCount }} 个</span>
           </div>
           <p v-if="!publicModels.length" class="text-xs text-muted-foreground">号池里还没有模型目录</p>
           <div class="flex flex-wrap gap-1.5">
-            <template v-for="m in publicModels" :key="m.id">
+            <template v-for="m in previewModels" :key="m.id">
               <button
                 v-for="rule in [hiddenBy(m)]"
                 :key="rule"
@@ -232,11 +252,15 @@ async function test() {
                     rule && !ownRule(m, rule) && 'cursor-default',
                   )
                 "
-                :title="!rule ? `点击隐藏 ${m.name}` : ownRule(m, rule) ? `已隐藏，点击恢复列出` : `由 ${rule} 隐藏，要列出得改这条规则`"
+                :title="
+                  (m.target ? `别名，换成 ${m.target}。` : '') +
+                  (!rule ? `点击隐藏 ${m.name}` : ownRule(m, rule) ? `已隐藏，点击恢复列出` : `由 ${rule} 隐藏，要列出得改这条规则`)
+                "
                 @click="toggleModel(m)"
               >
                 <EyeOff v-if="rule" class="size-3" />
                 {{ m.id }}
+                <span v-if="m.target" class="text-muted-foreground">别名</span>
               </button>
             </template>
           </div>

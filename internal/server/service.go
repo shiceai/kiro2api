@@ -45,6 +45,8 @@ type Service struct {
 	aliases modelAliases
 	// hidden 是对外模型列表里隐藏的模型（见 modellist.go），零值可用。
 	hidden hiddenModels
+	// listAliases 为真时不带 * 的自定义别名也列进对外模型列表（见 modellist.go 的 aliasModels），默认关。
+	listAliases atomic.Bool
 	// kiroVersion 记最近一次取到官方 Kiro 版本号的时间（见 kiroversion.go）。
 	kiroVersion kiroVersionState
 	// bgStop、bg 控制服务自己的后台任务：代理定时测试（egress.go）、用量记录清理（retention.go）、Kiro 版本号（kiroversion.go）。
