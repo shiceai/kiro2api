@@ -2,6 +2,8 @@
 
 <p align="center"><strong>Turn a pool of Kiro accounts into a schedulable, observable Anthropic-compatible API gateway</strong></p>
 
+<p align="center"><a href="https://kiro2api.pages.dev"><strong>Live demo</strong></a> (password <code>demo</code>, simulated data)</p>
+
 <p align="center"><a href="README.md">简体中文</a> | English</p>
 
 Manages multiple Kiro accounts (Kiro API keys) with account selection, cooldown recovery, failover and quota avoidance,

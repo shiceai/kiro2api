@@ -2,6 +2,8 @@
 
 <p align="center"><strong>把 Kiro 账号池变成可调度、可观测的 Anthropic 兼容 API 网关</strong></p>
 
+<p align="center"><a href="https://kiro2api.pages.dev"><strong>在线演示</strong></a>（口令 <code>demo</code>，数据是模拟的）</p>
+
 <p align="center">简体中文 | <a href="README_EN.md">English</a></p>
 
 管理多个 Kiro 账号（Kiro API Key），负责选号、冷却恢复、失败换号和额度避让，对外提供 Anthropic Messages 接口，
