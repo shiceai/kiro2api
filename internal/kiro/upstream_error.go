@@ -37,7 +37,7 @@ type UpstreamError struct {
 	Reason string
 	// Type 是 AWS 的错误类型（正文 __type 或 X-Amzn-Errortype 头，去掉命名空间，如 ThrottlingException）。
 	Type string
-	// Message 是错误说明，截断到 messageLimit 个字符。
+	// Message 是错误说明，去掉了上游的内部前缀（见 cleanMessage），截断到 messageLimit 个字符。
 	Message string
 	// ResetAt 是 Retry-After 头给出的恢复时间，没给或已过时为零值。
 	ResetAt time.Time
@@ -86,13 +86,29 @@ func ClassifyError(status int, header http.Header, raw []byte, now time.Time) Up
 	}
 	_ = json.Unmarshal(raw, &body)
 	e.Reason = firstNonEmpty(body.Reason, body.Error.Reason)
-	e.Message = truncateRunes(firstNonEmpty(body.Message, body.Msg2, body.Error.Message, strings.TrimSpace(string(raw))), messageLimit)
+	e.Message = truncateRunes(cleanMessage(firstNonEmpty(body.Message, body.Msg2, body.Error.Message, strings.TrimSpace(string(raw)))), messageLimit)
 	e.Type = awsErrorType(firstNonEmpty(body.Type, header.Get("X-Amzn-Errortype")))
 	if d, ok := retryAfter(header, now); ok {
 		e.ResetAt = now.Add(d)
 	}
 	e.Kind = classify(status, e.Reason, e.Type, e.Message, string(raw))
 	return e
+}
+
+// 上游把模型返回的错误包在这两段前缀里（如 "Bedrock error message: The model returned the following errors: Could not process
+// image"，2026-12 实测的图片错误）。去掉后和官方 API 的措辞一致，也不暴露上游的实现；原文仍在 Raw 里。
+var messagePrefixes = []string{"Bedrock error message: ", "The model returned the following errors: "}
+
+// cleanMessage 依次去掉 messagePrefixes 里的前缀；去掉后为空时保留原文。
+func cleanMessage(s string) string {
+	out := s
+	for _, p := range messagePrefixes {
+		out = strings.TrimPrefix(out, p)
+	}
+	if strings.TrimSpace(out) == "" {
+		return s
+	}
+	return out
 }
 
 func classify(status int, reason, typ, message, raw string) ErrorKind {

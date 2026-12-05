@@ -71,3 +71,20 @@ func TestMaskKey(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// 上游包在模型错误外面的前缀去掉，原文留在 Raw；没有前缀的说明不变，只有前缀时保留原文。
+func TestClassifyErrorCleansMessage(t *testing.T) {
+	cases := map[string]string{
+		`{"message":"Bedrock error message: The model returned the following errors: Could not process image","reason":"IMAGE_FORMAT_UNSUPPORTED"}`: "Could not process image",
+		`{"message":"Bedrock error message: Input is too long"}`:                                                                                    "Input is too long",
+		`{"message":"Improperly formed request."}`:                                                                                                  "Improperly formed request.",
+		`{"message":"Bedrock error message: "}`:                                                                                                     "Bedrock error message:",
+		`{"message":"See Bedrock error message: The model returned"}`:                                                                               "See Bedrock error message: The model returned",
+	}
+	for body, want := range cases {
+		e := ClassifyError(400, http.Header{}, []byte(body), time.Now())
+		if e.Message != want || e.Raw != body || e.Kind != KindClientError {
+			t.Errorf("%s → %q (raw %q, kind %s)；想要 %q", body, e.Message, e.Raw, e.Kind, want)
+		}
+	}
+}
