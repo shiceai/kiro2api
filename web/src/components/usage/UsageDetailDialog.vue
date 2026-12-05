@@ -5,7 +5,7 @@ import { api, ApiError, type UsageDetail, type UsageLog, type UsageRequestSummar
 import { copyText } from '@/lib/clipboard'
 import { toastError } from '@/lib/toast'
 import { fmtBytes, fmtDuration, fmtNum, fmtSpan, fmtTime } from '@/lib/utils'
-import { affinityText, MEASURE_KEY_ID, MEASURE_KEY_LABEL, PROBE_KEY_ID, PROBE_KEY_LABEL, rateOf, reasoningClass, reasoningText, resultLabel, sourceHints } from '@/lib/usage'
+import { affinityText, MEASURE_KEY_ID, MEASURE_KEY_LABEL, PROBE_KEY_ID, PROBE_KEY_LABEL, rateOf, reasoningClass, reasoningText, resultLabel, sourceHints, stopReasonInfo } from '@/lib/usage'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -69,6 +69,7 @@ interface Field {
   muted?: string // 跟在值后面的灰色补充，如账号 ID
   wide?: boolean // 占满一行
   mono?: boolean
+  tone?: string // 值的颜色，如回复不完整时的琥珀色
 }
 // inboundAPI 描述客户端调用的接口：Anthropic 的 /v1/messages、OpenAI 的 /v1/chat/completions 和 /v1/responses，
 // 或 Gemini 的方法名。
@@ -81,6 +82,17 @@ function inboundAPI(r: UsageLog): string {
 // webSearchField 是联网搜索一行：搜索词，搜成功的再跟上结果条数。
 function webSearchField(ws: NonNullable<UsageDetail['web_search']>): Field {
   return { label: '联网搜索', value: ws.query, muted: ws.requests ? `${ws.results ?? 0} 条结果` : '', wide: true }
+}
+// stopReasonField 是结束原因一行：中文写法，灰色补充原值和 Kiro 的原始值；回复不完整的用琥珀色。
+function stopReasonField(d: UsageDetail): Field {
+  const info = stopReasonInfo(d.stop_reason)!
+  const muted = [info.label !== d.stop_reason ? d.stop_reason : '', d.upstream_stop_reason ? `上游 ${d.upstream_stop_reason}` : '']
+  return {
+    label: '结束原因',
+    value: info.label,
+    muted: muted.filter(Boolean).join(' · '),
+    tone: info.short ? 'text-amber-600 dark:text-amber-400' : undefined,
+  }
 }
 
 const sections = computed(() => {
@@ -105,6 +117,7 @@ const sections = computed(() => {
         { label: '实际发出', value: r.resolved_model || '—' },
         { label: '上游返回', value: r.upstream_model || '—' },
         { label: '接口', value: inboundAPI(r) },
+        ...(r.detail?.stop_reason ? [stopReasonField(r.detail)] : []),
         ...(r.detail?.web_search ? [webSearchField(r.detail.web_search)] : []),
       ] as Field[],
     },
@@ -264,7 +277,7 @@ async function downloadBody() {
             <dl class="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
               <div v-for="f in sec.fields" :key="f.label" :class="['flex min-w-0 gap-3', f.wide && 'sm:col-span-2']">
                 <dt class="w-20 shrink-0 text-muted-foreground">{{ f.label }}</dt>
-                <dd class="min-w-0 wrap-anywhere">
+                <dd :class="['min-w-0 wrap-anywhere', f.tone]">
                   {{ f.value }}<span v-if="f.muted" :class="['text-muted-foreground', f.value && 'ml-1.5']">{{ f.muted }}</span>
                 </dd>
               </div>

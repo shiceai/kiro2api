@@ -41,7 +41,14 @@ type Usage struct {
 	CacheSimulated bool
 	// WebSearches 是联网搜索的次数（见 Client.WebSearch），回给客户端的 server_tool_use.web_search_requests。
 	WebSearches int64
+	// StopReason 是回给客户端的 stop_reason（end_turn、tool_use、max_tokens、refusal、model_context_window_exceeded）；
+	// UpstreamStopReason 是 Kiro metadataEvent 的原始 stopReason（如 END_TURN、CONTENT_FILTERED），没给时为空。
+	StopReason         string
+	UpstreamStopReason string
 }
+
+// upstreamStopMax 是记下的上游原始结束原因的最大长度，防止异常的长值进用量记录。
+const upstreamStopMax = 64
 
 // block 是一个输出内容块。
 type block struct {
@@ -327,9 +334,13 @@ func (a *assembler) finish() Usage {
 		}
 	}
 	usage := a.usage()
+	usage.StopReason = a.stopReason()
+	if usage.UpstreamStopReason = a.native; len(a.native) > upstreamStopMax {
+		usage.UpstreamStopReason = a.native[:upstreamStopMax]
+	}
 	a.send("message_delta", map[string]any{
 		"type":  "message_delta",
-		"delta": map[string]any{"stop_reason": a.stopReason(), "stop_sequence": nil},
+		"delta": map[string]any{"stop_reason": usage.StopReason, "stop_sequence": nil},
 		"usage": usageJSON(usage),
 	})
 	a.send("message_stop", map[string]any{"type": "message_stop"})

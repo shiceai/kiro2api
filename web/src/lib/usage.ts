@@ -106,6 +106,22 @@ const affinityReasons: Record<string, string> = {
   low_quota: '原账号这个模型的额度低于避让阈值',
 }
 
+// 结束原因（Messages 的 stop_reason）：label 是详情里的写法；short、hint 只有回复不完整的几种有，是列表上标出的小字和悬停说明。
+const stopReasons: Record<string, { label: string; short?: string; hint?: string }> = {
+  end_turn: { label: '正常结束' },
+  tool_use: { label: '调用工具' },
+  stop_sequence: { label: '遇到停止序列' },
+  max_tokens: { label: '达到输出上限', short: '截断', hint: '输出到了 max_tokens 上限，回复不完整' },
+  refusal: { label: '拒答', short: '拒答', hint: '上游内容过滤，拒绝回答' },
+  model_context_window_exceeded: { label: '上下文已满', short: '上下文满', hint: '对话占满了模型的上下文窗口，回复不完整' },
+}
+
+// stopReasonInfo 返回结束原因的写法，没记（失败的请求、老记录）时为 undefined；不认识的值原样显示。
+export function stopReasonInfo(reason?: string): { label: string; short?: string; hint?: string } | undefined {
+  if (!reason) return undefined
+  return stopReasons[reason] ?? { label: reason }
+}
+
 // 会话粘性按什么认的对话（老记录没有，当时都按首条消息）。
 const affinitySources: Record<string, string> = {
   claude_code: '按 Claude Code 会话',

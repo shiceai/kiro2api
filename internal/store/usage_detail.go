@@ -34,6 +34,10 @@ type UsageDetail struct {
 	InputEstimate int64 `json:"input_estimate,omitempty"`
 	// Cache 是提示缓存的模拟结果（设置 → 价格的"模拟提示缓存"），没模拟时为空。
 	Cache *UsageCache `json:"cache,omitempty"`
+	// StopReason 是回给客户端的结束原因（Messages 的 stop_reason），只在上游完整返回时记；UpstreamStopReason 是 Kiro
+	// 给的原始值，没给时为空。看回复有没有被截断（max_tokens）、拒答（refusal）、上下文已满（model_context_window_exceeded）。
+	StopReason         string `json:"stop_reason,omitempty"`
+	UpstreamStopReason string `json:"upstream_stop_reason,omitempty"`
 }
 
 // UsageCache 是模拟的提示缓存：Kiro 不报 Claude 模型的缓存读写数，按官方规则算出（读写数在用量记录的

@@ -66,7 +66,8 @@
 
 - 流式：上游第一个内容事件到了才发 `message_start`，在这之前出错时客户端什么都还没收到，网关可以换号重试。
 - 结束原因：正常为 `end_turn`，有工具调用为 `tool_use`，输出到上限为 `max_tokens`，上下文用满为
-  `model_context_window_exceeded`，上游内容过滤为 `refusal`。
+  `model_context_window_exceeded`，上游内容过滤为 `refusal`。结束原因连同 Kiro 的原始值记进用量详情；后三种回复不完整，
+  用量页在状态码后标出"截断""上下文满""拒答"。
 - 客户端没要思考时，上游给的思考内容当正文输出，签名不输出。
 - 客户端要了思考时，思考块照官方回：没写 `thinking.display` 时，Opus 4.7 及以后、Sonnet 5 及以后、Fable、Mythos
   这类模型只回签名、思考文字为空，更早的模型回思考摘要；写了 `display`（`summarized`、`omitted`）就照它。

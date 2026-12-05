@@ -474,6 +474,10 @@ export interface UsageDetail {
   // web_search 是联网搜索：query 是搜索词（客户端最后一条用户消息，过长截断），requests 是成功的搜索次数（按官方价另算
   // 搜索费），results 是回给客户端的结果条数；失败的请求没有后两项。
   web_search?: { query: string; requests?: number; results?: number }
+  // stop_reason 是回给客户端的结束原因（end_turn、tool_use、max_tokens、refusal、model_context_window_exceeded），只在
+  // 上游完整返回时有；upstream_stop_reason 是 Kiro 给的原始值，没给时没有。
+  stop_reason?: string
+  upstream_stop_reason?: string
   // system_tokens 是从输入里扣掉的 Kiro 系统提示（设置 → 价格的"扣除 Kiro 系统提示"）。
   system_tokens?: number
   // cache 是模拟的提示缓存（设置 → 价格的"模拟提示缓存"）：write_1h 是缓存写入里 1 小时档的部分；aligned 表示按 credit

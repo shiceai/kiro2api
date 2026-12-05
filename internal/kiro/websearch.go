@@ -347,7 +347,8 @@ func renderWebSearch(req *Request, results []searchResult, stream bool) ([]byte,
 	}
 	input := map[string]any{"query": ws.Query}
 	summary := searchSummary(ws.Query, results)
-	usage := Usage{InputTokens: int64(req.InputEstimate), OutputTokens: int64(estimateTokens(summary)), Estimated: true, WebSearches: 1}
+	usage := Usage{InputTokens: int64(req.InputEstimate), OutputTokens: int64(estimateTokens(summary)), Estimated: true, WebSearches: 1,
+		StopReason: "end_turn"}
 	msgID := NewMessageID()
 	if !stream {
 		raw, _ := json.Marshal(map[string]any{

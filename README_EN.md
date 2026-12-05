@@ -52,7 +52,8 @@ to downstream clients the way the official API would report it, and it ships wit
   trends, pool status, and usage per account and per model
 - **Usage and cost**: per-call details: estimated cost at official prices (including cache reads and writes), the credits the
   upstream actually charged with their dollar value, and optional downstream billing; failures say whether the error came from the
-  upstream or the gateway, with a request summary and the raw upstream error, and request bodies can optionally be saved
+  upstream or the gateway, with a request summary and the raw upstream error, and request bodies can optionally be saved;
+  truncated or refused replies show their stop reason
 - **Alerts**: suspended accounts, invalid keys, no available account, credits running low, pool pause, failed proxy checks, low disk space
   and more, sent to a generic webhook, DingTalk, Feishu, WeCom or Telegram
 - **Operations**: a health check listing what needs attention, background task results, process and host metrics, disk and database usage

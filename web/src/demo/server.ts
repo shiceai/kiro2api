@@ -417,6 +417,10 @@ function fakeRecord(at: number): UsageRecord {
     : client === 'sdk' && m !== demoModels.haiku55 ? weighted([['', 2], ['adaptive', 2], ['budget:4096', 1]]) : ''
   const limit = (a: DemoAccount | undefined) => (a ? a.max_concurrency || defaultLimit(a) : 0)
   const okAccount = ok && last ? accounts.find((a) => a.id === last.account_id) : undefined
+  // 结束原因：Claude Code 多数是调用工具；少数到了输出上限被截断，偶尔被内容过滤拒答（Kiro 的原始值是 CONTENT_FILTERED）
+  const stopReason = !ok ? undefined : search ? 'end_turn' : weighted<string>([
+    [client === 'claude_code' ? 'tool_use' : 'end_turn', 60], ['end_turn', 34], ['max_tokens', 4], ['refusal', 1], ['model_context_window_exceeded', 1],
+  ])
   return {
     id: nextUsageId++, request_id: hex(16), api_key_id: keyId, account_id: okAccount?.id ?? 0,
     protocol: 'anthropic', request_model: client === 'cherry' ? m.id : m.alias,
@@ -436,6 +440,8 @@ function fakeRecord(at: number): UsageRecord {
       request_body: requestBody,
       affinity: ok ? { result: weighted<'hit' | 'new' | 'diverted' | 'switched'>([['hit', 70], ['new', 22], ['diverted', 5], ['switched', 3]]), source: affinitySource } : undefined,
       cost,
+      stop_reason: stopReason,
+      upstream_stop_reason: stopReason === 'refusal' ? 'CONTENT_FILTERED' : undefined,
       ...(search
         ? { web_search: { query: searchQueries[between(0, searchQueries.length - 1)]!, requests: 1, results: 10 } }
         : ok && isClaude(m) ? { system_tokens: m.system, cache: { simulated: true } } : {}),

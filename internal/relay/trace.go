@@ -28,6 +28,8 @@ type trace struct {
 	cache *store.UsageCache
 	// webSearch 是联网搜索（见 kiro.Client.WebSearch），不是搜索时为 nil。
 	webSearch *store.UsageWebSearch
+	// stopReason、upstreamStop 是回给客户端的结束原因和 Kiro 的原始值（见 kiro.Usage），上游没完整返回时为空。
+	stopReason, upstreamStop string
 }
 
 // cooldownWaitMs 返回等冷却的累计毫秒数，没等过时为 nil。
@@ -81,6 +83,9 @@ func (t *trace) detail(c *call, uerr *store.UsageError, cost *store.UsageCost) j
 		InputEstimate: t.inputEstimate,
 		Cache:         t.cache,
 		WebSearch:     t.webSearch,
+
+		StopReason:         t.stopReason,
+		UpstreamStopReason: t.upstreamStop,
 	}
 	// 账号检测的租约不占并发名额（Limit 为 0），不记并发占用。
 	if c.lease.Limit > 0 {

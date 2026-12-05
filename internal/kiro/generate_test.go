@@ -160,7 +160,8 @@ func TestGenerateStream(t *testing.T) {
 		t.Errorf("message_delta：%s", md)
 	}
 	u := resp.StreamUsage()
-	if u == nil || u.Estimated || u.Credits < 0.0299 || u.Credits > 0.0301 || u.CacheWriteTokens != 5 {
+	if u == nil || u.Estimated || u.Credits < 0.0299 || u.Credits > 0.0301 || u.CacheWriteTokens != 5 ||
+		u.StopReason != "tool_use" || u.UpstreamStopReason != "TOOL_USE" {
 		t.Errorf("用量：%+v", u)
 	}
 	if resp.StreamError() != nil || resp.FirstTokenAt().IsZero() || time.Since(resp.LastRead()) > time.Minute {
@@ -191,7 +192,7 @@ func TestGenerateNonStream(t *testing.T) {
 		t.Fatalf("消息（上下文占用含输出，输入 = 2.5%% × 1M − 输出）：%s", raw)
 	}
 	if resp.Usage == nil || !resp.Usage.Estimated || resp.Usage.Credits != 0.5 || resp.Usage.OutputTokens <= 0 || resp.Usage.ContextPercent != 2.5 ||
-		resp.Usage.SystemTokens != 0 {
+		resp.Usage.SystemTokens != 0 || resp.Usage.StopReason != "max_tokens" || resp.Usage.UpstreamStopReason != "MAX_TOKENS" {
 		t.Fatalf("用量：%+v", resp.Usage)
 	}
 }
@@ -327,8 +328,8 @@ func TestGenerateErrors(t *testing.T) {
 	srv4, _, _ := upstream(t, http.StatusOK, ev("assistantResponseEvent", `{"content":"long"}`), EncodeException("ContentLengthExceededException", []byte(`{}`)))
 	resp, _ = NewClient(Options{RuntimeBase: srv4.URL}).Generate(context.Background(), "", Credential{APIKey: "k"}, req, false)
 	raw, _ = io.ReadAll(resp.Body)
-	if gjson.GetBytes(raw, "stop_reason").String() != "max_tokens" {
-		t.Fatalf("ContentLengthExceededException：%s", raw)
+	if gjson.GetBytes(raw, "stop_reason").String() != "max_tokens" || resp.Usage.StopReason != "max_tokens" || resp.Usage.UpstreamStopReason != "" {
+		t.Fatalf("ContentLengthExceededException：%s %+v", raw, resp.Usage)
 	}
 }
 
@@ -347,6 +348,22 @@ func TestGenerateStreamErrorBeforeContent(t *testing.T) {
 	var se *StreamError
 	if !errors.As(err, &se) || buf.Len() != 0 || se.Reason != "InternalError" || se.Message != "boom" {
 		t.Fatalf("应什么都没交出就返回错误：%v %q", err, buf.String())
+	}
+}
+
+// 上游内容过滤（CONTENT_FILTERED）按拒答结束，用量里记下回给客户端的和上游原始的结束原因。
+func TestGenerateRefusal(t *testing.T) {
+	srv, _, _ := upstream(t, http.StatusOK,
+		ev("assistantResponseEvent", `{"content":"I can't"}`),
+		ev("metadataEvent", `{"stopReason":"CONTENT_FILTERED"}`),
+	)
+	resp, err := NewClient(Options{RuntimeBase: srv.URL}).Generate(context.Background(), "", Credential{APIKey: "k"}, toolRequest(t, false), false)
+	if err != nil || resp.Status != http.StatusOK {
+		t.Fatalf("Generate：%v", err)
+	}
+	raw, _ := io.ReadAll(resp.Body)
+	if gjson.GetBytes(raw, "stop_reason").String() != "refusal" || resp.Usage.StopReason != "refusal" || resp.Usage.UpstreamStopReason != "CONTENT_FILTERED" {
+		t.Fatalf("拒答：%s %+v", raw, resp.Usage)
 	}
 }
 

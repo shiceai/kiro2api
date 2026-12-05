@@ -77,6 +77,10 @@ func TestWebSearchEndToEnd(t *testing.T) {
 	searches := 0
 	for _, r := range records {
 		d := gjson.ParseBytes(r.Detail)
+		// 搜索和调用模型的请求都完整返回了，记下回给客户端的结束原因（模拟上游不给原始值）。
+		if d.Get("stop_reason").String() != "end_turn" || d.Get("upstream_stop_reason").Exists() {
+			t.Fatalf("stop reason: %s", r.Detail)
+		}
 		if !d.Get("web_search").Exists() {
 			continue
 		}

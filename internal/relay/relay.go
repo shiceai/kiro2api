@@ -929,6 +929,7 @@ func (r *Relay) recordUsage(resp *Response) {
 		fillUsage(rec, usage)
 		resp.trace.systemTokens = usage.SystemTokens
 		resp.trace.inputEstimate = usage.InputEstimate
+		resp.trace.stopReason, resp.trace.upstreamStop = usage.StopReason, usage.UpstreamStopReason
 		if usage.CacheSimulated {
 			resp.trace.cache = &store.UsageCache{Simulated: true, Write1h: usage.CacheWrite1hTokens}
 			if a := resp.req.align; a != nil && a.done {
