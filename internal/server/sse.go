@@ -19,8 +19,12 @@ var errClientGone = errors.New("client connection closed")
 // anthropicPing 是 Messages 流式响应里的 ping 事件。
 var anthropicPing = []byte("event: ping\ndata: {\"type\": \"ping\"}\n\n")
 
-// sseWriter 把执行层的 SSE 逐块写给客户端，每块立即 flush；客户端超过 pingInterval 没收到数据时由后台协程补 ping。
-// 只在已经开始输出（第一块是 message_start，之前还能换号）、且已写的内容停在事件边界（空行结尾）时补，不插进事件中间。
+// openaiPing 是 OpenAI 格式的流式响应里补的 ping：SSE 注释行，客户端按规范忽略（OpenAI 的格式里没有 ping 事件）。
+var openaiPing = []byte(": ping\n\n")
+
+// sseWriter 把 SSE 逐块写给客户端，每块立即 flush；客户端超过 pingInterval 没收到数据时由后台协程补 ping。
+// 只在已经开始输出（执行层返回前已经取到第一个事件，之前还能换号）、且已写的内容停在事件边界（空行结尾）时补，
+// 不插进事件中间。
 // 写客户端都在锁里，后台协程和转发协程不会同时写。
 type sseWriter struct {
 	mu       sync.Mutex
@@ -61,19 +65,19 @@ func (s *sseWriter) keepAlive() {
 	}
 }
 
-// Write 写一块执行层的 SSE 输出，客户端断开时返回错误。
-func (s *sseWriter) Write(p []byte) error {
+// Write 写一块 SSE 输出，客户端断开时返回错误。
+func (s *sseWriter) Write(p []byte) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.failed {
-		return errClientGone
+		return 0, errClientGone
 	}
 	if err := s.writeLocked(p); err != nil {
-		return err
+		return 0, err
 	}
 	s.started = true
 	s.boundary = bytes.HasSuffix(p, []byte("\n\n"))
-	return nil
+	return len(p), nil
 }
 
 func (s *sseWriter) writeLocked(p []byte) error {

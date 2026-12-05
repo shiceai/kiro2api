@@ -7,7 +7,7 @@
 
 <h1 align="center">Kiro2API</h1>
 
-<p align="center"><strong>Turn a pool of Kiro accounts into a schedulable, observable Anthropic-compatible API gateway</strong></p>
+<p align="center"><strong>Turn a pool of Kiro accounts into a schedulable, observable Anthropic- and OpenAI-compatible API gateway</strong></p>
 
 <p align="center">
   <a href="https://github.com/shiceai/kiro2api/releases/latest"><img src="https://img.shields.io/github/v/release/shiceai/kiro2api?style=flat-square" alt="Latest release"></a>
@@ -16,7 +16,7 @@
   <img src="https://img.shields.io/github/go-mod/go-version/shiceai/kiro2api?style=flat-square&logo=go&logoColor=white" alt="Go version">
   <img src="https://img.shields.io/github/package-json/dependency-version/shiceai/kiro2api/vue?filename=web%2Fpackage.json&style=flat-square&logo=vuedotjs&logoColor=white&label=Vue" alt="Vue version">
   <a href="https://github.com/shiceai/kiro2api/pkgs/container/kiro2api"><img src="https://img.shields.io/badge/Docker-ghcr.io-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker image"></a>
-  <img src="https://img.shields.io/badge/API-Anthropic%20Messages-D97757?style=flat-square" alt="API: Anthropic Messages">
+  <img src="https://img.shields.io/badge/API-Anthropic%20%7C%20OpenAI-D97757?style=flat-square" alt="API: Anthropic Messages, OpenAI Chat Completions">
 </p>
 
 <p align="center"><a href="https://kiro2api.pages.dev"><strong>Live demo</strong></a> (password <code>demo</code>, simulated data)</p>
@@ -24,7 +24,7 @@
 <p align="center"><a href="README.md">简体中文</a> | English</p>
 
 Manages multiple Kiro accounts (Kiro API keys) with account selection, cooldown recovery, failover and quota avoidance,
-and exposes the Anthropic Messages API so Claude Code and similar clients connect directly. Usage is recorded and reported
+and exposes the Anthropic Messages and OpenAI Chat Completions APIs so Claude Code, the OpenAI SDK and similar clients connect directly. Usage is recorded and reported
 to downstream clients the way the official API would report it, and it ships with an admin console.
 
 > **Risk notice**: this project reaches AWS's Kiro / Amazon Q APIs through Kiro accounts. This may violate Kiro's terms
@@ -34,12 +34,14 @@ to downstream clients the way the official API would report it, and it ships wit
 
 - **Anthropic API**: `/v1/messages` (streaming and non-streaming), `count_tokens` and the model list, with tool use, images and
   thinking (signatures round-trip unchanged); official model names sent by Claude Code map to the pool's models automatically
+- **OpenAI API**: `/v1/chat/completions` (streaming and non-streaming) with tool use, images and thinking (`reasoning_effort`,
+  thinking text in `reasoning_content`); the model list switches to the OpenAI format based on request headers
 - **Usage the official way**: input tokens exclude Kiro's own system prompt (measured per model automatically); prompt caching is
   simulated by the official rules and reported as cache reads and writes, so long sessions are not overbilled downstream at official
   prices; optional alignment to credits makes input-heavy requests billed at a fixed downstream rate equal their credit cost
 - **Scheduling**: round robin, smart scoring or reset-first selection, cooldown per account and model, automatic failover,
-  avoiding accounts low on credits, keeping a conversation on the same account (recognizes Claude Code sessions and `X-Session-Id`),
-  and a per-account concurrency limit (defaults by plan tier)
+  avoiding accounts low on credits, keeping a conversation on the same account (recognizes Claude Code sessions, `X-Session-Id` and
+  `prompt_cache_key`), and a per-account concurrency limit (defaults by plan tier)
 - **Accounts**: paste or drop Kiro API keys to import in bulk, checking credits and the model catalog before adding; shows credit usage
   (plan, trial, bonus) and the reset time, disables accounts automatically when a key becomes invalid or the account is suspended,
   tests accounts individually, and checks suspended accounts in one click to re-enable those that were reinstated
@@ -65,6 +67,7 @@ to downstream clients the way the official API would report it, and it ships wit
 ```mermaid
 flowchart LR
     claude["Claude Code and other<br/>Anthropic clients"] -->|Anthropic Messages| auth
+    openai["OpenAI SDK and other<br/>OpenAI clients"] -->|Chat Completions| auth
     subgraph gw["Kiro2API"]
         auth["API key auth and limits"] --> pool["Scheduling<br/>cooldown · failover · quota avoidance"]
         pool -.-> usage["Usage and cost<br/>system prompt deduction · cache simulation"]
@@ -122,6 +125,28 @@ claude
   tools (such as WebFetch) are not supported yet.
 - Cache reads and writes in usage are simulated by the official rules (Kiro does not report them); turn this off under
   Settings → Prices → Usage metering.
+
+## Using with the OpenAI SDK
+
+Set the base URL to the gateway address plus `/v1` and the API key to a key created in the admin console:
+
+```python
+from openai import OpenAI
+
+client = OpenAI(base_url="http://127.0.0.1:8250/v1", api_key="kiro-xxxxx")
+resp = client.chat.completions.create(
+    model="claude-sonnet-5-5",
+    messages=[{"role": "user", "content": "Hello"}],
+)
+print(resp.choices[0].message.content)
+```
+
+- For thinking pass `reasoning_effort` (such as `high`); the thinking text is in `reasoning_content`. Thinking in the history
+  is not sent upstream.
+- Parameters the upstream does not support, such as `temperature`, `stop` and structured output (`response_format`), are
+  ignored; see the [API notes](docs/api.md#openai-chat-completions) (Chinese) for the conversion rules.
+- Requests with the same `prompt_cache_key` prefer the same account; cache reads and writes are simulated the way OpenAI
+  caches automatically.
 
 ## Upgrading
 

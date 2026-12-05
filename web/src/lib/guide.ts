@@ -94,7 +94,7 @@ export function buildClients(base: string, key: string, model: string): GuideCli
         },
       ],
       notes: [
-        '思考内容放在 reasoning_content 字段，可以在"设置 → 请求处理"里关掉。',
+        '要思考时传 reasoning_effort（如 high），思考内容在 reasoning_content 字段。',
         '客户端用的模型名不在号池里时，在"设置 → 模型 → 模型别名"里加规则映射。',
       ],
     },

@@ -19,7 +19,7 @@ type UsageRecord struct {
 	ResolvedModel string `json:"resolved_model"`
 	// UpstreamModel 是上游响应里报告的模型，上游不报时为空。
 	UpstreamModel string `json:"upstream_model"`
-	// Protocol 是入站接口，目前只有 anthropic（Anthropic Messages）。
+	// Protocol 是入站接口：anthropic（Anthropic Messages）、openai（OpenAI Chat Completions）。
 	Protocol string `json:"protocol"`
 	// Reasoning 是推理强度：客户端要的 effort（low/medium/high/xhigh/max）或 "adaptive"、"budget:<N>"。
 	Reasoning string `json:"reasoning"`
@@ -47,8 +47,13 @@ type UsageRecord struct {
 	CostNanos *int64 `json:"cost_nanos"`
 }
 
-// ProtocolAnthropic 是入站接口 Anthropic Messages（UsageRecord.Protocol）。
-const ProtocolAnthropic = "anthropic"
+// 入站接口（UsageRecord.Protocol）。
+const (
+	// ProtocolAnthropic 是 Anthropic Messages（/v1/messages）。
+	ProtocolAnthropic = "anthropic"
+	// ProtocolOpenAI 是 OpenAI Chat Completions（/v1/chat/completions）。
+	ProtocolOpenAI = "openai"
+)
 
 // InsertUsage 在一个事务里写入若干条用量记录。CreatedAt 为 0 的记录用当前时间。
 func (s *Store) InsertUsage(ctx context.Context, records ...*UsageRecord) error {

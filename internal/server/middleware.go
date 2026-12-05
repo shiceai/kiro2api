@@ -65,21 +65,21 @@ func requestLog(next http.Handler) http.Handler {
 	})
 }
 
-// apiKeyAuth 校验入站 API Key，查内存缓存，不读库。支持 x-api-key（Anthropic SDK）和 Authorization: Bearer。
+// apiKeyAuth 校验入站 API Key，查内存缓存，不读库。支持 x-api-key（Anthropic SDK）和 Authorization: Bearer（OpenAI SDK）。
 func (s *Service) apiKeyAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		key := extractAPIKey(r)
 		if key == "" {
-			inboundError(w, http.StatusUnauthorized, "missing API key: send x-api-key or Authorization: Bearer")
+			inboundError(w, r, http.StatusUnauthorized, "missing API key: send x-api-key or Authorization: Bearer")
 			return
 		}
 		rec, ok := s.keys.Lookup(key)
 		if !ok {
-			inboundError(w, http.StatusUnauthorized, "invalid API key")
+			inboundError(w, r, http.StatusUnauthorized, "invalid API key")
 			return
 		}
 		if keyExpired(rec, time.Now()) {
-			inboundError(w, http.StatusUnauthorized, "API key expired")
+			inboundError(w, r, http.StatusUnauthorized, "API key expired")
 			return
 		}
 		s.keys.Touch(rec.ID)

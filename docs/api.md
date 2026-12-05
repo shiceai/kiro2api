@@ -5,14 +5,20 @@
 
 ## 接口
 
-对外提供 Anthropic Messages 接口，Claude Code、Anthropic SDK、Cherry Studio（提供商类型选 Anthropic）等客户端可以直接接入：
+对外提供 Anthropic Messages 和 OpenAI Chat Completions 两种接口，都走同一个号池（选号、换号、会话粘性、用量记录一样）：
 
-- `POST /v1/messages`：流式和非流式。
-- `POST /v1/messages/count_tokens`：本地估算（上游没有计数接口），按发给上游的转换规则数文字，不数图片。
-- `GET /v1/models`、`GET /v1/models/{id}`：Anthropic 格式的模型列表和单个模型。
+- **Anthropic Messages**：Claude Code、Anthropic SDK、Cherry Studio（提供商类型选 Anthropic）等客户端可以直接接入。
+  - `POST /v1/messages`：流式和非流式。
+  - `POST /v1/messages/count_tokens`：本地估算（上游没有计数接口），按发给上游的转换规则数文字，不数图片。
+- **OpenAI Chat Completions**：OpenAI SDK 和兼容它的客户端（Base URL 填接口地址加 `/v1`），转换规则见
+  [OpenAI Chat Completions](#openai-chat-completions)。
+  - `POST /v1/chat/completions`：流式和非流式。
+- `GET /v1/models`、`GET /v1/models/{id}`：模型列表和单个模型，两种接口共用。带 `anthropic-version` 或 `x-api-key` 头
+  （Anthropic SDK、Claude Code 都带）时返回 Anthropic 格式，否则返回 OpenAI 格式。
 - API Key 放在 `x-api-key` 或 `Authorization: Bearer` 里。请求体最大 32 MiB（和官方一样），超过时返回 413，用量里记一条"请求体太大"
   （模型取请求体前面读到的部分，取不到时为空）。
-- 错误按 Anthropic 的格式返回（`{"type":"error","error":{...}}`）。流式响应开始后上游再出错时，流里补一个 `error` 事件，
+- 错误按各自接口的格式返回：Anthropic 是 `{"type":"error","error":{...}}`，OpenAI 是 `{"error":{"message":...,"type":...}}`。
+  流式响应开始后上游再出错时，流里补一个错误事件（Anthropic 是 `error` 事件，OpenAI 是一个只有 `error` 的数据块），
   客户端据此知道回复不完整。
 
 ## 模型
@@ -81,6 +87,26 @@
   过期或重启后补不回的，那一轮不回放它，和客户端丢掉思考块时一样。
 - 用量见下一节。
 
+## OpenAI Chat Completions
+
+请求先转成 Messages，再按上面的规则转给上游；回复转回 OpenAI 格式：
+
+- **消息**：开头连续的 `system`、`developer` 消息作为系统提示，对话中间的转成用 `<system-reminder>` 包住的用户消息；
+  `tool` 消息转成工具结果，连续的工具结果和其后的用户消息合并成一条。历史里的 `reasoning_content` 没有签名，去掉。
+- **内容**：文字；`image_url` 支持 data URL（base64）和图片地址，图片地址和 Messages 的 `url` 来源一样换成一句说明文字；
+  音频（`input_audio`）、文件（`file`）也换成一句说明文字。
+- **工具**：`function` 工具照转，其它类型（如内置的网页搜索）去掉；`tool_choice` 上游不收，不生效。
+- **思考**：`reasoning_effort` 换成思考强度：`minimal` 按 `low`，`low`～`max` 照传，思考文字放在 `reasoning_content`
+  （模型默认不返回思考文字时也返回）；`none` 关掉思考（GPT 模型照传 `none`）。不写时同 Messages 没要思考。
+- **其它参数**：`max_completion_tokens`（或 `max_tokens`）同 Messages 的 `max_tokens`；`n` 只支持 1；`temperature`、
+  `top_p`、`stop`、`seed`、`response_format`（结构化输出）等忽略。
+- **响应**：`finish_reason` 为 `stop`（正常结束）、`tool_calls`、`length`（输出到上限、上下文用满）或 `content_filter`（拒答）。
+  流式带 `stream_options.include_usage` 时最后多发一块用量，最后是 `data: [DONE]`；客户端超过 15 秒没收到数据时补一行
+  SSE 注释（`: ping`），客户端按规范忽略。
+- **用量**：`prompt_tokens` 是输入、缓存读取、缓存写入之和，`prompt_tokens_details.cached_tokens` 是缓存读取，
+  `completion_tokens` 是输出（含思考）。口径同"用量和费用"；OpenAI 自动缓存前缀，网关按顶层的自动断点模拟。
+- **会话**：`prompt_cache_key` 当作会话标识（见"会话粘性"）。
+
 ## 联网搜索
 
 Claude Code 的 WebSearch 工具单独发搜索请求（工具只有 `web_search`）。这类请求不调用模型，网关直接调 Kiro 的搜索接口：
@@ -109,7 +135,8 @@ Claude Code 的 WebSearch 工具单独发搜索请求（工具只有 `web_search
   记进用量（密钥显示为"系统提示测量"）。关掉后输入含这部分。
 - **模拟提示缓存**（默认开，同一处）：Kiro 上游自己做缓存，但不报 Claude 模型的缓存读写数。网关按官方规则模拟：
   - 只认客户端的缓存断点（块上的 `cache_control`，或顶层 `cache_control` 自动放在最后一块），每个断点最多回看 20 个位置
-    （连续的工具调用、连续的工具结果各算一个位置），前缀不够模型的最小长度时不缓存。客户端没写断点的请求不缓存。
+    （连续的工具调用、连续的工具结果各算一个位置），前缀不够模型的最小长度时不缓存。客户端没写断点的请求不缓存，
+    OpenAI Chat Completions 的请求按顶层的自动断点算。
   - 按 API Key 共享，按模型分开；默认 5 分钟过期、命中续期，断点写 `ttl: "1h"` 时 1 小时。
   - 换模型、改工具定义全部失效；改 system 只保留工具部分；改 `tool_choice`、思考参数、图片有无只让消息部分失效。
   - 上游开始返回后才写入，失败的请求不写。
@@ -201,7 +228,8 @@ Pro+ 及以上 10），可以在"设置 → 账号调度"里改，也可以按�
    不会影响主会话用的账号。
 2. `X-Session-Id` 请求头：通用写法。多人共用一个 Key，或前面还有一层网关时，按人或按会话设置这个头，
    首条消息相同的不同对话就不会被认成一个。
-3. 发给上游的会话 ID（见"请求的转换"）：Claude Code 在 `metadata.user_id` 里带的会话，没有时按系统提示和第一条用户消息派生。
+3. `prompt_cache_key`：OpenAI Chat Completions 请求体里的缓存路由字段，同一个值的请求认作一个对话。
+4. 发给上游的会话 ID（见"请求的转换"）：Claude Code 在 `metadata.user_id` 里带的会话，没有时按系统提示和第一条用户消息派生。
 
 用量详情的"会话"一行显示沿用绑定的账号、临时借号、换号并改绑还是新对话，以及按什么认的对话。绑定只在内存里，
 重启后对话重新选号。

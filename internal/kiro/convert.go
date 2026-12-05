@@ -736,14 +736,21 @@ func appendPlaceholderTools(tools []kiroTool, history []historyEntry) []kiroTool
 }
 
 // reasoningFields 生成思考强度字段：只对已知接受的模型、且客户端要了思考（或显式给了 effort）时带；
-// thinking.type=disabled 时不带。Opus 4.6 只在 adaptive 下接受。
+// thinking.type=disabled 时不带，只有 GPT 模型同时给了 effort=none 时带 none（OpenAI 入站的 reasoning_effort=none，
+// GPT 不带强度时按默认强度推理）。Opus 4.6 只在 adaptive 下接受。
 func reasoningFields(req *MessagesRequest, model string) *additionalFields {
-	if req.Thinking != nil && req.Thinking.Type == "disabled" || !supportsNativeReasoning(model) {
+	if !supportsNativeReasoning(model) {
 		return nil
 	}
 	explicit := ""
 	if req.OutputConfig != nil {
 		explicit = strings.TrimSpace(req.OutputConfig.Effort)
+	}
+	if req.Thinking != nil && req.Thinking.Type == "disabled" {
+		if strings.EqualFold(explicit, "none") && usesGPTEffort(model) {
+			return &additionalFields{Reasoning: &effortField{Effort: "none"}}
+		}
+		return nil
 	}
 	requested := req.Thinking.enabled() || explicit != ""
 	if model == "claude-opus-4.6" {

@@ -174,11 +174,12 @@ func TestEndToEndMessages(t *testing.T) {
 	}
 }
 
+// 没带 Key 返回 401，错误格式按入站接口：带 anthropic-version 头的是 Messages 格式，不带的是 OpenAI 格式。
 func TestMissingAPIKeyRejected(t *testing.T) {
 	svc, _ := newTestService(t)
 	srv := httptest.NewServer(svc.Router())
 	defer srv.Close()
-	resp := doReq(t, srv, http.MethodGet, "/v1/models", nil, "")
+	resp := doReq(t, srv, http.MethodGet, "/v1/models", map[string]string{"anthropic-version": "2023-06-01"}, "")
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("expected 401 without key, got %d", resp.StatusCode)
 	}
@@ -186,6 +187,12 @@ func TestMissingAPIKeyRejected(t *testing.T) {
 	decode(t, resp, &body)
 	if body["type"] != "error" {
 		t.Fatalf("error should be in Messages format: %v", body)
+	}
+	resp = doReq(t, srv, http.MethodGet, "/v1/models", nil, "")
+	body = nil
+	decode(t, resp, &body)
+	if e, _ := body["error"].(map[string]any); resp.StatusCode != http.StatusUnauthorized || e["type"] != "authentication_error" {
+		t.Fatalf("error should be in OpenAI format: %d %v", resp.StatusCode, body)
 	}
 }
 

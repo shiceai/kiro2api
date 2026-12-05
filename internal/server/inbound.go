@@ -7,29 +7,49 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/shiceai/kiro2api/internal/anthropic"
 	"github.com/shiceai/kiro2api/internal/logx"
+	"github.com/shiceai/kiro2api/internal/openai"
 	"github.com/shiceai/kiro2api/internal/relay"
 	"github.com/shiceai/kiro2api/internal/store"
 )
 
-// 入站请求的公共部分：请求体上限、错误格式、Key 的额度和模型限制、构造执行层请求、写执行层的错误。
-// 入站接口目前只有 Anthropic Messages（见 anthropic.go），错误一律用它的格式。
+// 入站请求的公共部分：请求体上限、按入站接口判断错误格式、Key 的额度和模型限制、构造执行层请求、写执行层的错误。
+// 入站接口有 Anthropic Messages（见 anthropic.go）和 OpenAI Chat Completions（见 openai.go）。
 
 // inboundBodyLimit 是入站请求体的上限，和官方 Messages 接口一样是 32 MB（这里按 MiB，不比官方严）。超过的回 413，
 // 生成请求另记一条用量（见 recordTooLarge）。
 const inboundBodyLimit = 32 << 20
 
-// inboundError 写一个 Messages 格式的错误。
-func inboundError(w http.ResponseWriter, status int, msg string) {
+// inboundProtocol 判断请求走的入站接口（store.ProtocolOpenAI 等）：
+//   - /v1/chat/ 下的路径是 OpenAI（Chat Completions），/v1/messages 下的是 Anthropic；
+//   - 其余路径（GET /v1/models 等两边共用的）带 anthropic-version 或 x-api-key 头（Anthropic SDK 每个请求都带）的
+//     是 Anthropic，不带的是 OpenAI（OpenAI SDK 用 Authorization: Bearer）。
+func inboundProtocol(r *http.Request) string {
+	switch p := r.URL.Path; {
+	case strings.HasPrefix(p, "/v1/chat/"):
+		return store.ProtocolOpenAI
+	case strings.HasPrefix(p, "/v1/messages"), r.Header.Get("anthropic-version") != "", r.Header.Get("x-api-key") != "":
+		return store.ProtocolAnthropic
+	}
+	return store.ProtocolOpenAI
+}
+
+// inboundError 按入站接口的格式写错误（见 inboundProtocol）。
+func inboundError(w http.ResponseWriter, r *http.Request, status int, msg string) {
+	if inboundProtocol(r) == store.ProtocolOpenAI {
+		writeJSON(w, status, openai.ErrorBody(status, msg))
+		return
+	}
 	writeJSON(w, status, anthropic.ErrorBody(status, msg))
 }
 
 // modelNotAllowed 返回 Key 不允许使用该模型的 403。
-func modelNotAllowed(w http.ResponseWriter, model string) {
-	inboundError(w, http.StatusForbidden, "model "+model+" is not allowed for this API key")
+func modelNotAllowed(w http.ResponseWriter, r *http.Request, model string) {
+	inboundError(w, r, http.StatusForbidden, "model "+model+" is not allowed for this API key")
 }
 
 // quotaExceeded 检查 Key 本周期的 Token 是否已用完，用完时写回错误：每天、每月的周期返回 429 并带 Retry-After
@@ -51,15 +71,15 @@ func (s *Service) quotaExceeded(w http.ResponseWriter, r *http.Request, req rela
 		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(resetAt.Sub(now).Seconds()))))
 	}
 	s.relay.RecordRejected(r.Context(), req, start, status, relay.KindKeyQuota, msg)
-	inboundError(w, status, msg)
+	inboundError(w, r, status, msg)
 	return true
 }
 
 // inboundRequest 用入站请求的调用方和 Key 构造执行层请求（请求体另填）。requested 是客户端原来的模型名（记进用量、
-// 回给客户端），会话标识取自请求头（见 clientSession）。
+// 回给客户端），接口按请求判断（见 inboundProtocol），会话标识取自请求头（见 clientSession）。
 func inboundRequest(r *http.Request, requested string, stream bool) relay.Request {
 	req := relay.Request{RequestModel: requested, Stream: stream, ClientIP: clientIP(r), UserAgent: r.UserAgent(),
-		Protocol: store.ProtocolAnthropic}
+		Protocol: inboundProtocol(r)}
 	req.Session, req.SessionSource = clientSession(r)
 	if key := apiKeyFromContext(r.Context()); key != nil {
 		req.APIKeyID = key.ID
@@ -76,7 +96,7 @@ func clientIP(r *http.Request) string {
 	return r.RemoteAddr
 }
 
-// writeRelayError 把生成失败写成 Messages 格式的错误响应：状态码、说明和 Retry-After 来自 relay 的类型化错误，
+// writeRelayError 把生成失败按入站接口的格式写成错误响应：状态码、说明和 Retry-After 来自 relay 的类型化错误，
 // 上游原始错误体不转发。503 这类服务端问题的说明后面带上请求 ID，方便对照日志排查。
 func writeRelayError(w http.ResponseWriter, r *http.Request, err error, model string, stream bool) {
 	var re *relay.Error
@@ -93,7 +113,7 @@ func writeRelayError(w http.ResponseWriter, r *http.Request, err error, model st
 	if re.Status >= 500 {
 		msg += " (request id: " + logx.RequestID(r.Context()) + ")"
 	}
-	inboundError(w, re.Status, msg)
+	inboundError(w, r, re.Status, msg)
 }
 
 // startSSE 写 SSE 响应头和 200。

@@ -182,7 +182,8 @@ func TestBuildRequestMessageShapes(t *testing.T) {
 	}
 }
 
-// 思考强度：只对支持的模型、要了思考时带；Claude 用 output_config，GPT 和 Grok 用 reasoning；disabled 不带；
+// 思考强度：只对支持的模型、要了思考时带；Claude 用 output_config，GPT 和 Grok 用 reasoning；disabled 不带（GPT 同时给了
+// effort=none 时带 none）；
 // Opus 4.6 只在 adaptive 下带。历史里的思考按模型回放：新模型都回放，旧模型只回放当前回合。
 func TestBuildRequestThinking(t *testing.T) {
 	cases := []struct {
@@ -193,6 +194,9 @@ func TestBuildRequestThinking(t *testing.T) {
 		{"claude-sonnet-5-5", `{"type":"adaptive"}`, `{"effort":"xhigh"}`, "additionalModelRequestFields.output_config.effort", "xhigh"},
 		{"gpt-5.6-sol", `{"type":"enabled","budget_tokens":2000}`, "", "additionalModelRequestFields.reasoning.effort", "low"},
 		{"claude-sonnet-5-5", `{"type":"disabled"}`, `{"effort":"high"}`, "additionalModelRequestFields", ""},
+		{"claude-sonnet-5-5", `{"type":"disabled"}`, `{"effort":"none"}`, "additionalModelRequestFields", ""},
+		{"gpt-5.6-sol", `{"type":"disabled"}`, `{"effort":"none"}`, "additionalModelRequestFields.reasoning.effort", "none"},
+		{"gpt-5.6-sol", `{"type":"disabled"}`, `{"effort":"high"}`, "additionalModelRequestFields", ""},
 		{"claude-sonnet-4-5", `{"type":"enabled","budget_tokens":10000}`, "", "additionalModelRequestFields", ""},
 		{"claude-opus-4-6", `{"type":"enabled","budget_tokens":10000}`, "", "additionalModelRequestFields", ""},
 		{"claude-opus-4-6", `{"type":"adaptive"}`, "", "additionalModelRequestFields.output_config.effort", "high"},

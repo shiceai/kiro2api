@@ -258,10 +258,10 @@ const demoModels: Record<string, DemoModel> = {
   haiku45: { id: 'claude-haiku-4.5', alias: 'claude-haiku-4-5-20251001', rate: 0.4, system: 4075 },
   gpt: { id: 'gpt-5.6-terra', alias: 'gpt-5.6-terra', rate: 2.2, system: 0 },
 }
-type ClientKind = 'claude_code' | 'cherry' | 'sdk' | 'curl'
+type ClientKind = 'claude_code' | 'cherry' | 'sdk' | 'openai' | 'curl'
 const clients: Record<ClientKind, { ip: string; ua: string; weight: number; models: [DemoModel, number][] }> = {
   claude_code: {
-    ip: '192.0.2.15', ua: 'claude-cli/2.1.334 (external, cli)', weight: 70,
+    ip: '192.0.2.15', ua: 'claude-cli/2.1.334 (external, cli)', weight: 64,
     models: [[demoModels.sonnet55, 55], [demoModels.opus55, 25], [demoModels.haiku55, 15], [demoModels.sonnet46, 5]],
   },
   cherry: {
@@ -271,6 +271,10 @@ const clients: Record<ClientKind, { ip: string; ua: string; weight: number; mode
   sdk: {
     ip: '192.0.2.27', ua: 'Anthropic/Python 0.72.0', weight: 12,
     models: [[demoModels.sonnet55, 50], [demoModels.haiku55, 30], [demoModels.haiku45, 20]],
+  },
+  openai: {
+    ip: '203.0.113.40', ua: 'OpenAI/Python 2.8.1', weight: 8,
+    models: [[demoModels.sonnet55, 50], [demoModels.haiku55, 25], [demoModels.gpt, 25]],
   },
   curl: { ip: '192.0.2.15', ua: 'curl/8.13.0', weight: 6, models: [[demoModels.sonnet55, 70], [demoModels.haiku55, 30]] },
 }
@@ -286,10 +290,17 @@ const upstreamErrors = {
 const rawOf = (e: { reason: string; message: string }) => JSON.stringify(e.reason ? { message: e.message, reason: e.reason } : { message: e.message })
 
 // demoTokens 编造一次请求的输入构成：Claude Code 的长会话大多读上一轮的缓存、只写新增的部分，新会话能读到同一个 Key
-// 下共享的工具定义和系统提示，闲置超过 5 分钟后整段重写；其它客户端不写缓存断点，按官方不缓存。
+// 下共享的工具定义和系统提示，闲置超过 5 分钟后整段重写；OpenAI 接口自动缓存（多轮对话读上一轮的前缀）；
+// 其它客户端不写缓存断点，按官方不缓存。
 function demoTokens(client: ClientKind, m: DemoModel): { prompt: number; cached: number; write: number; output: number } {
   const small = m === demoModels.haiku55 || m === demoModels.haiku45
   const output = small ? between(10, 300) : between(80, 2400)
+  if (client === 'openai' && isClaude(m) && !small) {
+    const prompt = between(1500, 24_000)
+    if (rand() < 0.4) return { prompt, cached: 0, write: prompt - 1, output }
+    const cached = prompt - between(200, 1200)
+    return { prompt, cached, write: prompt - cached - 1, output }
+  }
   if (client !== 'claude_code' || !isClaude(m) || small) {
     return { prompt: small ? between(300, 3000) : between(400, 9000), cached: 0, write: 0, output }
   }
@@ -412,9 +423,10 @@ function fakeRecord(at: number): UsageRecord {
   const cost = price ? withSearchFee(demoCost(price, tokens), search) : undefined
   // 会话粘性的依据：Claude Code 带会话头（部分是子代理），SDK 部分带 X-Session-Id，其余按首条消息
   const affinitySource = client === 'claude_code' ? (rand() < 0.2 ? 'claude_code_agent' as const : 'claude_code' as const)
-    : client === 'sdk' && rand() < 0.4 ? 'header' as const : 'first_message' as const
+    : client === 'sdk' && rand() < 0.4 ? 'header' as const : client === 'openai' && rand() < 0.5 ? 'prompt_cache_key' as const : 'first_message' as const
   const reasoning = client === 'claude_code' ? (m === demoModels.haiku55 ? '' : m === demoModels.opus55 ? 'high' : 'medium')
-    : client === 'sdk' && m !== demoModels.haiku55 ? weighted([['', 2], ['adaptive', 2], ['budget:4096', 1]]) : ''
+    : client === 'sdk' && m !== demoModels.haiku55 ? weighted([['', 2], ['adaptive', 2], ['budget:4096', 1]])
+    : client === 'openai' && m !== demoModels.haiku55 ? weighted([['', 3], ['medium', 1], ['high', 1]]) : ''
   const limit = (a: DemoAccount | undefined) => (a ? a.max_concurrency || defaultLimit(a) : 0)
   const okAccount = ok && last ? accounts.find((a) => a.id === last.account_id) : undefined
   // 结束原因：Claude Code 多数是调用工具；少数到了输出上限被截断，偶尔被内容过滤拒答（Kiro 的原始值是 CONTENT_FILTERED）
@@ -423,7 +435,7 @@ function fakeRecord(at: number): UsageRecord {
   ])
   return {
     id: nextUsageId++, request_id: hex(16), api_key_id: keyId, account_id: okAccount?.id ?? 0,
-    protocol: 'anthropic', request_model: client === 'cherry' ? m.id : m.alias,
+    protocol: client === 'openai' ? 'openai' : 'anthropic', request_model: client === 'cherry' ? m.id : m.alias,
     resolved_model: m.id, upstream_model: '', reasoning,
     prompt_tokens: ok ? tokens.prompt : 0, output_tokens: ok ? tokens.output : 0,
     cached_tokens: ok && !search ? tokens.cached : null, cache_write_tokens: ok && !search ? tokens.write : null, thoughts_tokens: null,
