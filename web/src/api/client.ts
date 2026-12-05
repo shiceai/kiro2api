@@ -435,8 +435,8 @@ export interface UsageRecord {
   // credits 是上游计量的 credit 消耗，上游没报时为 null。
   credits: number | null
 }
-// UsageTimings 是最终那次尝试的耗时明细（毫秒）：cooldown_wait_ms（整个请求累计等冷却）、acquire_ms、token_ms、upstream_ms
-// 是时长，其余是从收到请求起算的时间点。
+// UsageTimings 是最终那次尝试的耗时明细（毫秒）：cooldown_wait_ms（整个请求累计等冷却）、acquire_ms、token_ms、upstream_ms、
+// max_gap_ms 是时长，其余是从收到请求起算的时间点。
 export interface UsageTimings {
   cooldown_wait_ms?: number
   acquire_ms?: number
@@ -445,6 +445,7 @@ export interface UsageTimings {
   first_event_ms?: number
   first_text_ms?: number
   upstream_ms?: number
+  max_gap_ms?: number // 流式两次收到上游数据的最长间隔（时长）
 }
 export interface UsageAttempt {
   try: number

@@ -153,6 +153,9 @@ type UsageTimings struct {
 	// UpstreamMs 是上游在响应头 Server-Timing 里自报的处理时长（时长，不是时间点）：非流式约等于整个生成，
 	// 流式接近首字。
 	UpstreamMs *int64 `json:"upstream_ms,omitempty"`
+	// MaxGapMs 是流式两次从上游读到数据之间的最长间隔（时长）：Kiro 把工具调用里很长的参数值生成完才一起发，写大文件时
+	// 上游几分钟没有数据，用来定空闲超时（设置 → 账号调度 → 空闲超时）。
+	MaxGapMs *int64 `json:"max_gap_ms,omitempty"`
 }
 
 // UsageSlot 是账号的并发占用快照。

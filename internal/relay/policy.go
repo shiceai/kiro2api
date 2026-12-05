@@ -49,6 +49,8 @@ type Policy struct {
 
 // DefaultPolicy 是未配置时的设置。5xx 休息时间按小号池取得较短：一两个号的池子不能因为一次 500
 // 整体停很久。等冷却默认 30 秒：容量不足（10 秒）、5xx 休息（30 秒）这类短冷却等得到，瞬时限流（60 秒起）和额度耗尽不等。
+// 流式空闲 300 秒：Kiro 把工具调用里很长的参数值生成完才一起发，模型写大文件时上游几分钟没有数据（Opus 5.5 约 33 token/秒，
+// 写 4,000 token 以上就超过 2 分钟）；300 秒约够写 1 万 token。
 func DefaultPolicy() Policy {
 	return Policy{
 		Concurrency:         pool.DefaultConcurrency,
@@ -61,7 +63,7 @@ func DefaultPolicy() Policy {
 		ServerErrorCooldown: 30 * time.Second,
 		QuotaRefresh:        15 * time.Minute,
 		LowQuota:            0.1,
-		StreamIdleTimeout:   120 * time.Second,
+		StreamIdleTimeout:   300 * time.Second,
 		Strategy:            pool.StrategyRoundRobin,
 		Sticky:              StickyStrict,
 		StickyTTL:           time.Hour,

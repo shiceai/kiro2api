@@ -431,7 +431,7 @@ function fakeRecord(at: number): UsageRecord {
     status_code: status, stream, first_token_ms: stream && ok ? firstText : null, latency_ms: ok ? total : between(40, 3000),
     created_at: at, client_ip: ip, user_agent: ua,
     detail: {
-      timings: ok ? { acquire_ms: 0, header_ms: header, ...(stream ? { first_text_ms: firstText } : {}) } : undefined,
+      timings: ok ? { acquire_ms: 0, header_ms: header, ...(stream ? { first_text_ms: firstText, max_gap_ms: Math.max(30, Math.min(total - firstText, between(150, 3500))) } : {}) } : undefined,
       slot: okAccount ? { in_use: between(1, limit(okAccount)), limit: limit(okAccount) } : undefined,
       attempts: attempts.length ? attempts : undefined,
       error,
@@ -471,7 +471,7 @@ function demoRequestSummary(client: ClientKind, m: DemoModel): UsageRequestSumma
 const schedulingDefaults: Scheduling = {
   concurrency_free: 2, concurrency_pro: 5, concurrency_ultra: 10, concurrency: 5, slot_wait: 30,
   max_attempts: 3, cooldown_wait: 30, rate_limit_base: 60, rate_limit_max: 300, server_error_cooldown: 30,
-  quota_refresh: 900, low_quota: 10, stream_idle: 120,
+  quota_refresh: 900, low_quota: 10, stream_idle: 300,
   require_proxy: false, strategy: 'round_robin', sticky: true, sticky_mode: 'strict', sticky_ttl: 3600,
   tos_pause: false, tos_pause_hours: 6,
 }

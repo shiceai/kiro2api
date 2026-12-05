@@ -4,7 +4,7 @@ import type { UsageLog } from '@/api/client'
 import { fmtDuration } from '@/lib/utils'
 
 // 一条用量的耗时明细：上游自报的处理时长、请求阶段（首个输出、正文、完成）、传输阶段（等冷却、选号、取令牌、
-// 响应头、首个上游帧、并发占用）。耗时悬浮和详情弹窗共用。老记录没有详情时只有首字和总耗时。
+// 响应头、首个上游帧、流式的上游最长空闲、并发占用）。耗时悬浮和详情弹窗共用。老记录没有详情时只有首字和总耗时。
 const props = defineProps<{ record: UsageLog }>()
 
 interface Row {
@@ -44,6 +44,7 @@ const sections = computed<Section[]>(() => {
     if (t.token_ms != null) tr.push({ label: '取令牌', value: fmtDuration(t.token_ms) })
     if (t.header_ms != null) tr.push({ label: '上游响应头', value: fmtDuration(t.header_ms) })
     if (t.first_event_ms != null) tr.push({ label: '首个上游帧', value: fmtDuration(t.first_event_ms) })
+    if (t.max_gap_ms != null) tr.push({ label: '上游最长空闲', value: fmtDuration(t.max_gap_ms) })
     const slot = r.detail?.slot
     if (slot) tr.push({ label: '账号并发', value: `${slot.in_use} / ${slot.limit}` })
     if (tr.length) out.push({ title: '传输阶段', source: '本地', rows: tr })

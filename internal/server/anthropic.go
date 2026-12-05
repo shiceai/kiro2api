@@ -95,24 +95,23 @@ func (s *Service) handleMessages(w http.ResponseWriter, r *http.Request) {
 	streamMessages(w, resp.Body)
 }
 
-// streamMessages 把执行层的 SSE 逐块转发给客户端，每块立即 flush；上游中途出错（太久没数据被断开、推来错误帧）时
-// 状态码已经发出去了，补一个 Messages 的 error 事件。
+// streamMessages 把执行层的 SSE 逐块转发给客户端，每块立即 flush，上游太久没数据时补 ping（见 sseWriter）；
+// 上游中途出错（太久没数据被断开、推来错误帧）时状态码已经发出去了，补一个 Messages 的 error 事件。
 func streamMessages(w http.ResponseWriter, body io.Reader) {
-	startSSE(w)
+	out := newSSEWriter(w, anthropicPing)
+	defer out.Close()
 	buf := make([]byte, 16<<10)
 	for {
 		n, err := body.Read(buf)
 		if n > 0 {
-			if _, werr := w.Write(buf[:n]); werr != nil {
+			if werr := out.Write(buf[:n]); werr != nil {
 				return
 			}
-			flush(w)
 		}
 		if err != nil {
 			if re := relay.StreamFailure(err); re != nil {
 				raw, _ := json.Marshal(anthropic.ErrorBody(re.Status, re.Message))
-				_, _ = fmt.Fprintf(w, "event: error\ndata: %s\n\n", raw)
-				flush(w)
+				_ = out.Write(fmt.Appendf(nil, "event: error\ndata: %s\n\n", raw))
 			}
 			return
 		}

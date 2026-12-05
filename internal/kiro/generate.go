@@ -46,6 +46,15 @@ func (r *Response) LastRead() time.Time {
 	return time.Unix(0, r.stream.lastRead.Load())
 }
 
+// MaxGap 返回流式响应两次从上游读到数据之间的最长间隔（从收到响应头算起，含最后一帧到流结束或断开），非流式返回 0。
+// Kiro 把工具调用里很长的参数值生成完才一起发，写大文件时上游几分钟没有数据，这个间隔用来定空闲超时。
+func (r *Response) MaxGap() time.Duration {
+	if r.stream == nil {
+		return 0
+	}
+	return time.Duration(r.stream.maxGap.Load())
+}
+
 // StreamError 返回流式响应中途上游推来的错误，没有时（或非流式）为 nil。要在读取结束后、和读取同一个协程里调用。
 func (r *Response) StreamError() *StreamError {
 	if r.stream == nil {
@@ -177,6 +186,7 @@ type eventReader struct {
 	err      error
 	usage    *Usage
 	lastRead atomic.Int64
+	maxGap   atomic.Int64 // 两次读到上游数据之间的最长间隔（纳秒），见 Response.MaxGap
 }
 
 func newEventReader(src io.ReadCloser, req *Request) *eventReader {
@@ -189,7 +199,10 @@ func newEventReader(src io.ReadCloser, req *Request) *eventReader {
 func (r *eventReader) Read(p []byte) (int, error) {
 	for r.buf.Len() == 0 && r.err == nil {
 		f, err := r.frames.next()
-		r.lastRead.Store(time.Now().UnixNano())
+		now := time.Now().UnixNano()
+		if gap := now - r.lastRead.Swap(now); gap > r.maxGap.Load() {
+			r.maxGap.Store(gap)
+		}
 		switch {
 		case errors.Is(err, io.EOF):
 			u := r.asm.finish()

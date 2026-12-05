@@ -437,3 +437,46 @@ func TestCacheSharesSplit(t *testing.T) {
 		t.Fatalf("用量：%s", u)
 	}
 }
+
+// 流式记两次读到上游数据之间的最长间隔（含最后一帧到流结束），非流式为 0。
+func TestGenerateMaxGap(t *testing.T) {
+	const pause = 120 * time.Millisecond
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/vnd.amazon.eventstream")
+		for i, f := range [][]byte{
+			ev("assistantResponseEvent", `{"content":"Hi"}`),
+			ev("assistantResponseEvent", `{"content":" there"}`),
+			ev("metadataEvent", `{"tokenUsage":{"uncachedInputTokens":1,"outputTokens":2},"stopReason":"END_TURN"}`),
+		} {
+			if i == 1 {
+				time.Sleep(pause) // 第一个正文之后上游停一会儿，像在思考
+			}
+			_, _ = w.Write(f)
+			w.(http.Flusher).Flush()
+		}
+	}))
+	defer srv.Close()
+	c := NewClient(Options{RuntimeBase: srv.URL, Version: "9.9.9"})
+	req, err := ParseMessagesRequest([]byte(`{"model":"claude-sonnet-5-5","messages":[{"role":"user","content":"hi"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	built, err := BuildRequest(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := c.Generate(context.Background(), "", Credential{APIKey: "ksk_test_key_123456"}, built, true)
+	if err != nil || resp.Status != http.StatusOK {
+		t.Fatalf("Generate：%v %+v", err, resp)
+	}
+	if _, err := io.ReadAll(resp.Body); err != nil {
+		t.Fatal(err)
+	}
+	if gap := resp.MaxGap(); gap < pause || gap > pause+2*time.Second {
+		t.Fatalf("最长间隔 %s，想要约 %s", gap, pause)
+	}
+	if (&Response{}).MaxGap() != 0 {
+		t.Fatal("非流式的最长间隔应为 0")
+	}
+}

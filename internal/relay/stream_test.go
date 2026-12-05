@@ -47,6 +47,10 @@ func TestStreamIdleTimeout(t *testing.T) {
 		len(d.Attempts) != 1 || d.Attempts[0].Result != KindStreamIdle {
 		t.Fatalf("usage: status %d detail %+v", rec.StatusCode, d)
 	}
+	// 最长间隔是最后一帧到断开：不短于空闲超时。
+	if d.Timings == nil || d.Timings.MaxGapMs == nil || *d.Timings.MaxGapMs < 200 {
+		t.Fatalf("max gap: %+v", d.Timings)
+	}
 }
 
 // 请求用开始时的配置快照：中途改了空闲超时，正在进行的流仍按原来的时长断开，用量里记的也是原来的时长。

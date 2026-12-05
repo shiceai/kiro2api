@@ -94,6 +94,9 @@ func (t *trace) detail(c *call, uerr *store.UsageError, cost *store.UsageCost) j
 	if c.up != nil {
 		d.Timings.HeaderMs = offset(t.start, c.up.HeaderAt)
 		d.Timings.FirstTextMs = offset(t.start, c.up.FirstTokenAt())
+		if gap := c.up.MaxGap(); gap > 0 {
+			d.Timings.MaxGapMs = ms(gap)
+		}
 		if c.up.Header != nil {
 			d.ResponseID = c.up.Header.Get("X-Amzn-Requestid")
 		}
