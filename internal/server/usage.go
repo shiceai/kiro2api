@@ -87,9 +87,9 @@ func (s *Service) adminUsageLogs(w http.ResponseWriter, r *http.Request) {
 		adminError(w, http.StatusBadRequest, "status must be success, error, upstream or local")
 		return
 	}
-	// 接口筛选：用量页的选项都认（目前只有 anthropic 的记录，其余筛出来是空的，等做 OpenAI 入站时一起调整）。
+	// 接口筛选：用量页的选项。
 	switch f.Protocol {
-	case "", store.ProtocolAnthropic, store.ProtocolOpenAI, store.ProtocolOpenAIResponses, "gemini":
+	case "", store.ProtocolAnthropic, store.ProtocolOpenAI, store.ProtocolOpenAIResponses, store.ProtocolGemini:
 	default:
 		adminError(w, http.StatusBadRequest, "protocol must be anthropic, openai, openai_responses or gemini")
 		return

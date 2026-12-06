@@ -7,7 +7,7 @@
 
 <h1 align="center">Kiro2API</h1>
 
-<p align="center"><strong>Turn a pool of Kiro accounts into a schedulable, observable Anthropic- and OpenAI-compatible API gateway</strong></p>
+<p align="center"><strong>Turn a pool of Kiro accounts into a schedulable, observable Anthropic-, OpenAI- and Gemini-compatible API gateway</strong></p>
 
 <p align="center">
   <a href="https://github.com/shiceai/kiro2api/releases/latest"><img src="https://img.shields.io/github/v/release/shiceai/kiro2api?style=flat-square" alt="Latest release"></a>
@@ -16,7 +16,7 @@
   <img src="https://img.shields.io/github/go-mod/go-version/shiceai/kiro2api?style=flat-square&logo=go&logoColor=white" alt="Go version">
   <img src="https://img.shields.io/github/package-json/dependency-version/shiceai/kiro2api/vue?filename=web%2Fpackage.json&style=flat-square&logo=vuedotjs&logoColor=white&label=Vue" alt="Vue version">
   <a href="https://github.com/shiceai/kiro2api/pkgs/container/kiro2api"><img src="https://img.shields.io/badge/Docker-ghcr.io-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker image"></a>
-  <img src="https://img.shields.io/badge/API-Anthropic%20%7C%20OpenAI-D97757?style=flat-square" alt="API: Anthropic Messages, OpenAI Chat Completions, OpenAI Responses">
+  <img src="https://img.shields.io/badge/API-Anthropic%20%7C%20OpenAI%20%7C%20Gemini-D97757?style=flat-square" alt="API: Anthropic Messages, OpenAI Chat Completions, OpenAI Responses, Gemini">
 </p>
 
 <p align="center"><a href="https://kiro2api.pages.dev"><strong>Live demo</strong></a> (password <code>demo</code>, simulated data)</p>
@@ -24,7 +24,7 @@
 <p align="center"><a href="README.md">简体中文</a> | English</p>
 
 Manages multiple Kiro accounts (Kiro API keys) with account selection, cooldown recovery, failover and quota avoidance,
-and exposes the Anthropic Messages, OpenAI Chat Completions and Responses APIs so Claude Code, Codex, the OpenAI SDK and similar clients connect directly. Usage is recorded and reported
+and exposes the Anthropic Messages, OpenAI Chat Completions, Responses and Gemini APIs so Claude Code, Codex, the OpenAI SDK, the Gemini SDK and similar clients connect directly. Usage is recorded and reported
 to downstream clients the way the official API would report it, and it ships with an admin console.
 
 > **Risk notice**: this project reaches AWS's Kiro / Amazon Q APIs through Kiro accounts. This may violate Kiro's terms
@@ -37,6 +37,8 @@ to downstream clients the way the official API would report it, and it ships wit
 - **OpenAI API**: `/v1/chat/completions` and `/v1/responses` (streaming and non-streaming) with tool use, images and thinking;
   the model list switches to the OpenAI format based on request headers. The Responses API works with Codex (stateless;
   namespaced tools, custom tools and thinking signatures round-trip)
+- **Gemini API**: `generateContent`, `streamGenerateContent`, `countTokens` and the model list (under `/v1beta` or `/v1`) with
+  function calling, images and thinking (signatures round-trip with the history); the Google Gen AI SDK connects directly
 - **Remote images**: optionally, the gateway downloads image URLs in requests and hands the data to Kiro (Kiro only accepts
   image data); public addresses only, for every API
 - **Usage the official way**: input tokens exclude Kiro's own system prompt (measured per model automatically); prompt caching is
@@ -71,6 +73,7 @@ to downstream clients the way the official API would report it, and it ships wit
 flowchart LR
     claude["Claude Code and other<br/>Anthropic clients"] -->|Anthropic Messages| auth
     openai["Codex, OpenAI SDK and other<br/>OpenAI clients"] -->|Chat Completions · Responses| auth
+    gemini["Gemini SDK and other<br/>Gemini clients"] -->|generateContent| auth
     subgraph gw["Kiro2API"]
         auth["API key auth and limits"] --> pool["Scheduling<br/>cooldown · failover · quota avoidance"]
         pool -.-> usage["Usage and cost<br/>system prompt deduction · cache simulation"]
@@ -175,6 +178,25 @@ print(resp.choices[0].message.content)
   caches automatically.
 - The Responses API (`client.responses.create`) also works, statelessly only: send the whole conversation every turn;
   `previous_response_id` is not supported. See the [API notes](docs/api.md#openai-responses).
+
+## Using with the Gemini SDK
+
+Set the base URL to the gateway address (no path) and the API key to a key created in the admin console:
+
+```python
+from google import genai
+
+client = genai.Client(api_key="kiro-xxxxx", http_options={"base_url": "http://127.0.0.1:8250"})
+resp = client.models.generate_content(model="claude-sonnet-5-5", contents="Hello")
+print(resp.text)
+```
+
+- For thinking set `thinking_config` in `config` (`thinking_level` or `thinking_budget`); with `include_thoughts=True` the thought
+  summary is returned. In multi-turn conversations send the model's replies back unchanged (`client.chats` does this) and the
+  thinking signatures round-trip with the history.
+- Function calls carry an `id`; send it back with the result. Gemini's built-in tools (Google Search, code execution and so on)
+  have no upstream counterpart and are dropped; parameters such as `temperature` and structured output (`response_schema`) are
+  ignored. See the [API notes](docs/api.md#gemini).
 
 ## Upgrading
 

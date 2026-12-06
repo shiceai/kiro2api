@@ -104,7 +104,7 @@ func (s *Service) generateConverted(w http.ResponseWriter, r *http.Request, req 
 		_, _ = w.Write(out)
 		return
 	}
-	out := newSSEWriter(w, openaiPing)
+	out := newSSEWriter(w, commentPing)
 	defer out.Close()
 	convertStream(resp.Body, newStreamer(out))
 }

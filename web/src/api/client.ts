@@ -418,7 +418,7 @@ export interface UsageRecord {
   resolved_model: string
   upstream_model: string
   // protocol 是入站接口：anthropic（Anthropic Messages 接口）、openai（OpenAI Chat Completions 接口）、
-  // openai_responses（OpenAI Responses 接口）或 gemini（Gemini 原生接口，还没做）。
+  // openai_responses（OpenAI Responses 接口）或 gemini（Gemini 原生接口）。
   protocol: 'anthropic' | 'openai' | 'openai_responses' | 'gemini'
   reasoning: string
   prompt_tokens: number

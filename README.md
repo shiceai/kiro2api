@@ -7,7 +7,7 @@
 
 <h1 align="center">Kiro2API</h1>
 
-<p align="center"><strong>把 Kiro 账号池变成可调度、可观测的 Anthropic、OpenAI 兼容 API 网关</strong></p>
+<p align="center"><strong>把 Kiro 账号池变成可调度、可观测的 Anthropic、OpenAI、Gemini 兼容 API 网关</strong></p>
 
 <p align="center">
   <a href="https://github.com/shiceai/kiro2api/releases/latest"><img src="https://img.shields.io/github/v/release/shiceai/kiro2api?style=flat-square" alt="Latest release"></a>
@@ -16,7 +16,7 @@
   <img src="https://img.shields.io/github/go-mod/go-version/shiceai/kiro2api?style=flat-square&logo=go&logoColor=white" alt="Go version">
   <img src="https://img.shields.io/github/package-json/dependency-version/shiceai/kiro2api/vue?filename=web%2Fpackage.json&style=flat-square&logo=vuedotjs&logoColor=white&label=Vue" alt="Vue version">
   <a href="https://github.com/shiceai/kiro2api/pkgs/container/kiro2api"><img src="https://img.shields.io/badge/Docker-ghcr.io-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker image"></a>
-  <img src="https://img.shields.io/badge/API-Anthropic%20%7C%20OpenAI-D97757?style=flat-square" alt="API: Anthropic Messages, OpenAI Chat Completions, OpenAI Responses">
+  <img src="https://img.shields.io/badge/API-Anthropic%20%7C%20OpenAI%20%7C%20Gemini-D97757?style=flat-square" alt="API: Anthropic Messages, OpenAI Chat Completions, OpenAI Responses, Gemini">
 </p>
 
 <p align="center"><a href="https://kiro2api.pages.dev"><strong>在线演示</strong></a>（口令 <code>demo</code>，数据是模拟的）</p>
@@ -24,7 +24,7 @@
 <p align="center">简体中文 | <a href="README_EN.md">English</a></p>
 
 管理多个 Kiro 账号（Kiro API Key），负责选号、冷却恢复、失败换号和额度避让，对外提供 Anthropic Messages、
-OpenAI Chat Completions 和 Responses 接口，Claude Code、Codex、OpenAI SDK 等客户端可以直接接入；用量按官方口径记录和报给下游，自带管理端。
+OpenAI Chat Completions、Responses 和 Gemini 接口，Claude Code、Codex、OpenAI SDK、Gemini SDK 等客户端可以直接接入；用量按官方口径记录和报给下游，自带管理端。
 
 > **风险提示**：本项目经 Kiro 账号访问 AWS 的 Kiro / Amazon Q 接口，这种用法可能违反 Kiro 的服务条款，
 > 账号可能被限制或封禁。仅供学习和技术研究，风险自负。
@@ -35,6 +35,8 @@ OpenAI Chat Completions 和 Responses 接口，Claude Code、Codex、OpenAI SDK 
   Claude Code 发来的官方模型名自动对应到号池里的模型
 - **OpenAI 接口**：`/v1/chat/completions` 和 `/v1/responses`（流式和非流式），支持工具调用、图片和思考，模型列表按请求头
   自动返回 OpenAI 格式；Responses 接口可接 Codex（无状态，命名空间工具、自定义工具、思考签名都能往返）
+- **Gemini 接口**：`generateContent`、`streamGenerateContent`、`countTokens` 和模型列表（`/v1beta`、`/v1` 都行），支持函数调用、
+  图片和思考（签名随历史往返），Google Gen AI SDK 可以直接接入
 - **远程图片**：可选由网关下载请求里的图片地址再交给 Kiro（Kiro 只收图片数据），只连公网地址，各接口通用
 - **按官方口径报用量**：输入 token 扣掉 Kiro 自带的系统提示（按模型自动测量）；按官方规则模拟提示缓存，报缓存读取和写入，
   下游按官方价计费时长会话的费用不会虚高；可选按 credit 对齐，让下游按固定倍率计费时输入为主的请求都等于 credit 成本
@@ -61,6 +63,7 @@ OpenAI Chat Completions 和 Responses 接口，Claude Code、Codex、OpenAI SDK 
 flowchart LR
     claude["Claude Code 等<br/>Anthropic 客户端"] -->|Anthropic Messages| auth
     openai["Codex、OpenAI SDK 等<br/>OpenAI 客户端"] -->|Chat Completions · Responses| auth
+    gemini["Gemini SDK 等<br/>Gemini 客户端"] -->|generateContent| auth
     subgraph gw["Kiro2API"]
         auth["API Key 鉴权与限额"] --> pool["号池调度<br/>冷却 · 换号 · 额度避让"]
         pool -.-> usage["用量与费用<br/>系统提示扣除 · 缓存模拟"]
@@ -155,6 +158,23 @@ print(resp.choices[0].message.content)
 - 同一对话带同一个 `prompt_cache_key` 时优先用同一账号；缓存读写按 OpenAI 的自动缓存模拟。
 - 也可以用 Responses 接口（`client.responses.create`）：只支持无状态的用法，每轮带上完整对话，不支持 `previous_response_id`；
   见[接口说明](docs/api.md#openai-responses)。
+
+## 用 Gemini SDK 接入
+
+Base URL 填接口地址（不加路径），API Key 填管理端新建的 Key：
+
+```python
+from google import genai
+
+client = genai.Client(api_key="kiro-xxxxx", http_options={"base_url": "http://127.0.0.1:8250"})
+resp = client.models.generate_content(model="claude-sonnet-5-5", contents="你好")
+print(resp.text)
+```
+
+- 要思考时在 `config` 里设 `thinking_config`（`thinking_level` 或 `thinking_budget`），`include_thoughts=True` 时返回思考摘要；
+  多轮对话把模型的回复原样带回（`client.chats` 就是这样），思考签名随历史往返。
+- 函数调用带 `id`，回传结果时带上；Gemini 的内置工具（Google 搜索、代码执行等）上游没有对应，会被去掉；`temperature`、
+  结构化输出（`response_schema`）等参数会被忽略，见[接口说明](docs/api.md#gemini)。
 
 ## 升级
 

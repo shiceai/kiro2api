@@ -109,7 +109,10 @@ export function buildClients(base: string, key: string, model: string): GuideCli
           code: `from google import genai\nfrom google.genai import types\n\nclient = genai.Client(api_key="${k}", http_options=types.HttpOptions(base_url="${base}"))\nresp = client.models.generate_content(model="${model}", contents="你好")\nprint(resp.text)`,
         },
       ],
-      notes: ['生图模型（gemini-3.1-flash-image）的图片在回复的 inline_data 里，多轮改图时把上一轮回复原样带回。'],
+      notes: [
+        '要思考时在 config 里设 thinking_config（thinking_level 或 thinking_budget），include_thoughts=True 时返回思考摘要。',
+        'Gemini 的内置工具（Google 搜索、代码执行等）上游没有对应，会被去掉。',
+      ],
     },
     {
       id: 'cherry-studio',

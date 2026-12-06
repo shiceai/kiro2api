@@ -5,8 +5,8 @@
 
 ## 接口
 
-对外提供 Anthropic Messages、OpenAI Chat Completions 和 OpenAI Responses 三种接口，都走同一个号池（选号、换号、会话粘性、
-用量记录一样）：
+对外提供 Anthropic Messages、OpenAI Chat Completions、OpenAI Responses 和 Gemini 四种接口，都走同一个号池（选号、换号、
+会话粘性、用量记录一样）：
 
 - **Anthropic Messages**：Claude Code、Anthropic SDK、Cherry Studio（提供商类型选 Anthropic）等客户端可以直接接入。
   - `POST /v1/messages`：流式和非流式。
@@ -17,13 +17,19 @@
 - **OpenAI Responses**：Codex 和用 Responses 接口的客户端（Base URL 填接口地址加 `/v1`），转换规则见
   [OpenAI Responses](#openai-responses)。
   - `POST /v1/responses`：流式和非流式，只支持无状态的用法（每轮带上完整对话）。
+- **Gemini**：Google Gen AI SDK（Python 的 `google-genai`、Node 的 `@google/genai`）和用 Gemini 原生接口的客户端
+  （Base URL 填接口地址，不加路径），转换规则见 [Gemini](#gemini)。路径用 `/v1beta` 或 `/v1` 都行（新版 Node SDK 默认 `/v1`）。
+  - `POST /v1beta/models/{模型}:generateContent`、`:streamGenerateContent`：非流式和流式。
+  - `POST /v1beta/models/{模型}:countTokens`：本地估算，同 Messages 的 `count_tokens`。
 - `GET /v1/models`、`GET /v1/models/{id}`：模型列表和单个模型，各接口共用。带 `anthropic-version` 或 `x-api-key` 头
-  （Anthropic SDK、Claude Code 都带）时返回 Anthropic 格式，否则返回 OpenAI 格式。
-- API Key 放在 `x-api-key` 或 `Authorization: Bearer` 里。请求体最大 32 MiB（和官方一样），超过时返回 413，用量里记一条"请求体太大"
+  （Anthropic SDK、Claude Code 都带）时返回 Anthropic 格式，带 `x-goog-api-key` 头或查询参数 `key` 时返回 Gemini 格式，
+  否则返回 OpenAI 格式；`/v1beta/models` 总是 Gemini 格式（模型名带 `models/` 前缀，带上下文和输出上限，一次全部返回）。
+- API Key 放在 `x-api-key`、`Authorization: Bearer`、`x-goog-api-key` 或查询参数 `key` 里（日志不记查询串）。请求体最大 32 MiB（和官方一样），超过时返回 413，用量里记一条"请求体太大"
   （模型取请求体前面读到的部分，取不到时为空）。
 - 错误按各自接口的格式返回：Anthropic 是 `{"type":"error","error":{...}}`，OpenAI（Chat Completions、Responses）是
-  `{"error":{"message":...,"type":...}}`。流式响应开始后上游再出错时，流里补一个错误事件（Anthropic 是 `error` 事件，
-  Chat Completions 是一个只有 `error` 的数据块，Responses 是 `response.failed` 事件），客户端据此知道回复不完整。
+  `{"error":{"message":...,"type":...}}`，Gemini 是 `{"error":{"code":...,"message":...,"status":...}}`。流式响应开始后
+  上游再出错时，流里补一个错误事件（Anthropic 是 `error` 事件，Chat Completions 和 Gemini 是一个只有 `error` 的数据块，
+  Responses 是 `response.failed` 事件），客户端据此知道回复不完整。
 
 ## 模型
 
@@ -65,7 +71,7 @@
   原样转发、网关不缩放，限制和官方一致：单张图片的 base64 不超过 5 MB、每边不超过 8000 像素，超过时上游返回 400。
   大图由上游按官方规则缩小后计入输入（一张最多约 1,600 token），网关提前缩小也不省 token 和 credit。
 - **远程图片内联**（默认关，"设置 → 请求处理 → 内联远程图片"）：Kiro 只收图片数据，打开后网关把用户消息和工具结果里的
-  http(s) 图片地址下载下来，换成 base64 再发，三种接口都适用。只连公网地址（内网、本机、云服务器元数据地址都拒绝，跳转后的
+  http(s) 图片地址下载下来，换成 base64 再发，各接口都适用。只连公网地址（内网、本机、云服务器元数据地址都拒绝，跳转后的
   地址也检查），只用 80、443 端口，直接连、不走账号绑定的代理；一次请求最多 8 个不同的地址、合计 10 MiB、20 秒内下完，
   只收 JPEG、PNG、GIF、WebP。下载失败时整个请求返回 400（错误里不带地址），用量里记为"图片链接处理失败"。客户端每轮带上
   完整对话时，历史里的图片地址每次请求都重新下载，也计入张数和大小。
@@ -141,6 +147,37 @@
   是输出（含思考；上游不单报思考，`reasoning_tokens` 为 0）。缓存同 Chat Completions，按顶层的自动断点模拟。
 - **会话**：`prompt_cache_key` 当作会话标识（Codex 填会话 ID）。
 
+## Gemini
+
+请求先转成 Messages，再按上面的规则转给上游；回复转回 Gemini 的 `GenerateContentResponse`：
+
+- **写法**：字段名 camelCase 和 snake_case 都认（同官方）；路径里的模型名带不带 `models/` 前缀都行。
+- **消息**：`systemInstruction` 作为系统提示（只取文字）；`contents` 里 `user`（或不写角色）是用户消息，`model` 是助手消息，
+  其它角色返回 400。
+- **内容**：文字；`inlineData` 的图片照转，音频、视频、PDF 等换成一句说明文字；`fileData` 的 http(s) 图片地址同 Messages 的
+  `url` 来源（默认换成一句说明文字，打开远程图片内联后下载），文件 API 上传的文件网关取不到，返回 400。
+- **函数调用**：`functionDeclarations` 照转（`parameters` 的 Gemini Schema 换成 JSON Schema，`parametersJsonSchema` 照用）；
+  内置工具（Google 搜索、代码执行、网址上下文等）去掉；`toolConfig` 同 Chat Completions 的 `tool_choice`，不生效。
+  - 返回的 `functionCall` 带 `id`，`functionResponse` 带回同一个 `id` 就按它对上；不带 `id` 的（Gemini 2.x 的写法）按名字和顺序配，
+    对不上调用的结果去掉。
+  - `response` 只有 `output`（或 `result`、`error`）一个字符串时用它作结果文字，否则用整个 `response` 的 JSON；只有 `error` 时
+    标为出错。`parts` 里的图片放进工具结果。
+- **思考**：`thinkingConfig` 换成思考强度：`thinkingLevel` 照传（`minimal` 按 `low`）；`thinkingBudget` 同 Messages 的
+  `budget_tokens`，`0` 关掉思考，`-1` 由模型决定（同 `adaptive`）。不写时同 Messages 没要思考。
+  - `includeThoughts` 为真时思考摘要作为 `thought: true` 的 part 返回，否则只回签名。
+  - 签名放在思考之后第一个 part 的 `thoughtSignature` 上。客户端把历史原样带回（官方 SDK 的多轮对话就是这样）时，
+    上游照常回放这段思考；没有签名的思考 part 去掉。
+- **其它参数**：`maxOutputTokens` 同 Messages 的 `max_tokens`；`candidateCount` 只支持 1；`temperature`、`topP`、`topK`、
+  `stopSequences`、`responseSchema`（结构化输出）、`safetySettings` 等忽略；`cachedContent`（上下文缓存）返回 400，
+  每轮带上完整对话。
+- **响应**：`finishReason` 为 `STOP`（正常结束、函数调用）、`MAX_TOKENS`（输出到上限、上下文用满）或 `SAFETY`（拒答）。
+  流式不管 `alt` 参数，总是 SSE：每块一个 part，函数调用的参数齐了才发，最后一块带 `finishReason` 和用量；
+  补 ping 同 Chat Completions。
+- **用量**：`promptTokenCount` 是输入、缓存读取、缓存写入之和，`cachedContentTokenCount` 是缓存读取（为 0 时不给），
+  `candidatesTokenCount` 是输出（含思考；上游不单报思考，不给 `thoughtsTokenCount`）。缓存同 Chat Completions，
+  按顶层的自动断点模拟。
+- **会话**：Gemini 没有会话字段，多人共用一个 Key 时用 `X-Session-Id` 请求头区分对话（见"会话粘性"）。
+
 ## 联网搜索
 
 Claude Code 的 WebSearch 工具单独发搜索请求（工具只有 `web_search`）。这类请求不调用模型，网关直接调 Kiro 的搜索接口：
@@ -170,7 +207,7 @@ Claude Code 的 WebSearch 工具单独发搜索请求（工具只有 `web_search
 - **模拟提示缓存**（默认开，同一处）：Kiro 上游自己做缓存，但不报 Claude 模型的缓存读写数。网关按官方规则模拟：
   - 只认客户端的缓存断点（块上的 `cache_control`，或顶层 `cache_control` 自动放在最后一块），每个断点最多回看 20 个位置
     （连续的工具调用、连续的工具结果各算一个位置），前缀不够模型的最小长度时不缓存。客户端没写断点的请求不缓存，
-    OpenAI 接口（Chat Completions、Responses）的请求按顶层的自动断点算。
+    OpenAI 接口（Chat Completions、Responses）和 Gemini 接口的请求按顶层的自动断点算。
   - 按 API Key 共享，按模型分开；默认 5 分钟过期、命中续期，断点写 `ttl: "1h"` 时 1 小时。
   - 换模型、改工具定义全部失效；改 system 只保留工具部分；改 `tool_choice`、思考参数、图片有无只让消息部分失效。
   - 上游开始返回后才写入，失败的请求不写。

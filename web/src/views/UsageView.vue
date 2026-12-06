@@ -285,7 +285,7 @@ const statusOptions = [
   { value: 'local', label: '本地错误' },
 ] as const
 const streamOptions = [{ value: 'all', label: '全部' }, { value: 'stream', label: '流式' }, { value: 'sync', label: '非流式' }] as const
-// 接口：Anthropic 排第一；Gemini 入站还没做，先留着。
+// 接口：Anthropic 排第一。
 const protocolLabels: Record<string, string> = { anthropic: 'Anthropic', openai: 'OpenAI', openai_responses: 'OpenAI Responses', gemini: 'Gemini' }
 const protocolOptions = [
   { value: 'all', label: '全部' },

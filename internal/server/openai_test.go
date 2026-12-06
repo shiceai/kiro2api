@@ -200,7 +200,7 @@ func TestChatCompletionsPing(t *testing.T) {
 	rec := httptest.NewRecorder()
 	done := make(chan struct{})
 	go func() {
-		out := newSSEWriter(rec, openaiPing)
+		out := newSSEWriter(rec, commentPing)
 		convertStream(pr, openai.NewStreamer(out, "m", false))
 		out.Close()
 		close(done)
