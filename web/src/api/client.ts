@@ -142,6 +142,13 @@ export interface ThinkingSettings {
 export interface ThinkingView {
   settings: ThinkingSettings
 }
+// RequestHandling 是请求处理设置：remote_images_enabled 为真时网关把请求里的图片地址下载后内联（默认关）。
+export interface RequestHandling {
+  remote_images_enabled: boolean
+}
+export interface RequestHandlingResponse {
+  settings: RequestHandling
+}
 // AliasTestResult 是试解析的结果：target 是交给号池的名字，rule 是命中的规则（没走规则时为 null），
 // resolved 是按家族和档位最终用的模型（号池里没有时不出现）。
 export interface AliasTestResult {

@@ -39,8 +39,8 @@ Claude 模型上游不报 token 用量，只报上下文占用百分比和本次
 | `internal/cryptox` | 凭据加解密（AES-256-GCM） |
 | `internal/logx` | slog 初始化，按 ctx 自动附加请求 ID |
 | `internal/store` | SQLite 打开、迁移执行、DAO；数据库访问只在这里 |
-| `internal/kiro` | Kiro 上游：API Key 凭据和机器标识、数据面（CLI 端点）和控制面（getUsageLimits、ListAvailableModels，按区域选端点）的请求头、按账号绑定的代理出网、官方版本号；Messages 请求结构和转换（系统提示、消息合并、工具、图片、思考强度、会话 ID）、事件流解码并转回 Messages（流式 SSE、非流式 JSON）、用量（按上下文占用折算、扣除系统提示、按占比拆缓存读写）、上游错误分类、本地 token 估算 |
-| `internal/relay` | 与入站协议无关的执行层：选号、会话粘性、上游错误处理决定（冷却、换号、停用）、调度设置、类型化错误、用量记录、后台额度和模型目录刷新、账号检测、Kiro 系统提示的测量、接入提示缓存模拟和按 credit 对齐、告警事件（账号被停用、Key 失效、没号可用）、封禁后全池暂停 |
+| `internal/kiro` | Kiro 上游：API Key 凭据和机器标识、数据面（CLI 端点）和控制面（getUsageLimits、ListAvailableModels，按区域选端点）的请求头、按账号绑定的代理出网、官方版本号；Messages 请求结构和转换（系统提示、消息合并、工具、图片、思考强度、会话 ID）、远程图片下载内联（只连公网地址）、事件流解码并转回 Messages（流式 SSE、非流式 JSON）、用量（按上下文占用折算、扣除系统提示、按占比拆缓存读写）、上游错误分类、本地 token 估算 |
+| `internal/relay` | 与入站协议无关的执行层：选号、会话粘性、远程图片内联、上游错误处理决定（冷却、换号、停用）、调度设置、类型化错误、用量记录、后台额度和模型目录刷新、账号检测、Kiro 系统提示的测量、接入提示缓存模拟和按 credit 对齐、告警事件（账号被停用、Key 失效、没号可用）、封禁后全池暂停 |
 | `internal/promptcache` | 提示缓存模拟：按官方规则（断点、回看、最小长度、TTL、失效分层）算缓存读写，缓存表按 API Key 分开，关停时存盘、启动时读回 |
 | `internal/pricing` | 模型价格：同步并解析 Anthropic 官方价格页（含缓存写入价）、手动价、内存价格表、算用量费用、补算、按目标费用调整缓存读写的分配（按 credit 对齐用） |
 | `internal/notify` | 告警通知：通知设置（事件开关、实例名称、时区）、消息渲染（邮箱打码）、各渠道发送（通用 Webhook、钉钉加签、飞书签名、企业微信、Telegram）、后台队列（限频、重试、记录结果） |

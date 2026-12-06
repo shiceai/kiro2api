@@ -580,7 +580,7 @@ function keyView(k: DemoKey): ApiKey {
   }
 }
 // 失败分类的来源，同服务端 relay.failureSources（以服务端为准）。
-const gatewayKinds = ['key_quota', 'model_not_allowed', 'invalid_request', 'request_too_large', 'pool_paused', 'model_not_found', 'no_account', 'stream_idle']
+const gatewayKinds = ['key_quota', 'model_not_allowed', 'invalid_request', 'request_too_large', 'remote_image', 'pool_paused', 'model_not_found', 'no_account', 'stream_idle']
 function failureSource(r: UsageRecord): FailureSource | undefined {
   const kind = r.status_code >= 200 && r.status_code < 300 ? '' : r.detail?.error?.kind
   if (!kind) return undefined
@@ -648,7 +648,7 @@ const demoArchived: UsageSummary = {
   total_tokens: 428_000_000, cost_nanos: 612_400_000_000, unpriced: 0, credits: 7_650,
 }
 // callerKinds 同服务端 relay.CallerFailure：调用方自己造成的失败，不算进可用率；localKinds 是网关和网络的失败。
-const callerKinds = new Set(['client_error', 'invalid_request', 'request_too_large', 'canceled', 'key_quota', 'model_not_allowed', 'model_not_found'])
+const callerKinds = new Set(['client_error', 'invalid_request', 'request_too_large', 'remote_image', 'canceled', 'key_quota', 'model_not_allowed', 'model_not_found'])
 const localKinds = new Set(['no_account', 'pool_paused', 'stream_idle', 'transport', 'proxy'])
 function summarize(rs: typeof usage): UsageSummary {
   const u: UsageSummary = { requests: 0, successes: 0, prompt_tokens: 0, output_tokens: 0, cached_tokens: 0, total_tokens: 0, cost_nanos: 0, unpriced: 0, credits: 0 }
@@ -936,6 +936,13 @@ on('GET', '/settings/thinking', () => ({ settings: thinkingSettings }))
 on('PUT', '/settings/thinking', (_m, _q, b) => {
   thinkingSettings = { always_show: b.always_show === true }
   return { settings: thinkingSettings }
+})
+// 请求处理：远程图片内联默认关。
+let requestHandling = { remote_images_enabled: false }
+on('GET', '/settings/request-handling', () => ({ settings: requestHandling }))
+on('PUT', '/settings/request-handling', (_m, _q, b) => {
+  requestHandling = { remote_images_enabled: b.remote_images_enabled === true }
+  return { settings: requestHandling }
 })
 on('GET', '/settings/model-aliases', aliasView)
 on('PUT', '/settings/model-aliases', (_m, _q, b) => {

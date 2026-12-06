@@ -23,7 +23,6 @@ import LoadError from '@/components/LoadError.vue'
 import SettingCard from './SettingCard.vue'
 import SettingGrid from './SettingGrid.vue'
 import SettingRow from './SettingRow.vue'
-import ThinkingCard from './ThinkingCard.vue'
 import UnsavedBar from './UnsavedBar.vue'
 import { Button } from '@/components/ui/button'
 
@@ -209,9 +208,6 @@ async function test() {
           </dl>
         </Field>
       </SettingCard>
-      <!-- 思考过程放在模型列表前面：两列时和模型别名排在左列，右列是较长的模型列表，两边大致等高 -->
-      <ThinkingCard />
-
       <SettingCard v-if="list" title="模型列表" description="调整下游获取到的模型列表，不影响调用">
         <template #info>
           <p>只影响 /v1/models 的列表；隐藏的模型按名字查单个模型和调用都不受影响，管理端照常显示全部模型。</p>

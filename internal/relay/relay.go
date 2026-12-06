@@ -417,6 +417,28 @@ func (r *Relay) build(ctx context.Context, req *Request, start time.Time) *Error
 	return nil
 }
 
+// inlineRemoteImages 按设置把请求里的图片地址下载后内联（原地改 req.Messages），失败记一条用量并返回 400；没开时不动。
+func (r *Relay) inlineRemoteImages(ctx context.Context, cfg *runtimeConfig, req Request, start time.Time) *Error {
+	if !cfg.remoteImages || req.Messages == nil {
+		return nil
+	}
+	n, err := kiro.InlineRemoteImages(ctx, req.Messages)
+	if err != nil {
+		msg := "could not inline a remote image"
+		var rie *kiro.RemoteImageError
+		if errors.As(err, &rie) {
+			msg = rie.Error()
+		}
+		slog.InfoContext(ctx, "远程图片内联失败", "model", req.model(), "err", err)
+		r.RecordRejected(ctx, req, start, http.StatusBadRequest, KindRemoteImage, msg)
+		return &Error{Status: http.StatusBadRequest, Code: "INVALID_ARGUMENT", Message: msg, Err: err}
+	}
+	if n > 0 {
+		slog.DebugContext(ctx, "远程图片内联", "count", n, "model", req.model())
+	}
+	return nil
+}
+
 // Generate 选号并调用上游生成，成功时返回 2xx 的 Response；失败时返回 *Error。
 //
 // 非 2xx 按 decide 分类：限流、5xx、容量不足冷却后换号重试，最多 Policy.MaxAttempts 次；
@@ -430,10 +452,13 @@ func (r *Relay) Generate(ctx context.Context, req Request) (*Response, error) {
 	if err := r.rejectIfPaused(ctx, req, start); err != nil {
 		return nil, err
 	}
+	cfg := r.config() // 整个请求（含换号重试）用同一份配置
+	if err := r.inlineRemoteImages(ctx, cfg, req, start); err != nil {
+		return nil, err
+	}
 	if err := r.build(ctx, &req, start); err != nil {
 		return nil, err
 	}
-	cfg := r.config() // 整个请求（含换号重试）用同一份配置
 	scope := pool.Scope(req.Groups)
 	model := req.built.Model
 	search := req.built.WebSearch != nil

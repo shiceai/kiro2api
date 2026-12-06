@@ -6,7 +6,7 @@ import (
 	"net/http"
 )
 
-// 思考过程："设置 → 模型"里的"始终返回思考摘要"（默认关）。关着时照官方：客户端没写 thinking.display 时，新模型
+// 思考过程："设置 → 请求处理"里的"始终返回思考摘要"（默认关）。关着时照官方：客户端没写 thinking.display 时，新模型
 // （Opus 4.7 及以后、Sonnet 5 及以后等）回给客户端的思考块只带签名、不带思考文字；开着时总带上思考摘要，给不会写
 // display、又想看思考过程的客户端用（见 relay/thinking.go）。
 
@@ -23,7 +23,7 @@ var thinkingSetting = jsonSetting[thinkingSettings]{
 	defaults: func() thinkingSettings { return thinkingSettings{} },
 }
 
-// thinkingView 是设置页"模型"的思考过程卡片。
+// thinkingView 是设置页"请求处理"的思考过程卡片。
 type thinkingView struct {
 	Settings thinkingSettings `json:"settings"`
 }

@@ -7,7 +7,7 @@ import LoadError from '@/components/LoadError.vue'
 import SettingCard from './SettingCard.vue'
 import SettingRow from './SettingRow.vue'
 
-// 设置页"模型"标签的思考过程：只有一个开关，切换即保存，默认关（照官方）。
+// 设置页"请求处理"标签的思考过程：只有一个开关，切换即保存，默认关（照官方）。
 const view = ref<ThinkingView | null>(null)
 const loadError = ref('')
 const saving = ref(false)

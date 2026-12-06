@@ -35,6 +35,7 @@ OpenAI Chat Completions 和 Responses 接口，Claude Code、Codex、OpenAI SDK 
   Claude Code 发来的官方模型名自动对应到号池里的模型
 - **OpenAI 接口**：`/v1/chat/completions` 和 `/v1/responses`（流式和非流式），支持工具调用、图片和思考，模型列表按请求头
   自动返回 OpenAI 格式；Responses 接口可接 Codex（无状态，命名空间工具、自定义工具、思考签名都能往返）
+- **远程图片**：可选由网关下载请求里的图片地址再交给 Kiro（Kiro 只收图片数据），只连公网地址，各接口通用
 - **按官方口径报用量**：输入 token 扣掉 Kiro 自带的系统提示（按模型自动测量）；按官方规则模拟提示缓存，报缓存读取和写入，
   下游按官方价计费时长会话的费用不会虚高；可选按 credit 对齐，让下游按固定倍率计费时输入为主的请求都等于 credit 成本
 - **号池调度**：轮询、智能打分或重置优先选号，按账号和模型冷却，失败自动换号，credit 快用完的账号避让，同一对话优先用同一账号
@@ -110,7 +111,7 @@ claude
 
 - Key 要放在 `ANTHROPIC_AUTH_TOKEN`：放在 `ANTHROPIC_API_KEY` 时，没登录过的 Claude Code 会提示 Not logged in。
 - Claude Code 发来的模型名（如 `claude-sonnet-5-5`）自动对应到号池里的模型，不用加别名；要用别的模型：`claude --model claude-opus-5-5`。
-- 思考照官方：客户端没要求时，Opus 4.7、Sonnet 5 及以后的模型只回签名，不回思考文字（可在"设置 → 模型"里改成总是回）；签名原样往返。
+- 思考照官方：客户端没要求时，Opus 4.7、Sonnet 5 及以后的模型只回签名，不回思考文字（可在"设置 → 请求处理"里改成总是回）；签名原样往返。
 - WebSearch 走 Kiro 的搜索接口，不扣 credit，用量按官方价另加每次 $0.01 的搜索费；其它服务端工具（如 WebFetch）暂不支持。
 - 用量里的缓存读写按官方规则模拟（Kiro 不报这两项），可在"设置 → 价格 → 用量口径"里关掉。
 

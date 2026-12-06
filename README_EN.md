@@ -37,6 +37,8 @@ to downstream clients the way the official API would report it, and it ships wit
 - **OpenAI API**: `/v1/chat/completions` and `/v1/responses` (streaming and non-streaming) with tool use, images and thinking;
   the model list switches to the OpenAI format based on request headers. The Responses API works with Codex (stateless;
   namespaced tools, custom tools and thinking signatures round-trip)
+- **Remote images**: optionally, the gateway downloads image URLs in requests and hands the data to Kiro (Kiro only accepts
+  image data); public addresses only, for every API
 - **Usage the official way**: input tokens exclude Kiro's own system prompt (measured per model automatically); prompt caching is
   simulated by the official rules and reported as cache reads and writes, so long sessions are not overbilled downstream at official
   prices; optional alignment to credits makes input-heavy requests billed at a fixed downstream rate equal their credit cost
@@ -121,7 +123,7 @@ claude
 - Model names sent by Claude Code (such as `claude-sonnet-5-5`) map to the pool's models automatically, no aliases needed; to use
   another model: `claude --model claude-opus-5-5`.
 - Thinking follows the official API: unless the client asks, Opus 4.7, Sonnet 5 and later return only the signature, not the
-  thinking text (switch to always returning it under Settings → Models); signatures round-trip unchanged.
+  thinking text (switch to always returning it under Settings → Request handling); signatures round-trip unchanged.
 - WebSearch goes through Kiro's search endpoint and uses no credits; usage adds the official $0.01 per search. Other server
   tools (such as WebFetch) are not supported yet.
 - Cache reads and writes in usage are simulated by the official rules (Kiro does not report them); turn this off under

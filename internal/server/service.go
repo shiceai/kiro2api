@@ -165,6 +165,9 @@ func NewService(ctx context.Context, cfg config.Config, st *store.Store, enc *cr
 	if err := svc.loadThinking(ctx); err != nil {
 		return nil, err
 	}
+	if err := svc.loadRequestHandling(ctx); err != nil {
+		return nil, err
+	}
 	if err := svc.loadNotify(ctx); err != nil {
 		return nil, err
 	}

@@ -26,6 +26,7 @@ const (
 	KindModelNotAllowed = "model_not_allowed" // API Key 不允许请求这个模型
 	KindInvalidRequest  = "invalid_request"   // 请求本身有问题，转换成上游请求时就发现了（没有发往上游）
 	KindRequestTooLarge = "request_too_large" // 请求体超过入站上限（没读完，没有发往上游）
+	KindRemoteImage     = "remote_image"      // 下载请求里的图片地址失败（没有发往上游）
 )
 
 // 失败来源：用量页给失败记录标出错误是谁给的，并按它筛选（上游错误、本地错误）。
@@ -52,6 +53,7 @@ var failureSources = map[string]string{
 	KindModelNotAllowed:                 SourceGateway,
 	KindInvalidRequest:                  SourceGateway,
 	KindRequestTooLarge:                 SourceGateway,
+	KindRemoteImage:                     SourceGateway,
 	KindPoolPaused:                      SourceGateway,
 	KindModelNotFound:                   SourceGateway,
 	KindNoAccount:                       SourceGateway,
@@ -66,12 +68,13 @@ func FailureSource(kind string) string {
 	return failureSources[kind]
 }
 
-// callerKinds 是调用方自己造成的失败：请求本身有错（上游回 4xx 或转换时就发现）、客户端断开、被 Key 的额度或允许的
+// callerKinds 是调用方自己造成的失败：请求本身有错（上游回 4xx 或转换时就发现）、图片地址下载不了、客户端断开、被 Key 的额度或允许的
 // 模型拦下、模型不存在。概览的请求健康不把它们算进可用率。
 var callerKinds = map[string]bool{
 	string(kiro.KindClientError): true,
 	KindInvalidRequest:           true,
 	KindRequestTooLarge:          true,
+	KindRemoteImage:              true,
 	KindCanceled:                 true,
 	KindKeyQuota:                 true,
 	KindModelNotAllowed:          true,
