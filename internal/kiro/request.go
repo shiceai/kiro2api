@@ -43,6 +43,8 @@ type Request struct {
 	omitThinking bool
 	// thinkingSink 收下省掉的思考文字（见 SetThinkingSink），nil 表示不存。
 	thinkingSink func(signature, text string)
+	// structured 是结构化输出的要求（见 structured.go），nil 表示没要求。
+	structured *structuredOutput
 }
 
 // OmitsThinking 报告回给客户端的思考块是否不带思考文字（只给签名）。

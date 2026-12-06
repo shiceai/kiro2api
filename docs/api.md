@@ -75,7 +75,8 @@
   地址也检查），只用 80、443 端口，直接连、不走账号绑定的代理；一次请求最多 8 个不同的地址、合计 10 MiB、20 秒内下完，
   只收 JPEG、PNG、GIF、WebP。下载失败时整个请求返回 400（错误里不带地址），用量里记为"图片链接处理失败"。客户端每轮带上
   完整对话时，历史里的图片地址每次请求都重新下载，也计入张数和大小。
-- **不支持**：文档（PDF 等，换成一句说明文字）、文件 API（`file_id`）、批处理 API、结构化输出、和其它工具一起声明的联网搜索。
+- **结构化输出**：`output_config.format`（旧写法顶层 `output_format` 也认）由网关用提示词实现，见"结构化输出"。
+- **不支持**：文档（PDF 等，换成一句说明文字）、文件 API（`file_id`）、批处理 API、和其它工具一起声明的联网搜索。
 - **思考**：`thinking`（`adaptive`、`enabled`）或 `output_config.effort` 换成上游的思考强度：
   - 给了 `effort` 直接用；只给了 `budget_tokens` 时，≤4000 为 low、≤16000 为 medium、≤64000 为 high，更多为 xhigh。
   - 4.5、4.6 代模型不支持 xhigh，降为 high；`thinking.type` 为 `disabled` 时不带思考强度。
@@ -103,6 +104,26 @@
   过期或重启后补不回的，那一轮不回放它，和客户端丢掉思考块时一样。
 - 用量见下一节。
 
+## 结构化输出
+
+Kiro 上游没有结构化输出（收下 `output_config.format` 但不生效），网关用提示词实现，四个接口都适用：
+
+- **写法**：Messages 的 `output_config.format`（`type` 只有 `json_schema`，写了别的值返回 400）；Chat Completions 的
+  `response_format`、Responses 的 `text.format`（`json_schema` 按给的 schema，`json_object` 要求回一个 JSON 对象）；
+  Gemini 的 `responseMimeType: application/json` 加 `responseJsonSchema` 或 `responseSchema`（都没给时是任意 JSON）。
+- **请求**：网关在系统提示末尾加一段指令（schema 写在里面），要求最后的回复只输出一个符合 schema 的 JSON 值，仍可以先调用
+  工具。指令每轮相同，不打乱上游缓存的前缀。
+- **回复**：只处理最后的文字回复，调用了工具的回合不处理。
+  - 非流式：回复本身就是合规 JSON 时原样返回；前后有文字或包在 ``` 代码块里时只留最后一个合规的 JSON；找不到时原样返回。
+  - 流式：回复一开头就是 JSON（或 ```json 代码块）时边收边发，JSON 后面的文字丢掉；开头是别的文字时等到结束，
+    取出 JSON 一次发出，等待期间照常补 ping。
+  - 校验看 `type`、`required`、`properties`、`additionalProperties`、`enum`、`const`、`items`、`anyOf`、`oneOf`、`allOf`
+    和本地 `$ref`，其它关键字（如长度、取值范围）不检查。
+- **用量**：指令按本地估算的 token 从输入里扣掉（同 Kiro 系统提示，不受"扣除 Kiro 系统提示"开关影响），`count_tokens`
+  也不算它；输出按模型的原文算，去掉的文字也计入。用量详情记下处理结果（直接合规、已提取、没取到、未检查）和扣掉的指令。
+- **限制**：官方在生成时就限定只能输出合规 JSON，这里只是提示词要求，模型不照做时客户端拿到的不是合规 JSON（用量详情记
+  "没取到"）；工具的 `strict` 不保证；回复被截断或拒答时不完整；流式时模型开头先说了别的话，要等到结束才一次发出。
+
 ## OpenAI Chat Completions
 
 请求先转成 Messages，再按上面的规则转给上游；回复转回 OpenAI 格式：
@@ -115,7 +136,8 @@
 - **思考**：`reasoning_effort` 换成思考强度：`minimal` 按 `low`，`low`～`max` 照传，思考文字放在 `reasoning_content`
   （模型默认不返回思考文字时也返回）；`none` 关掉思考（GPT 模型照传 `none`）。不写时同 Messages 没要思考。
 - **其它参数**：`max_completion_tokens`（或 `max_tokens`）同 Messages 的 `max_tokens`；`n` 只支持 1；`temperature`、
-  `top_p`、`stop`、`seed`、`response_format`（结构化输出）等忽略。
+  `top_p`、`stop`、`seed` 等忽略。`response_format` 见"结构化输出"（`json_schema` 按给的 schema，`json_object` 要求回一个
+  JSON 对象）。
 - **响应**：`finish_reason` 为 `stop`（正常结束）、`tool_calls`、`length`（输出到上限、上下文用满）或 `content_filter`（拒答）。
   流式带 `stream_options.include_usage` 时最后多发一块用量，最后是 `data: [DONE]`；客户端超过 15 秒没收到数据时补一行
   SSE 注释（`: ping`），客户端按规范忽略。
@@ -139,8 +161,8 @@
 - **思考**：`reasoning.effort` 同 Chat Completions 的 `reasoning_effort`，思考文字放在 `reasoning` 条目的 `summary` 里
   （要了思考就返回，不看 `reasoning.summary`）。`include` 里有 `reasoning.encrypted_content` 时签名放进 `encrypted_content`，
   下一轮带回后上游照常回放这段思考；没有签名的 `reasoning` 条目去掉。
-- **其它参数**：`max_output_tokens` 同 Messages 的 `max_tokens`；`temperature`、`top_p`、`text.format`（结构化输出）等忽略，
-  响应对象里照原样回显。
+- **其它参数**：`max_output_tokens` 同 Messages 的 `max_tokens`；`text.format` 同 Chat Completions 的 `response_format`；
+  `temperature`、`top_p` 等忽略，响应对象里照原样回显。
 - **响应**：输出到上限（含上下文用满）时状态为 `incomplete`，原因 `max_output_tokens`；拒答为 `incomplete`，原因
   `content_filter`。流式按官方的事件顺序发（`response.created` 到 `response.completed`），补 ping 同 Chat Completions。
 - **用量**：`input_tokens` 是输入、缓存读取、缓存写入之和，`input_tokens_details.cached_tokens` 是缓存读取，`output_tokens`
@@ -168,8 +190,9 @@
   - 签名放在思考之后第一个 part 的 `thoughtSignature` 上。客户端把历史原样带回（官方 SDK 的多轮对话就是这样）时，
     上游照常回放这段思考；没有签名的思考 part 去掉。
 - **其它参数**：`maxOutputTokens` 同 Messages 的 `max_tokens`；`candidateCount` 只支持 1；`temperature`、`topP`、`topK`、
-  `stopSequences`、`responseSchema`（结构化输出）、`safetySettings` 等忽略；`cachedContent`（上下文缓存）返回 400，
-  每轮带上完整对话。
+  `stopSequences`、`safetySettings` 等忽略；`cachedContent`（上下文缓存）返回 400，每轮带上完整对话。
+- **结构化输出**：`responseMimeType` 为 `application/json` 时见"结构化输出"：`responseJsonSchema` 照用，`responseSchema` 的 Gemini
+  Schema 换成 JSON Schema（`nullable` 换成允许 null），都没给时是任意 JSON；`text/x.enum` 不支持，忽略。
 - **响应**：`finishReason` 为 `STOP`（正常结束、函数调用）、`MAX_TOKENS`（输出到上限、上下文用满）或 `SAFETY`（拒答）。
   流式不管 `alt` 参数，总是 SSE：每块一个 part，函数调用的参数齐了才发，最后一块带 `finishReason` 和用量；
   补 ping 同 Chat Completions。
@@ -204,6 +227,8 @@ Claude Code 的 WebSearch 工具单独发搜索请求（工具只有 `web_search
 - **扣除 Kiro 系统提示**（默认开，"设置 → 价格 → 用量口径"）：Kiro 在每个请求里自带系统提示，按百分比折算的输入含这部分；
   扣掉后和官方 API 的口径一致。每个模型第一次用到时，用号池里的账号自动发一条极短的请求测出它的大小，之后每天重测；测量请求
   记进用量（密钥显示为"系统提示测量"）。关掉后输入含这部分。
+- **结构化输出的指令**：网关为结构化输出加的指令同样从输入里扣掉（见"结构化输出"），不受上面的开关影响；Kiro 照常为它
+  扣 credit，开着"按 credit 对齐"时由缓存读写的分配补上（指令每轮相同，和对话前缀一起被上游缓存）。
 - **模拟提示缓存**（默认开，同一处）：Kiro 上游自己做缓存，但不报 Claude 模型的缓存读写数。网关按官方规则模拟：
   - 只认客户端的缓存断点（块上的 `cache_control`，或顶层 `cache_control` 自动放在最后一块），每个断点最多回看 20 个位置
     （连续的工具调用、连续的工具结果各算一个位置），前缀不够模型的最小长度时不缓存。客户端没写断点的请求不缓存，
@@ -220,7 +245,7 @@ Claude Code 的 WebSearch 工具单独发搜索请求（工具只有 `web_search
   官方价费用 × 对齐倍率 = credit × 单价，下游按这个倍率计费时每条记录都和 credit 折算一致。开着时报给下游的缓存读写不再是
   官方口径。调不到的按极限报，用量页的费用前标出没对齐，悬停看差额和原因。没对齐的几乎都是 credit 比按对齐倍率算的费用多、
   全部报成写入也不够：输出多的请求（Kiro 按输出扣的 credit 折合官方输出价的约两成，Opus 5.5 实测，对齐倍率低于这个比例时
-  补不上）、输入很少的请求（credit 主要花在 Kiro 自带的系统提示上）、新增内容远多于已缓存部分的请求。每条记录存下对齐时的
+  补不上）、输入很少的请求（credit 主要花在 Kiro 自带的系统提示和结构化输出的指令上）、新增内容远多于已缓存部分的请求。每条记录存下对齐时的
   倍率和单价，之后改设置不影响已有记录。上游没给 credit、没有模型价格的请求不调整。
 - **费用**：按 Anthropic 官方价格页的价格估算（每天同步，含 5 分钟、1 小时的缓存写入价；官方已退役、页面上仍列着价格的型号
   也读，如 Kiro 还在提供的 Sonnet 4.5），其它厂商的模型在"设置 → 价格"里

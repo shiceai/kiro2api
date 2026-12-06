@@ -143,3 +143,16 @@ export function affinityText(a: UsageAffinity): { value: string; muted?: string 
   if (a.result === 'diverted') return { value: `临时借号：${reason}`, muted: [muted, '之后仍用原账号'].filter(Boolean).join(' · ') }
   return { value: `换号并改绑：${reason}`, muted: muted || undefined }
 }
+
+// 结构化输出的处理结果（用量详情里"结构化输出"一行）：label 是写法，note 是灰色补充，warn 的用琥珀色。
+const structuredResults: Record<string, { label: string; note?: string; warn?: boolean }> = {
+  ok: { label: '直接合规' },
+  extracted: { label: '已提取', note: '去掉了 JSON 前后的文字' },
+  failed: { label: '没取到', note: '原样返回', warn: true },
+  skipped: { label: '未检查', note: '本轮调用了工具' },
+}
+
+// structuredInfo 返回结构化输出处理结果的写法，不认识的值原样显示。
+export function structuredInfo(result: string): { label: string; note?: string; warn?: boolean } {
+  return structuredResults[result] ?? { label: result }
+}

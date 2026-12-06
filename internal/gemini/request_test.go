@@ -191,3 +191,35 @@ func TestParseCountTokens(t *testing.T) {
 		t.Fatalf("generateContentRequest: %v %v", m, err)
 	}
 }
+
+// 结构化输出：responseJsonSchema 照用；responseSchema 转成 JSON Schema（nullable 换成允许 null）；只有 application/json
+// 时是任意 JSON；text/x.enum 去掉；和思考配置并存。
+func TestGeminiResponseFormat(t *testing.T) {
+	format := func(gen string) (string, []string) {
+		t.Helper()
+		req := mustParse(t, `{"contents":[{"parts":[{"text":"x"}]}],"generationConfig":`+gen+`}`)
+		if oc := req.Messages.OutputConfig; oc != nil && oc.Format != nil {
+			return string(oc.Format.Schema), req.Dropped
+		}
+		return "", req.Dropped
+	}
+	if got, _ := format(`{"responseMimeType":"application/json","responseJsonSchema":{"type":"object","required":["a"]}}`); got != `{"type":"object","required":["a"]}` {
+		t.Errorf("responseJsonSchema: %s", got)
+	}
+	got, _ := format(`{"responseMimeType":"application/json","responseSchema":{"type":"OBJECT","properties":{` +
+		`"a":{"type":"STRING","nullable":true,"enum":["x"]},"b":{"type":"INTEGER"}},"propertyOrdering":["a","b"]}}`)
+	if got != `{"properties":{"a":{"enum":["x",null],"type":["string","null"]},"b":{"type":"integer"}},"type":"object"}` {
+		t.Errorf("responseSchema: %s", got)
+	}
+	if got, _ := format(`{"responseMimeType":"application/json"}`); got != `{}` {
+		t.Errorf("JSON mode: %s", got)
+	}
+	if got, dropped := format(`{"responseMimeType":"text/x.enum","responseSchema":{"type":"STRING","enum":["a"]}}`); got != "" || len(dropped) != 1 {
+		t.Errorf("text/x.enum: %s %v", got, dropped)
+	}
+	req := mustParse(t, `{"contents":[{"parts":[{"text":"x"}]}],"generationConfig":{"responseMimeType":"application/json",`+
+		`"thinkingConfig":{"thinkingLevel":"low"}}}`)
+	if oc := req.Messages.OutputConfig; oc == nil || oc.Effort != "low" || oc.Format == nil {
+		t.Fatalf("thinking and format: %+v", oc)
+	}
+}

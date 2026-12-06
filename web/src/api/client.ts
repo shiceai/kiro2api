@@ -488,6 +488,10 @@ export interface UsageDetail {
   upstream_stop_reason?: string
   // system_tokens 是从输入里扣掉的 Kiro 系统提示（设置 → 价格的"扣除 Kiro 系统提示"）。
   system_tokens?: number
+  // structured 是结构化输出（客户端要了 JSON Schema 或 JSON 模式）：result 是回复的处理结果（ok 本身就是合规 JSON、
+  // extracted 从回复里取出了 JSON、failed 没取到原样返回、skipped 这轮调用了工具不检查），instruction_tokens 是从输入里
+  // 扣掉的网关指令（同 system_tokens，只在按上下文占用折算输入时扣）。
+  structured?: { result: string; instruction_tokens?: number }
   // cache 是模拟的提示缓存（设置 → 价格的"模拟提示缓存"）：write_1h 是缓存写入里 1 小时档的部分；aligned 表示按 credit
   // 对齐过，sim_read、sim_write 是对齐前的模拟值，capped 表示调到了极限仍没对齐，align_rate、credit_price 是对齐时用的
   // 对齐倍率和 credit 单价。

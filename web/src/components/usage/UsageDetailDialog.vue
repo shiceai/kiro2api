@@ -5,7 +5,7 @@ import { api, ApiError, type UsageDetail, type UsageLog, type UsageRequestSummar
 import { copyText } from '@/lib/clipboard'
 import { toastError } from '@/lib/toast'
 import { fmtBytes, fmtDuration, fmtNum, fmtSpan, fmtTime } from '@/lib/utils'
-import { affinityText, MEASURE_KEY_ID, MEASURE_KEY_LABEL, PROBE_KEY_ID, PROBE_KEY_LABEL, rateOf, reasoningClass, reasoningText, resultLabel, sourceHints, stopReasonInfo } from '@/lib/usage'
+import { affinityText, MEASURE_KEY_ID, MEASURE_KEY_LABEL, PROBE_KEY_ID, PROBE_KEY_LABEL, rateOf, reasoningClass, reasoningText, resultLabel, sourceHints, stopReasonInfo, structuredInfo } from '@/lib/usage'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -53,15 +53,25 @@ const stats = computed(() => {
   ]
 })
 
-// creditPer1k 是每千个上游输入 token（含扣掉的 Kiro 系统提示）的 credit，和模拟的缓存读写对照看上游实际命中没有。
+// creditPer1k 是每千个上游输入 token（含扣掉的 Kiro 系统提示和结构化输出指令）的 credit，和模拟的缓存读写对照看上游实际命中没有。
 const creditPer1k = computed(() => {
   const r = record.value
-  const tokens = r ? r.prompt_tokens + (r.detail?.system_tokens ?? 0) : 0
+  const tokens = r ? r.prompt_tokens + (r.detail?.system_tokens ?? 0) + (r.detail?.structured?.instruction_tokens ?? 0) : 0
   if (!r?.credits || !tokens) return ''
   return String(Number(((r.credits / tokens) * 1000).toPrecision(3)))
 })
 // gap 是调到极限仍没对齐的差距和原因（见 alignGap）。
 const gap = computed(() => (record.value ? alignGap(record.value) : null))
+// deducted 是输入里扣掉的部分：Kiro 系统提示、结构化输出指令（都是客户端没发的），都没扣时为空。
+const deducted = computed(() => {
+  const d = record.value?.detail
+  const parts = [
+    d?.system_tokens ? `Kiro 系统提示 ${fmtNum(d.system_tokens)}` : '',
+    d?.structured?.instruction_tokens ? `结构化输出指令 ${fmtNum(d.structured.instruction_tokens)}` : '',
+  ].filter(Boolean)
+  const text = parts.join('、')
+  return text ? `输入已扣除${/^[A-Za-z]/.test(text) ? ' ' : ''}${text}` : ''
+})
 
 interface Field {
   label: string
@@ -82,6 +92,11 @@ function inboundAPI(r: UsageLog): string {
 // webSearchField 是联网搜索一行：搜索词，搜成功的再跟上结果条数。
 function webSearchField(ws: NonNullable<UsageDetail['web_search']>): Field {
   return { label: '联网搜索', value: ws.query, muted: ws.requests ? `${ws.results ?? 0} 条结果` : '', wide: true }
+}
+// structuredField 是结构化输出一行：处理结果，灰色补充说明；没取到的用琥珀色。
+function structuredField(s: NonNullable<UsageDetail['structured']>): Field {
+  const info = structuredInfo(s.result)
+  return { label: '结构化输出', value: info.label, muted: info.note, tone: info.warn ? 'text-amber-600 dark:text-amber-400' : undefined }
 }
 // stopReasonField 是结束原因一行：中文写法，灰色补充原值和 Kiro 的原始值；回复不完整的用琥珀色。
 function stopReasonField(d: UsageDetail): Field {
@@ -118,6 +133,7 @@ const sections = computed(() => {
         { label: '上游返回', value: r.upstream_model || '—' },
         { label: '接口', value: inboundAPI(r) },
         ...(r.detail?.stop_reason ? [stopReasonField(r.detail)] : []),
+        ...(r.detail?.structured ? [structuredField(r.detail.structured)] : []),
         ...(r.detail?.web_search ? [webSearchField(r.detail.web_search)] : []),
       ] as Field[],
     },
@@ -293,13 +309,13 @@ async function downloadBody() {
               <h3 class="mb-2.5 text-sm font-semibold">Token</h3>
               <TokenBar :record="record" />
               <div class="mt-2 space-y-0.5 text-xs text-muted-foreground">
-                <p v-if="record.detail?.system_tokens">输入已扣除 Kiro 系统提示 {{ fmtNum(record.detail.system_tokens) }}</p>
+                <p v-if="deducted">{{ deducted }}</p>
                 <p v-if="record.detail?.cache?.aligned">
                   缓存读写按 credit 对齐<template v-if="record.detail.cache.align_rate">（对齐倍率 {{ record.detail.cache.align_rate }}、${{ record.detail.cache.credit_price }}/credit）</template>，模拟值：读取 {{ fmtNum(record.detail.cache.sim_read ?? 0) }}、写入
                   {{ fmtNum(record.detail.cache.sim_write ?? 0) }}<template v-if="record.detail.cache.capped">；已调到极限，没有完全对齐<template v-if="gap?.reason">：{{ gap.reason }}</template></template>
                 </p>
                 <p v-else-if="record.detail?.cache?.simulated">缓存读写按官方规则模拟</p>
-                <p v-if="creditPer1k" title="credit ÷ 上游的输入（含 Kiro 系统提示）× 1000；上游命中缓存时明显变低">
+                <p v-if="creditPer1k" title="credit ÷ 上游的输入（含扣掉的系统提示和指令）× 1000；上游命中缓存时明显变低">
                   每千 token 消耗 {{ creditPer1k }} credit
                 </p>
               </div>

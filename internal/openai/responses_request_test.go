@@ -138,7 +138,7 @@ func TestParseResponsesReasoning(t *testing.T) {
 }
 
 // 自定义工具：声明转成带 input 参数的函数（语法写进说明），调用的输入文本放进 {"input": 文本}；tool_choice 指定自定义工具。
-// 采样参数、结构化输出忽略，max_output_tokens 照转。
+// 采样参数忽略，max_output_tokens 照转，结构化输出转成 output_config.format。
 func TestParseResponsesCustomTool(t *testing.T) {
 	req := mustParseResponses(t, `{"model": "m", "input": [
 		{"role": "user", "content": [{"type": "input_text", "text": "patch it"}, {"type": "input_file", "filename": "a.pdf", "file_data": "x"}]},
@@ -162,7 +162,8 @@ func TestParseResponsesCustomTool(t *testing.T) {
 	if string(m.ToolChoice) != `{"name":"apply_patch","type":"tool"}` || m.MaxTokens != 512 {
 		t.Fatalf("tool choice %s max tokens %d", m.ToolChoice, m.MaxTokens)
 	}
-	if strings.Join(req.Dropped, ",") != "text.format json_schema" || asJSON(t, req.Echo["temperature"]) != "0.2" {
+	if len(req.Dropped) != 0 || asJSON(t, req.Echo["temperature"]) != "0.2" ||
+		m.OutputConfig == nil || m.OutputConfig.Format == nil || string(m.OutputConfig.Format.Schema) != `{"type": "object"}` {
 		t.Fatalf("dropped %v echo %s", req.Dropped, asJSON(t, req.Echo))
 	}
 }

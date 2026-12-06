@@ -32,6 +32,11 @@ type Usage struct {
 	ContextPercent float64
 	// SystemTokens 是从输入里扣掉的 Kiro 系统提示（见 Request.SetSystemOverhead），没扣时为 0。
 	SystemTokens int64
+	// StructuredTokens 是从输入里扣掉的结构化输出指令（见 structured.go），和 SystemTokens 一样只在按上下文占用折算
+	// 输入时扣，没扣时为 0。
+	StructuredTokens int64
+	// Structured 是结构化输出的处理结果（StructuredOK 等），没要求结构化输出时为空。
+	Structured string
 	// InputEstimate 是本地估算的输入（Request.InputEstimate），只在输入按上下文占用折算时给，没用时为 0。
 	// 和折算出的输入对照用：Kiro 只返回思考的摘要（不要思考时也会思考、不返回），没返回的思考在占用里、被算进了输入。
 	InputEstimate int64
@@ -60,6 +65,10 @@ type block struct {
 	id, name  string // tool_use
 	input     strings.Builder
 	closed    bool
+	// json、shown 只在要求了结构化输出的 text 块上有：json 是流式的过滤（非流式也跑，结果在结束时重算），
+	// shown 是发给客户端的文字（text 里留着模型的原文，估算输出用）。
+	json  *jsonStream
+	shown strings.Builder
 }
 
 // assembler 消化 Kiro 事件，产出 Messages 的流式事件（emit 非空时）并攒出完整消息。
@@ -82,6 +91,8 @@ type assembler struct {
 	credits  float64
 	firstAt  time.Time
 	err      *StreamError
+	// structured 是结构化输出的处理结果（见 finishStructured）。
+	structured string
 }
 
 type tokenUsage struct {
@@ -259,6 +270,11 @@ func (a *assembler) closeBlock(b *block) {
 	if b.closed {
 		return
 	}
+	if b.json != nil && b.json.held() {
+		// 结构化输出攒着的文字：后面还有别的块（如工具调用），这块不是最后的回复，原样发出。
+		a.emitText(b, b.text.String())
+		b.json.state = streamFlushed
+	}
 	b.closed = true
 	if a.open == b {
 		a.open = nil
@@ -272,10 +288,73 @@ func (a *assembler) delta(b *block, d map[string]any) {
 
 func (a *assembler) textDelta(s string) {
 	if a.open == nil || a.open.kind != "text" {
-		a.openBlock(&block{kind: "text"}, map[string]any{"type": "text", "text": ""})
+		b := &block{kind: "text"}
+		if a.req.structured != nil {
+			b.json = &jsonStream{}
+		}
+		a.openBlock(b, map[string]any{"type": "text", "text": ""})
 	}
 	a.open.text.WriteString(s)
+	if a.open.json != nil {
+		a.emitText(a.open, a.open.json.feed(s))
+		return
+	}
 	a.delta(a.open, map[string]any{"type": "text_delta", "text": s})
+}
+
+// emitText 发出结构化输出过滤后的文字，记进 shown。
+func (a *assembler) emitText(b *block, s string) {
+	if s == "" {
+		return
+	}
+	b.shown.WriteString(s)
+	a.delta(b, map[string]any{"type": "text_delta", "text": s})
+}
+
+// finishStructured 在流结束、关块之前处理结构化输出的最后一个 text 块，记下结果：
+//   - 调用了工具：不检查，攒着的文字原样发出。
+//   - 其它结束原因：还没发出文字（开头不是 JSON，或非流式）时整段处理（resolve：合规原样、能取到 JSON 就只留它、
+//     取不到原样）；已经边收边发的，检查发出的部分。被截断、拒答的通常取不到，记为没取到。
+func (a *assembler) finishStructured() {
+	s := a.req.structured
+	if s == nil {
+		return
+	}
+	if a.emit == nil {
+		// 非流式：过滤器的结果不用，只改写最后的回复，其它 text 块（和调用了工具的回合）原样返回。
+		for _, b := range a.blocks {
+			if b.json != nil {
+				b.shown.Reset()
+				b.shown.WriteString(b.text.String())
+			}
+		}
+	}
+	stop := a.stopReason()
+	var last *block
+	for i := len(a.blocks) - 1; i >= 0; i-- {
+		if a.blocks[i].kind == "text" {
+			last = a.blocks[i]
+			break
+		}
+	}
+	switch {
+	case stop == "tool_use":
+		a.structured = StructuredSkipped
+		if last != nil && !last.closed && last.json.held() {
+			a.emitText(last, last.text.String())
+			last.json.state = streamFlushed
+		}
+	case last == nil:
+		a.structured = StructuredFailed
+	case a.emit == nil || !last.closed && last.json.held():
+		shown, result := s.resolve(last.text.String())
+		last.shown.Reset()
+		a.emitText(last, shown)
+		last.json.state = streamFlushed
+		a.structured = result
+	default:
+		a.structured = s.check(last.shown.String(), last.json.stripped)
+	}
 }
 
 func (a *assembler) thinkingDelta(s string) {
@@ -325,6 +404,7 @@ func (a *assembler) toolUse(id, name, input string, stop bool) {
 // finish 在流正常结束时调用：关掉还开着的块，定结束原因和用量，发 message_delta、message_stop。
 func (a *assembler) finish() Usage {
 	a.start()
+	a.finishStructured()
 	a.closeOpen()
 	if a.req.omitThinking && a.req.thinkingSink != nil {
 		for _, b := range a.blocks {
@@ -335,6 +415,7 @@ func (a *assembler) finish() Usage {
 	}
 	usage := a.usage()
 	usage.StopReason = a.stopReason()
+	usage.Structured = a.structured
 	if usage.UpstreamStopReason = a.native; len(a.native) > upstreamStopMax {
 		usage.UpstreamStopReason = a.native[:upstreamStopMax]
 	}
@@ -388,6 +469,11 @@ func (a *assembler) usage() Usage {
 		// 上下文占用含本轮输出，扣掉才是输入，否则输出算了两遍（2026-12-02 实测：输出变长时
 		// 占用涨的量和输出相当，和模型窗口大小无关）。
 		in := max(int64(a.ctxInput)-u.OutputTokens, 0)
+		if s := a.req.structured; s != nil {
+			// 结构化输出的指令是网关加的，客户端没发，同样扣掉。
+			u.StructuredTokens = min(int64(s.tokens), in)
+			in -= u.StructuredTokens
+		}
 		// 占用里还有 Kiro 自带的系统提示，客户端没发，官方 API 也不算；设了就扣掉（最多扣到 0）。
 		u.SystemTokens = min(int64(a.req.systemOverhead), in)
 		u.InputTokens = in - u.SystemTokens
@@ -426,7 +512,11 @@ func (a *assembler) message(u Usage) map[string]any {
 	for _, b := range a.blocks {
 		switch b.kind {
 		case "text":
-			content = append(content, map[string]any{"type": "text", "text": b.text.String()})
+			text := b.text.String()
+			if b.json != nil {
+				text = b.shown.String()
+			}
+			content = append(content, map[string]any{"type": "text", "text": text})
 		case "thinking":
 			text := b.text.String()
 			if a.req.omitThinking {

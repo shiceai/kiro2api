@@ -324,15 +324,15 @@ func convert(in *generateRequest, model string, stream bool) (*Request, error) {
 		if g.MaxOutputTokens != nil {
 			out.MaxTokens = *g.MaxOutputTokens
 		}
-		if strings.EqualFold(g.ResponseMimeType, "application/json") || len(g.ResponseSchema) > 0 || len(g.ResponseJSONSchema) > 0 {
-			c.drop("structured output") // 上游没有结构化输出，和 Messages 入站一样忽略
-		}
 		for _, m := range g.ResponseModalities {
 			if !strings.EqualFold(m, "TEXT") {
 				c.drop("response modality " + m)
 			}
 		}
 		if err := thinking(out, g.ThinkingConfig); err != nil {
+			return nil, err
+		}
+		if err := c.responseFormat(g); err != nil { // 在思考之后：见 kiro.MessagesRequest.SetOutputFormat
 			return nil, err
 		}
 	}
@@ -651,6 +651,36 @@ func (c *converter) tools(tools []tool) error {
 	return nil
 }
 
+// responseFormat 转结构化输出：给了 responseJsonSchema（JSON Schema）时照用，给了 responseSchema（Gemini 的 Schema）时
+// 转成 JSON Schema（nullable 换成允许 null），只有 responseMimeType 是 application/json 时是任意 JSON 值。
+// text/x.enum（回枚举值本身，不带引号）和其它 MIME 类型做不到，去掉。
+func (c *converter) responseFormat(g *generationConfig) error {
+	mime := strings.ToLower(strings.TrimSpace(g.ResponseMimeType))
+	present := func(raw json.RawMessage) bool {
+		raw = bytes.TrimSpace(raw)
+		return len(raw) > 0 && !bytes.Equal(raw, []byte("null"))
+	}
+	switch {
+	case mime != "" && mime != "application/json" && mime != "text/plain":
+		c.drop("responseMimeType " + mime)
+	case present(g.ResponseJSONSchema):
+		c.out.SetOutputFormat(g.ResponseJSONSchema)
+	case present(g.ResponseSchema):
+		var v any
+		if err := json.Unmarshal(g.ResponseSchema, &v); err != nil {
+			return invalid("generationConfig.responseSchema: %s", err)
+		}
+		raw, err := json.Marshal(jsonSchemaOf(v, true))
+		if err != nil {
+			return invalid("generationConfig.responseSchema: %s", err)
+		}
+		c.out.SetOutputFormat(raw)
+	case mime == "application/json":
+		c.out.SetOutputFormat(kiro.AnyJSONSchema)
+	}
+	return nil
+}
+
 // parameters 取函数的参数 schema：parametersJsonSchema 照用；parameters 是 Gemini 的 Schema，转成 JSON Schema
 // （见 jsonSchema）。都没有时是空对象。
 func parameters(fd functionDeclaration) (json.RawMessage, error) {
@@ -670,12 +700,17 @@ func parameters(fd functionDeclaration) (json.RawMessage, error) {
 
 // jsonSchema 把 Gemini 的 Schema 转成 JSON Schema：类型名改小写（OBJECT → object），键名改 camelCase，去掉
 // JSON Schema 没有的 nullable、propertyOrdering、example。只在 schema 这一层处理，properties 里的属性名不动。
-func jsonSchema(v any) any {
+func jsonSchema(v any) any { return jsonSchemaOf(v, false) }
+
+// jsonSchemaOf 同 jsonSchema；keepNull 为真时 nullable: true 换成类型里加上 null（枚举里也加上 null），给回复的 schema 用：
+// 网关按它校验模型的回复，去掉 nullable 会把合法的 null 判成不合规。
+func jsonSchemaOf(v any, keepNull bool) any {
 	m, ok := v.(map[string]any)
 	if !ok {
 		return v
 	}
 	out := make(map[string]any, len(m))
+	nullable := false
 	for k, val := range m {
 		switch key := snakeToCamel(k); key {
 		case "type":
@@ -686,29 +721,39 @@ func jsonSchema(v any) any {
 				val = s
 			}
 			out[key] = val
-		case "nullable", "propertyOrdering", "example":
+		case "nullable":
+			nullable = val == true
+		case "propertyOrdering", "example":
 		case "properties":
 			if props, ok := val.(map[string]any); ok {
 				conv := make(map[string]any, len(props))
 				for name, p := range props {
-					conv[name] = jsonSchema(p)
+					conv[name] = jsonSchemaOf(p, keepNull)
 				}
 				val = conv
 			}
 			out[key] = val
 		case "items":
-			out[key] = jsonSchema(val)
+			out[key] = jsonSchemaOf(val, keepNull)
 		case "anyOf":
 			if list, ok := val.([]any); ok {
 				conv := make([]any, len(list))
 				for i, item := range list {
-					conv[i] = jsonSchema(item)
+					conv[i] = jsonSchemaOf(item, keepNull)
 				}
 				val = conv
 			}
 			out[key] = val
 		default:
 			out[key] = val
+		}
+	}
+	if keepNull && nullable {
+		if t, ok := out["type"].(string); ok {
+			out["type"] = []any{t, "null"}
+		}
+		if list, ok := out["enum"].([]any); ok {
+			out["enum"] = append(list, nil)
 		}
 	}
 	return out

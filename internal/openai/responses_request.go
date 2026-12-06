@@ -89,7 +89,8 @@ type responsesBody struct {
 	} `json:"reasoning"`
 	Text *struct {
 		Format *struct {
-			Type string `json:"type"`
+			Type   string          `json:"type"`
+			Schema json.RawMessage `json:"schema"`
 		} `json:"format"`
 	} `json:"text"`
 }
@@ -182,12 +183,8 @@ func ParseResponsesRequest(raw []byte) (*ResponsesRequest, error) {
 		return nil, invalid("reasoning.effort: must be one of none, minimal, low, medium, high, xhigh, max")
 	}
 	if in.Text != nil && in.Text.Format != nil {
-		switch typ := in.Text.Format.Type; typ {
-		case "", "text":
-		case "json_object", "json_schema":
-			c.drop("text.format " + typ) // 上游没有结构化输出，和 Messages 入站一样忽略
-		default:
-			return nil, invalid("text.format.type: must be text, json_object or json_schema")
+		if err := outputFormat(out, in.Text.Format.Type, in.Text.Format.Schema); err != nil {
+			return nil, invalid("text.format.%s", err)
 		}
 	}
 	req.Messages = out

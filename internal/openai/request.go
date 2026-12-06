@@ -55,7 +55,10 @@ type chatRequest struct {
 	ToolChoice          json.RawMessage `json:"tool_choice"`
 	ReasoningEffort     string          `json:"reasoning_effort"`
 	ResponseFormat      *struct {
-		Type string `json:"type"`
+		Type       string `json:"type"`
+		JSONSchema *struct {
+			Schema json.RawMessage `json:"schema"`
+		} `json:"json_schema"`
 	} `json:"response_format"`
 	PromptCacheKey string `json:"prompt_cache_key"`
 }
@@ -133,8 +136,14 @@ func ParseRequest(raw []byte) (*Request, error) {
 	if !reasoning(out, in.ReasoningEffort) {
 		return nil, invalid("reasoning_effort: must be one of none, minimal, low, medium, high, xhigh, max")
 	}
-	if rf := in.ResponseFormat; rf != nil && rf.Type != "" && rf.Type != "text" {
-		c.drop("response_format " + rf.Type) // 上游没有结构化输出，和 Messages 入站一样忽略
+	if rf := in.ResponseFormat; rf != nil {
+		var schema json.RawMessage
+		if rf.JSONSchema != nil {
+			schema = rf.JSONSchema.Schema
+		}
+		if err := outputFormat(out, rf.Type, schema); err != nil {
+			return nil, invalid("response_format.%s", err)
+		}
 	}
 	req.Messages = out
 	return req, nil
@@ -414,6 +423,25 @@ func toolChoice(raw json.RawMessage) json.RawMessage {
 	}
 	out, _ := json.Marshal(map[string]string{"type": "tool", "name": obj.Function.Name})
 	return out
+}
+
+// outputFormat 转结构化输出（Chat 的 response_format、Responses 的 text.format）：json_schema 按给的 schema（没给时同
+// json_object），json_object 要求回一个 JSON 对象，text 和空不要求。要放在思考强度之后（见 kiro.MessagesRequest.SetOutputFormat）。
+// 认不出的类型返回错误，调用方加上字段名回 400。
+func outputFormat(out *kiro.MessagesRequest, typ string, schema json.RawMessage) error {
+	switch typ {
+	case "", "text":
+	case "json_object":
+		out.SetOutputFormat(kiro.JSONObjectSchema)
+	case "json_schema":
+		if s := bytes.TrimSpace(schema); len(s) == 0 || bytes.Equal(s, []byte("null")) {
+			schema = kiro.JSONObjectSchema
+		}
+		out.SetOutputFormat(schema)
+	default:
+		return fmt.Errorf("type: must be text, json_object or json_schema")
+	}
+	return nil
 }
 
 // reasoning 转思考强度（Chat 的 reasoning_effort、Responses 的 reasoning.effort）：none 关掉思考（GPT 模型照传 none，

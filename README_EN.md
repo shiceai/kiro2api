@@ -41,6 +41,8 @@ to downstream clients the way the official API would report it, and it ships wit
   function calling, images and thinking (signatures round-trip with the history); the Google Gen AI SDK connects directly
 - **Remote images**: optionally, the gateway downloads image URLs in requests and hands the data to Kiro (Kiro only accepts
   image data); public addresses only, for every API
+- **Structured output**: JSON Schema and JSON mode (`output_config.format`, `response_format`, `responseSchema` and so on) are
+  implemented by the gateway with a prompt, and the conforming JSON is taken out of the reply for the client; for every API
 - **Usage the official way**: input tokens exclude Kiro's own system prompt (measured per model automatically); prompt caching is
   simulated by the official rules and reported as cache reads and writes, so long sessions are not overbilled downstream at official
   prices; optional alignment to credits makes input-heavy requests billed at a fixed downstream rate equal their credit cost
@@ -172,8 +174,9 @@ print(resp.choices[0].message.content)
 
 - For thinking pass `reasoning_effort` (such as `high`); the thinking text is in `reasoning_content`. Thinking in the history
   is not sent upstream.
-- Parameters the upstream does not support, such as `temperature`, `stop` and structured output (`response_format`), are
-  ignored; see the [API notes](docs/api.md#openai-chat-completions) (Chinese) for the conversion rules.
+- Structured output (`response_format`) is implemented by the gateway with a prompt and is not guaranteed to conform the way
+  the official API is; parameters the upstream does not support, such as `temperature` and `stop`, are ignored. See the
+  [API notes](docs/api.md#openai-chat-completions) (Chinese) for the conversion rules.
 - Requests with the same `prompt_cache_key` prefer the same account; cache reads and writes are simulated the way OpenAI
   caches automatically.
 - The Responses API (`client.responses.create`) also works, statelessly only: send the whole conversation every turn;
@@ -195,8 +198,8 @@ print(resp.text)
   summary is returned. In multi-turn conversations send the model's replies back unchanged (`client.chats` does this) and the
   thinking signatures round-trip with the history.
 - Function calls carry an `id`; send it back with the result. Gemini's built-in tools (Google Search, code execution and so on)
-  have no upstream counterpart and are dropped; parameters such as `temperature` and structured output (`response_schema`) are
-  ignored. See the [API notes](docs/api.md#gemini).
+  have no upstream counterpart and are dropped; parameters such as `temperature` are ignored; structured output
+  (`response_schema`) is implemented by the gateway with a prompt. See the [API notes](docs/api.md#gemini).
 
 ## Upgrading
 

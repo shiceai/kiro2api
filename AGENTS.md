@@ -39,7 +39,7 @@ Claude 模型上游不报 token 用量，只报上下文占用百分比和本次
 | `internal/cryptox` | 凭据加解密（AES-256-GCM） |
 | `internal/logx` | slog 初始化，按 ctx 自动附加请求 ID |
 | `internal/store` | SQLite 打开、迁移执行、DAO；数据库访问只在这里 |
-| `internal/kiro` | Kiro 上游：API Key 凭据和机器标识、数据面（CLI 端点）和控制面（getUsageLimits、ListAvailableModels，按区域选端点）的请求头、按账号绑定的代理出网、官方版本号；Messages 请求结构和转换（系统提示、消息合并、工具、图片、思考强度、会话 ID）、远程图片下载内联（只连公网地址）、事件流解码并转回 Messages（流式 SSE、非流式 JSON）、用量（按上下文占用折算、扣除系统提示、按占比拆缓存读写）、上游错误分类、本地 token 估算 |
+| `internal/kiro` | Kiro 上游：API Key 凭据和机器标识、数据面（CLI 端点）和控制面（getUsageLimits、ListAvailableModels，按区域选端点）的请求头、按账号绑定的代理出网、官方版本号；Messages 请求结构和转换（系统提示、消息合并、工具、图片、思考强度、会话 ID）、远程图片下载内联（只连公网地址）、事件流解码并转回 Messages（流式 SSE、非流式 JSON）、用量（按上下文占用折算、扣除系统提示、按占比拆缓存读写）、上游错误分类、本地 token 估算、结构化输出（系统提示里加指令，从回复里取出合规 JSON，流式开头是 JSON 时边收边发） |
 | `internal/relay` | 与入站协议无关的执行层：选号、会话粘性、远程图片内联、上游错误处理决定（冷却、换号、停用）、调度设置、类型化错误、用量记录、后台额度和模型目录刷新、账号检测、Kiro 系统提示的测量、接入提示缓存模拟和按 credit 对齐、告警事件（账号被停用、Key 失效、没号可用）、封禁后全池暂停 |
 | `internal/promptcache` | 提示缓存模拟：按官方规则（断点、回看、最小长度、TTL、失效分层）算缓存读写，缓存表按 API Key 分开，关停时存盘、启动时读回 |
 | `internal/pricing` | 模型价格：同步并解析 Anthropic 官方价格页（含缓存写入价）、手动价、内存价格表、算用量费用、补算、按目标费用调整缓存读写的分配（按 credit 对齐用） |
@@ -48,8 +48,8 @@ Claude 模型上游不报 token 用量，只报上下文占用百分比和本次
 | `internal/pool` | 内存号池：启用账号快照、选号（含会话粘性的优先账号、按剩余 credit 避让、只用绑定代理的账号）、账号×模型冷却（落库，额度恢复后提前解除）、代理故障时暂停账号、按套餐档次的每账号并发名额、新号预热 |
 | `internal/server` | HTTP：路由、中间件（客户端 IP 只认可信反代、管理端 IP 白名单、管理口令防爆破）、API Key 鉴权缓存（含到期、允许的模型、Token 上限检查）、Anthropic 入站（`/v1/messages`、`count_tokens`）、OpenAI 入站（`/v1/chat/completions`、`/v1/responses`）、Gemini 入站（`/v1beta/models/{模型}:{方法}`，`/v1` 同样可用）、模型列表（`/v1/models`，按请求头分辨格式；`/v1beta/models`）、按入站接口写错误、取客户端的会话标识（Claude Code 会话头、`X-Session-Id`、`prompt_cache_key`）、模型别名和模型列表隐藏、管理接口（账号导入、代理管理和测试、价格和用量口径、版本与在线升级、通知渠道和号池恢复）、把 relay 事件和代理测试、新版本检查转成告警通知、用量记录清理、运维页（体检、存储占用、后台任务、磁盘空间告警）、前端嵌入；账号变更后通知 relay 重新加载号池 |
 | `internal/anthropic` | Anthropic 格式的错误响应和模型记录（Messages 的请求结构和转换在 `internal/kiro`） |
-| `internal/openai` | OpenAI Chat Completions、Responses 和 Messages 之间的转换：请求（消息、图片、工具、思考强度、自动缓存断点）转成 Messages，Messages 响应（非流式 JSON、流式 SSE）转回 chat.completion 和 chunk、Responses 的响应对象和事件；Responses 的命名空间工具和自定义工具展开与还原、思考签名放在 encrypted_content 里往返；OpenAI 格式的错误响应和模型记录 |
-| `internal/gemini` | Gemini（generateContent、streamGenerateContent、countTokens）和 Messages 之间的转换：请求（字段名两种写法、消息、图片、函数调用和结果的配对、Gemini Schema 转 JSON Schema、思考配置、思考签名放在 thoughtSignature 里往返、自动缓存断点）转成 Messages，Messages 响应（非流式 JSON、流式 SSE）转回 GenerateContentResponse；Gemini 格式的错误响应和模型记录 |
+| `internal/openai` | OpenAI Chat Completions、Responses 和 Messages 之间的转换：请求（消息、图片、工具、思考强度、结构化输出、自动缓存断点）转成 Messages，Messages 响应（非流式 JSON、流式 SSE）转回 chat.completion 和 chunk、Responses 的响应对象和事件；Responses 的命名空间工具和自定义工具展开与还原、思考签名放在 encrypted_content 里往返；OpenAI 格式的错误响应和模型记录 |
+| `internal/gemini` | Gemini（generateContent、streamGenerateContent、countTokens）和 Messages 之间的转换：请求（字段名两种写法、消息、图片、函数调用和结果的配对、Gemini Schema 转 JSON Schema、思考配置、结构化输出、思考签名放在 thoughtSignature 里往返、自动缓存断点）转成 Messages，Messages 响应（非流式 JSON、流式 SSE）转回 GenerateContentResponse；Gemini 格式的错误响应和模型记录 |
 | `internal/upgrade` | 在线升级：查 GitHub Releases 的新版本，下载、校验、备份数据库后把新程序放进数据目录；启动时在自带的程序和数据目录里的新程序中选较新的运行，连续起不来时停用；原地重启（exec） |
 | `internal/mockupstream` | 开发与测试用的模拟 Kiro 上游：事件流、额度、模型目录、版本元数据，可按账号编排各种错误 |
 | `ddl` | SQLite 迁移脚本，规则见 `ddl/README.md` |

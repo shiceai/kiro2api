@@ -30,6 +30,8 @@ type trace struct {
 	webSearch *store.UsageWebSearch
 	// stopReason、upstreamStop 是回给客户端的结束原因和 Kiro 的原始值（见 kiro.Usage），上游没完整返回时为空。
 	stopReason, upstreamStop string
+	// structured 是结构化输出的处理结果和扣掉的指令（见 kiro.Usage），没要求结构化输出时为 nil。
+	structured *store.UsageStructured
 }
 
 // cooldownWaitMs 返回等冷却的累计毫秒数，没等过时为 nil。
@@ -86,6 +88,7 @@ func (t *trace) detail(c *call, uerr *store.UsageError, cost *store.UsageCost) j
 
 		StopReason:         t.stopReason,
 		UpstreamStopReason: t.upstreamStop,
+		Structured:         t.structured,
 	}
 	// 账号检测的租约不占并发名额（Limit 为 0），不记并发占用。
 	if c.lease.Limit > 0 {

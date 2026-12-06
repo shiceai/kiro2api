@@ -65,6 +65,10 @@ func BuildRequest(req *MessagesRequest) (*Request, error) {
 	if err != nil {
 		return nil, invalid("%s", err)
 	}
+	structured, err := parseStructured(req)
+	if err != nil {
+		return nil, err
+	}
 	msgs, err := normalizeRoles(req.Messages)
 	if err != nil {
 		return nil, err
@@ -129,6 +133,12 @@ func BuildRequest(req *MessagesRequest) (*Request, error) {
 		}
 	}
 	out.InputEstimate = estimateRequestTokens(out.body)
+	if structured != nil {
+		// 指令在估算之后加：本地估算（count_tokens 也用它）不含指令，和从输入里扣掉指令一致。
+		text := structured.instruction(len(req.Tools) > 0)
+		structured.tokens = injectInstruction(&out.body, strings.TrimSpace(req.System.Text()) != "", text)
+		out.structured = structured
+	}
 	out.WebSearch = detectWebSearch(req)
 	return out, nil
 }

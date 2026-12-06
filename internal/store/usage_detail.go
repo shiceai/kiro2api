@@ -38,6 +38,17 @@ type UsageDetail struct {
 	// 给的原始值，没给时为空。看回复有没有被截断（max_tokens）、拒答（refusal）、上下文已满（model_context_window_exceeded）。
 	StopReason         string `json:"stop_reason,omitempty"`
 	UpstreamStopReason string `json:"upstream_stop_reason,omitempty"`
+	// Structured 是结构化输出（客户端要了 JSON Schema 或 JSON 模式），没要求时为空。
+	Structured *UsageStructured `json:"structured,omitempty"`
+}
+
+// UsageStructured 是结构化输出的处理：上游没有原生支持，网关在系统提示末尾加指令，再从回复里取出 JSON。
+type UsageStructured struct {
+	// Result 是回复的处理结果：ok 回复本身就是合规 JSON；extracted 从回复里取出了合规 JSON（去掉了围栏或前后的文字）；
+	// failed 没取到，原样返回；skipped 这轮调用了工具，不检查。
+	Result string `json:"result"`
+	// InstructionTokens 是从输入里扣掉的指令（本地估算），和 SystemTokens 一样只在按上下文占用折算输入时扣，没扣时为 0。
+	InstructionTokens int64 `json:"instruction_tokens,omitempty"`
 }
 
 // UsageCache 是模拟的提示缓存：Kiro 不报 Claude 模型的缓存读写数，按官方规则算出（读写数在用量记录的

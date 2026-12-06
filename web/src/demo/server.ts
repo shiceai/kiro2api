@@ -445,6 +445,14 @@ function fakeRecord(at: number): UsageRecord {
   const stopReason = !ok ? undefined : search ? 'end_turn' : weighted<string>([
     [client === 'claude_code' || client === 'codex' ? 'tool_use' : 'end_turn', 60], ['end_turn', 34], ['max_tokens', 4], ['refusal', 1], ['model_context_window_exceeded', 1],
   ])
+  // 结构化输出：SDK 的部分请求要了 JSON Schema（网关加指令、从回复里取 JSON），多数直接合规，少数从回复里取出，偶尔没取到；
+  // 调用工具的回合不检查
+  const structured = ok && !search && (client === 'sdk' || client === 'openai' || client === 'gemini') && rand() < 0.25
+    ? {
+        result: stopReason === 'tool_use' ? 'skipped' : stopReason === 'end_turn' ? weighted<string>([['ok', 80], ['extracted', 17], ['failed', 3]]) : 'failed',
+        instruction_tokens: between(60, 400),
+      }
+    : undefined
   return {
     id: nextUsageId++, request_id: hex(16), api_key_id: keyId, account_id: okAccount?.id ?? 0,
     protocol: client === 'openai' ? 'openai' : client === 'codex' ? 'openai_responses' : client === 'gemini' ? 'gemini' : 'anthropic', request_model: client === 'cherry' ? m.id : m.alias,
@@ -466,6 +474,7 @@ function fakeRecord(at: number): UsageRecord {
       cost,
       stop_reason: stopReason,
       upstream_stop_reason: stopReason === 'refusal' ? 'CONTENT_FILTERED' : undefined,
+      structured,
       ...(search
         ? { web_search: { query: searchQueries[between(0, searchQueries.length - 1)]!, requests: 1, results: 10 } }
         : ok && isClaude(m) ? { system_tokens: m.system, cache: { simulated: true } } : {}),

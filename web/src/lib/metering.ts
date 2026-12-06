@@ -54,19 +54,21 @@ export interface AlignGap {
 const kiroOutputWeight = 18
 
 // alignGap 返回调到极限仍没对齐的记录的差距，对齐上了或没对齐过时为 null。少算时按 credit 主要花在哪推断原因：
-// 输出；输入不超过扣掉的 Kiro 系统提示时是系统提示；否则是这轮新增的内容多。多算（全记成读取仍偏高）很少见。
+// 输出；输入不超过扣掉的 Kiro 系统提示（和结构化输出指令）时是它们；否则是这轮新增的内容多。多算（全记成读取仍偏高）很少见。
 export function alignGap(r: UsageRecord): AlignGap | null {
   const c = r.detail?.cache
   if (!c?.aligned || !c.capped) return null
   if (!c.align_rate || !c.credit_price || r.cost_nanos == null || r.credits == null) return { nanos: null, reason: '' }
   const nanos = Math.round(r.cost_nanos * c.align_rate - r.credits * c.credit_price * 1e9)
-  const sys = r.detail?.system_tokens ?? 0
+  const instruction = r.detail?.structured?.instruction_tokens ?? 0
+  const sys = (r.detail?.system_tokens ?? 0) + instruction
   let reason = 'credit 很少，全记成缓存读取仍高于 credit 折算'
   if (nanos < 0) {
     if (r.output_tokens * kiroOutputWeight >= r.prompt_tokens + sys) {
       reason = '输出多，Kiro 按输出扣的 credit 多，全记成缓存写入也不够'
     } else if (r.prompt_tokens <= sys) {
-      reason = '输入太少，credit 主要花在 Kiro 自带的系统提示上'
+      const spent = !instruction ? 'Kiro 自带的系统提示' : r.detail?.system_tokens ? 'Kiro 系统提示和结构化输出指令' : '结构化输出指令'
+      reason = `输入太少，credit 主要花在${spent}上`
     } else {
       reason = '这轮新增的内容远多于已缓存的部分，全记成缓存写入也不够'
     }

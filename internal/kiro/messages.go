@@ -19,6 +19,8 @@ type MessagesRequest struct {
 	Tools        []Tool        `json:"tools,omitempty"`
 	Thinking     *Thinking     `json:"thinking,omitempty"`
 	OutputConfig *OutputConfig `json:"output_config,omitempty"`
+	// OutputFormat 是结构化输出的旧写法（beta 期间的顶层 output_format），和 output_config.format 一样处理。
+	OutputFormat *OutputFormat `json:"output_format,omitempty"`
 	// ToolChoice、CacheControl 上游用不上，只给提示缓存的模拟用（见 internal/promptcache）：CacheControl 是顶层的自动断点。
 	ToolChoice   json.RawMessage `json:"tool_choice,omitempty"`
 	CacheControl *CacheControl   `json:"cache_control,omitempty"`
@@ -164,7 +166,37 @@ func (t *Thinking) enabled() bool {
 	return t != nil && (t.Type == "enabled" || t.Type == "adaptive")
 }
 
-// OutputConfig 是 output_config，只用 effort。
+// OutputConfig 是 output_config：思考强度和结构化输出。
 type OutputConfig struct {
-	Effort string `json:"effort,omitempty"`
+	Effort string        `json:"effort,omitempty"`
+	Format *OutputFormat `json:"format,omitempty"`
+}
+
+// OutputFormat 是结构化输出（output_config.format）：type 只有 json_schema，schema 是回复要符合的 JSON Schema。
+// 上游没有原生支持，见 structured.go。
+type OutputFormat struct {
+	Type   string          `json:"type"`
+	Schema json.RawMessage `json:"schema,omitempty"`
+}
+
+// 其它入站的 JSON 模式换成的 schema：任意 JSON 值（Gemini 只给 responseMimeType 时），JSON 对象（OpenAI 的 json_object）。
+var (
+	AnyJSONSchema    = json.RawMessage(`{}`)
+	JSONObjectSchema = json.RawMessage(`{"type":"object"}`)
+)
+
+// SetOutputFormat 设置结构化输出要符合的 JSON Schema（其它入站转换时用），不动已有的思考强度。
+func (r *MessagesRequest) SetOutputFormat(schema json.RawMessage) {
+	if r.OutputConfig == nil {
+		r.OutputConfig = &OutputConfig{}
+	}
+	r.OutputConfig.Format = &OutputFormat{Type: "json_schema", Schema: schema}
+}
+
+// outputFormat 取结构化输出的要求：output_config.format，没有时取旧写法顶层的 output_format；都没有时为 nil。
+func (r *MessagesRequest) outputFormat() *OutputFormat {
+	if r.OutputConfig != nil && r.OutputConfig.Format != nil {
+		return r.OutputConfig.Format
+	}
+	return r.OutputFormat
 }

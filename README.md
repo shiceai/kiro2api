@@ -38,6 +38,8 @@ OpenAI Chat Completions、Responses 和 Gemini 接口，Claude Code、Codex、Op
 - **Gemini 接口**：`generateContent`、`streamGenerateContent`、`countTokens` 和模型列表（`/v1beta`、`/v1` 都行），支持函数调用、
   图片和思考（签名随历史往返），Google Gen AI SDK 可以直接接入
 - **远程图片**：可选由网关下载请求里的图片地址再交给 Kiro（Kiro 只收图片数据），只连公网地址，各接口通用
+- **结构化输出**：JSON Schema 和 JSON 模式（`output_config.format`、`response_format`、`responseSchema` 等）由网关用提示词实现，
+  从回复里取出合规的 JSON 交给客户端，各接口通用
 - **按官方口径报用量**：输入 token 扣掉 Kiro 自带的系统提示（按模型自动测量）；按官方规则模拟提示缓存，报缓存读取和写入，
   下游按官方价计费时长会话的费用不会虚高；可选按 credit 对齐，让下游按固定倍率计费时输入为主的请求都等于 credit 成本
 - **号池调度**：轮询、智能打分或重置优先选号，按账号和模型冷却，失败自动换号，credit 快用完的账号避让，同一对话优先用同一账号
@@ -154,7 +156,8 @@ print(resp.choices[0].message.content)
 ```
 
 - 要思考时传 `reasoning_effort`（如 `high`），思考内容在 `reasoning_content` 字段；历史里的思考不回传上游。
-- `temperature`、`stop`、结构化输出（`response_format`）等参数上游不支持，会被忽略；转换规则见[接口说明](docs/api.md#openai-chat-completions)。
+- 结构化输出（`response_format`）由网关用提示词实现，不像官方那样保证合规，见[接口说明](docs/api.md#结构化输出)；
+  `temperature`、`stop` 等参数上游不支持，会被忽略；转换规则见[接口说明](docs/api.md#openai-chat-completions)。
 - 同一对话带同一个 `prompt_cache_key` 时优先用同一账号；缓存读写按 OpenAI 的自动缓存模拟。
 - 也可以用 Responses 接口（`client.responses.create`）：只支持无状态的用法，每轮带上完整对话，不支持 `previous_response_id`；
   见[接口说明](docs/api.md#openai-responses)。
@@ -173,8 +176,8 @@ print(resp.text)
 
 - 要思考时在 `config` 里设 `thinking_config`（`thinking_level` 或 `thinking_budget`），`include_thoughts=True` 时返回思考摘要；
   多轮对话把模型的回复原样带回（`client.chats` 就是这样），思考签名随历史往返。
-- 函数调用带 `id`，回传结果时带上；Gemini 的内置工具（Google 搜索、代码执行等）上游没有对应，会被去掉；`temperature`、
-  结构化输出（`response_schema`）等参数会被忽略，见[接口说明](docs/api.md#gemini)。
+- 函数调用带 `id`，回传结果时带上；Gemini 的内置工具（Google 搜索、代码执行等）上游没有对应，会被去掉；`temperature`
+  等参数会被忽略；结构化输出（`response_schema`）由网关用提示词实现，见[接口说明](docs/api.md#gemini)。
 
 ## 升级
 

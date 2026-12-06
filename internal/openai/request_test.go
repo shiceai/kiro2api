@@ -159,3 +159,32 @@ func TestParseRequestMarshals(t *testing.T) {
 		t.Fatalf("marshal = %s, %v", raw, err)
 	}
 }
+
+// 结构化输出：json_schema 按给的 schema（没给时同 json_object），json_object 要求 JSON 对象，text 不要求；
+// 和思考强度并存；认不出的类型回 400。
+func TestParseResponseFormat(t *testing.T) {
+	cases := map[string]string{
+		`{"type":"json_schema","json_schema":{"name":"x","strict":true,"schema":{"type":"array"}}}`: `{"type":"array"}`,
+		`{"type":"json_schema","json_schema":{"name":"x"}}`:                                         `{"type":"object"}`,
+		`{"type":"json_object"}`: `{"type":"object"}`,
+		`{"type":"text"}`:        "",
+	}
+	for rf, want := range cases {
+		req, err := ParseRequest([]byte(`{"model":"m","messages":[{"role":"user","content":"hi"}],"reasoning_effort":"low","response_format":` + rf + `}`))
+		if err != nil {
+			t.Fatalf("%s: %v", rf, err)
+		}
+		oc := req.Messages.OutputConfig
+		got := ""
+		if oc.Format != nil {
+			got = string(oc.Format.Schema)
+		}
+		if got != want || oc.Effort != "low" || len(req.Dropped) != 0 {
+			t.Errorf("%s → format %q effort %q dropped %v", rf, got, oc.Effort, req.Dropped)
+		}
+	}
+	_, err := ParseRequest([]byte(`{"model":"m","messages":[{"role":"user","content":"hi"}],"response_format":{"type":"xml"}}`))
+	if err == nil || !strings.Contains(err.Error(), "response_format.type") {
+		t.Fatalf("unknown type: %v", err)
+	}
+}

@@ -955,6 +955,13 @@ func (r *Relay) recordUsage(resp *Response) {
 		resp.trace.systemTokens = usage.SystemTokens
 		resp.trace.inputEstimate = usage.InputEstimate
 		resp.trace.stopReason, resp.trace.upstreamStop = usage.StopReason, usage.UpstreamStopReason
+		if usage.Structured != "" {
+			resp.trace.structured = &store.UsageStructured{Result: usage.Structured, InstructionTokens: usage.StructuredTokens}
+			if usage.Structured == kiro.StructuredFailed {
+				slog.WarnContext(logx.WithRequestID(context.Background(), resp.requestID), "结构化输出：回复里没取到符合 schema 的 JSON，原样返回",
+					"model", c.lease.Model, "stop_reason", usage.StopReason)
+			}
+		}
 		if usage.CacheSimulated {
 			resp.trace.cache = &store.UsageCache{Simulated: true, Write1h: usage.CacheWrite1hTokens}
 			if a := resp.req.align; a != nil && a.done {
@@ -966,7 +973,7 @@ func (r *Relay) recordUsage(resp *Response) {
 		// 上游原始的计量（上下文占用百分比、credit）是缓存计量校准要用的数据，进调试日志。
 		slog.DebugContext(logx.WithRequestID(context.Background(), resp.requestID), "上游计量",
 			"model", c.lease.Model, "context_percent", usage.ContextPercent, "credits", usage.Credits, "estimated", usage.Estimated,
-			"input", usage.InputTokens, "output", usage.OutputTokens, "system", usage.SystemTokens, "input_estimate", usage.InputEstimate)
+			"input", usage.InputTokens, "output", usage.OutputTokens, "system", usage.SystemTokens, "structured", usage.StructuredTokens, "input_estimate", usage.InputEstimate)
 		if usage.Estimated && usage.ContextPercent > 0 && resp.req.APIKeyID != MeasureKeyID {
 			r.noteContextUsage(c.lease.Account, c.lease.Model)
 		}

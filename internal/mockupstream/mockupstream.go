@@ -330,7 +330,8 @@ func (u *Upstream) search(w http.ResponseWriter, r *http.Request) {
 		"result": map[string]any{"isError": false, "content": []any{map[string]any{"type": "text", "text": string(results)}}}})
 }
 
-// reply 是模拟的回复正文：说明是哪个账号、哪个模型答的。
+// reply 是模拟的回复正文：说明是哪个账号、哪个模型答的。要求了结构化输出（请求里有网关加的指令）时回一句话加
+// ```json 围栏里的 {"from":账号,"model":模型}，测网关从回复里取出 JSON。
 func reply(k string, body map[string]any) string {
 	model := ""
 	if cs, ok := body["conversationState"].(map[string]any); ok {
@@ -339,6 +340,10 @@ func reply(k string, body map[string]any) string {
 				model, _ = um["modelId"].(string)
 			}
 		}
+	}
+	if raw, _ := json.Marshal(body); strings.Contains(string(raw), kiro.StructuredMarker) {
+		obj, _ := json.Marshal(map[string]string{"from": k, "model": model})
+		return "Here you go:\n```json\n" + string(obj) + "\n```"
 	}
 	return fmt.Sprintf("Hello from %s (%s).", k, model)
 }
