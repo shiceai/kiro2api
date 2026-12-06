@@ -5,7 +5,8 @@
 
 ## 接口
 
-对外提供 Anthropic Messages 和 OpenAI Chat Completions 两种接口，都走同一个号池（选号、换号、会话粘性、用量记录一样）：
+对外提供 Anthropic Messages、OpenAI Chat Completions 和 OpenAI Responses 三种接口，都走同一个号池（选号、换号、会话粘性、
+用量记录一样）：
 
 - **Anthropic Messages**：Claude Code、Anthropic SDK、Cherry Studio（提供商类型选 Anthropic）等客户端可以直接接入。
   - `POST /v1/messages`：流式和非流式。
@@ -13,13 +14,16 @@
 - **OpenAI Chat Completions**：OpenAI SDK 和兼容它的客户端（Base URL 填接口地址加 `/v1`），转换规则见
   [OpenAI Chat Completions](#openai-chat-completions)。
   - `POST /v1/chat/completions`：流式和非流式。
-- `GET /v1/models`、`GET /v1/models/{id}`：模型列表和单个模型，两种接口共用。带 `anthropic-version` 或 `x-api-key` 头
+- **OpenAI Responses**：Codex 和用 Responses 接口的客户端（Base URL 填接口地址加 `/v1`），转换规则见
+  [OpenAI Responses](#openai-responses)。
+  - `POST /v1/responses`：流式和非流式，只支持无状态的用法（每轮带上完整对话）。
+- `GET /v1/models`、`GET /v1/models/{id}`：模型列表和单个模型，各接口共用。带 `anthropic-version` 或 `x-api-key` 头
   （Anthropic SDK、Claude Code 都带）时返回 Anthropic 格式，否则返回 OpenAI 格式。
 - API Key 放在 `x-api-key` 或 `Authorization: Bearer` 里。请求体最大 32 MiB（和官方一样），超过时返回 413，用量里记一条"请求体太大"
   （模型取请求体前面读到的部分，取不到时为空）。
-- 错误按各自接口的格式返回：Anthropic 是 `{"type":"error","error":{...}}`，OpenAI 是 `{"error":{"message":...,"type":...}}`。
-  流式响应开始后上游再出错时，流里补一个错误事件（Anthropic 是 `error` 事件，OpenAI 是一个只有 `error` 的数据块），
-  客户端据此知道回复不完整。
+- 错误按各自接口的格式返回：Anthropic 是 `{"type":"error","error":{...}}`，OpenAI（Chat Completions、Responses）是
+  `{"error":{"message":...,"type":...}}`。流式响应开始后上游再出错时，流里补一个错误事件（Anthropic 是 `error` 事件，
+  Chat Completions 是一个只有 `error` 的数据块，Responses 是 `response.failed` 事件），客户端据此知道回复不完整。
 
 ## 模型
 
@@ -107,6 +111,30 @@
   `completion_tokens` 是输出（含思考）。口径同"用量和费用"；OpenAI 自动缓存前缀，网关按顶层的自动断点模拟。
 - **会话**：`prompt_cache_key` 当作会话标识（见"会话粘性"）。
 
+## OpenAI Responses
+
+请求先转成 Messages，再按上面的规则转给上游；回复转回 Responses 格式。网关不保存响应，只支持无状态的用法：
+
+- **不支持**：`previous_response_id`、`conversation`、`background`、`item_reference` 和文件 API（`file_id` 图片）返回 400，
+  客户端每轮带上完整对话（Codex 就是这样，`store: false`）；响应里的 `store` 总是 `false`。
+- **消息**：`instructions` 和开头连续的 `system`、`developer` 消息作为系统提示，对话中间的转成用 `<system-reminder>` 包住的
+  用户消息（同 Chat Completions）。
+- **内容**：文字；`input_image` 支持 data URL 和图片地址（图片地址换成一句说明文字）；`input_file` 换成一句说明文字。
+- **工具**：顶层的 `tools` 和 `input` 里的 `additional_tools` 条目（Codex 对它认识的 GPT 模型这样发）都认。`function` 照转；
+  `namespace` 里的函数展开成"命名空间__函数名"（默认命名空间 `functions` 里的就是顶层工具），`custom` 工具（如 Codex 的
+  `apply_patch`、代码模式的 `exec`）转成只有一个文本参数的函数，回给客户端时还原（`function_call` 带 `namespace`，或
+  `custom_tool_call`）。内置工具（`web_search`、`file_search` 等）和它们的调用记录去掉；`tool_choice` 不生效。
+- **思考**：`reasoning.effort` 同 Chat Completions 的 `reasoning_effort`，思考文字放在 `reasoning` 条目的 `summary` 里
+  （要了思考就返回，不看 `reasoning.summary`）。`include` 里有 `reasoning.encrypted_content` 时签名放进 `encrypted_content`，
+  下一轮带回后上游照常回放这段思考；没有签名的 `reasoning` 条目去掉。
+- **其它参数**：`max_output_tokens` 同 Messages 的 `max_tokens`；`temperature`、`top_p`、`text.format`（结构化输出）等忽略，
+  响应对象里照原样回显。
+- **响应**：输出到上限（含上下文用满）时状态为 `incomplete`，原因 `max_output_tokens`；拒答为 `incomplete`，原因
+  `content_filter`。流式按官方的事件顺序发（`response.created` 到 `response.completed`），补 ping 同 Chat Completions。
+- **用量**：`input_tokens` 是输入、缓存读取、缓存写入之和，`input_tokens_details.cached_tokens` 是缓存读取，`output_tokens`
+  是输出（含思考；上游不单报思考，`reasoning_tokens` 为 0）。缓存同 Chat Completions，按顶层的自动断点模拟。
+- **会话**：`prompt_cache_key` 当作会话标识（Codex 填会话 ID）。
+
 ## 联网搜索
 
 Claude Code 的 WebSearch 工具单独发搜索请求（工具只有 `web_search`）。这类请求不调用模型，网关直接调 Kiro 的搜索接口：
@@ -136,7 +164,7 @@ Claude Code 的 WebSearch 工具单独发搜索请求（工具只有 `web_search
 - **模拟提示缓存**（默认开，同一处）：Kiro 上游自己做缓存，但不报 Claude 模型的缓存读写数。网关按官方规则模拟：
   - 只认客户端的缓存断点（块上的 `cache_control`，或顶层 `cache_control` 自动放在最后一块），每个断点最多回看 20 个位置
     （连续的工具调用、连续的工具结果各算一个位置），前缀不够模型的最小长度时不缓存。客户端没写断点的请求不缓存，
-    OpenAI Chat Completions 的请求按顶层的自动断点算。
+    OpenAI 接口（Chat Completions、Responses）的请求按顶层的自动断点算。
   - 按 API Key 共享，按模型分开；默认 5 分钟过期、命中续期，断点写 `ttl: "1h"` 时 1 小时。
   - 换模型、改工具定义全部失效；改 system 只保留工具部分；改 `tool_choice`、思考参数、图片有无只让消息部分失效。
   - 上游开始返回后才写入，失败的请求不写。
@@ -228,7 +256,8 @@ Pro+ 及以上 10），可以在"设置 → 账号调度"里改，也可以按�
    不会影响主会话用的账号。
 2. `X-Session-Id` 请求头：通用写法。多人共用一个 Key，或前面还有一层网关时，按人或按会话设置这个头，
    首条消息相同的不同对话就不会被认成一个。
-3. `prompt_cache_key`：OpenAI Chat Completions 请求体里的缓存路由字段，同一个值的请求认作一个对话。
+3. `prompt_cache_key`：OpenAI 接口（Chat Completions、Responses）请求体里的缓存路由字段，同一个值的请求认作一个对话；
+   Codex 在这里填会话 ID。
 4. 发给上游的会话 ID（见"请求的转换"）：Claude Code 在 `metadata.user_id` 里带的会话，没有时按系统提示和第一条用户消息派生。
 
 用量详情的"会话"一行显示沿用绑定的账号、临时借号、换号并改绑还是新对话，以及按什么认的对话。绑定只在内存里，

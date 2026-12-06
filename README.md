@@ -16,15 +16,15 @@
   <img src="https://img.shields.io/github/go-mod/go-version/shiceai/kiro2api?style=flat-square&logo=go&logoColor=white" alt="Go version">
   <img src="https://img.shields.io/github/package-json/dependency-version/shiceai/kiro2api/vue?filename=web%2Fpackage.json&style=flat-square&logo=vuedotjs&logoColor=white&label=Vue" alt="Vue version">
   <a href="https://github.com/shiceai/kiro2api/pkgs/container/kiro2api"><img src="https://img.shields.io/badge/Docker-ghcr.io-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker image"></a>
-  <img src="https://img.shields.io/badge/API-Anthropic%20%7C%20OpenAI-D97757?style=flat-square" alt="API: Anthropic Messages, OpenAI Chat Completions">
+  <img src="https://img.shields.io/badge/API-Anthropic%20%7C%20OpenAI-D97757?style=flat-square" alt="API: Anthropic Messages, OpenAI Chat Completions, OpenAI Responses">
 </p>
 
 <p align="center"><a href="https://kiro2api.pages.dev"><strong>在线演示</strong></a>（口令 <code>demo</code>，数据是模拟的）</p>
 
 <p align="center">简体中文 | <a href="README_EN.md">English</a></p>
 
-管理多个 Kiro 账号（Kiro API Key），负责选号、冷却恢复、失败换号和额度避让，对外提供 Anthropic Messages 和
-OpenAI Chat Completions 接口，Claude Code、OpenAI SDK 等客户端可以直接接入；用量按官方口径记录和报给下游，自带管理端。
+管理多个 Kiro 账号（Kiro API Key），负责选号、冷却恢复、失败换号和额度避让，对外提供 Anthropic Messages、
+OpenAI Chat Completions 和 Responses 接口，Claude Code、Codex、OpenAI SDK 等客户端可以直接接入；用量按官方口径记录和报给下游，自带管理端。
 
 > **风险提示**：本项目经 Kiro 账号访问 AWS 的 Kiro / Amazon Q 接口，这种用法可能违反 Kiro 的服务条款，
 > 账号可能被限制或封禁。仅供学习和技术研究，风险自负。
@@ -33,8 +33,8 @@ OpenAI Chat Completions 接口，Claude Code、OpenAI SDK 等客户端可以直�
 
 - **Anthropic 接口**：`/v1/messages`（流式和非流式）、`count_tokens` 和模型列表，支持工具调用、图片和思考（签名原样往返）；
   Claude Code 发来的官方模型名自动对应到号池里的模型
-- **OpenAI 接口**：`/v1/chat/completions`（流式和非流式），支持工具调用、图片和思考（`reasoning_effort`，思考内容在
-  `reasoning_content`），模型列表按请求头自动返回 OpenAI 格式
+- **OpenAI 接口**：`/v1/chat/completions` 和 `/v1/responses`（流式和非流式），支持工具调用、图片和思考，模型列表按请求头
+  自动返回 OpenAI 格式；Responses 接口可接 Codex（无状态，命名空间工具、自定义工具、思考签名都能往返）
 - **按官方口径报用量**：输入 token 扣掉 Kiro 自带的系统提示（按模型自动测量）；按官方规则模拟提示缓存，报缓存读取和写入，
   下游按官方价计费时长会话的费用不会虚高；可选按 credit 对齐，让下游按固定倍率计费时输入为主的请求都等于 credit 成本
 - **号池调度**：轮询、智能打分或重置优先选号，按账号和模型冷却，失败自动换号，credit 快用完的账号避让，同一对话优先用同一账号
@@ -59,7 +59,7 @@ OpenAI Chat Completions 接口，Claude Code、OpenAI SDK 等客户端可以直�
 ```mermaid
 flowchart LR
     claude["Claude Code 等<br/>Anthropic 客户端"] -->|Anthropic Messages| auth
-    openai["OpenAI SDK 等<br/>OpenAI 客户端"] -->|Chat Completions| auth
+    openai["Codex、OpenAI SDK 等<br/>OpenAI 客户端"] -->|Chat Completions · Responses| auth
     subgraph gw["Kiro2API"]
         auth["API Key 鉴权与限额"] --> pool["号池调度<br/>冷却 · 换号 · 额度避让"]
         pool -.-> usage["用量与费用<br/>系统提示扣除 · 缓存模拟"]
@@ -114,6 +114,26 @@ claude
 - WebSearch 走 Kiro 的搜索接口，不扣 credit，用量按官方价另加每次 $0.01 的搜索费；其它服务端工具（如 WebFetch）暂不支持。
 - 用量里的缓存读写按官方规则模拟（Kiro 不报这两项），可在"设置 → 价格 → 用量口径"里关掉。
 
+## 在 Codex 中使用
+
+把管理端新建的 Key 放进环境变量 `KIRO2API_KEY`，再在 `~/.codex/config.toml` 里加一个服务商：
+
+```toml
+model = "claude-sonnet-5-5"
+model_provider = "kiro2api"
+
+[model_providers.kiro2api]
+name = "Kiro2API"
+base_url = "http://127.0.0.1:8250/v1"
+env_key = "KIRO2API_KEY"
+wire_api = "responses"
+```
+
+- Codex 不认识 Claude 模型名，启动时提示 "Model metadata ... not found"，不影响使用；这时 Codex 不提供 `apply_patch`，
+  改文件走命令行。号池里 Codex 认识的 GPT 模型（如 `gpt-5.6-terra`）按官方的工具集运行。
+- 思考强度跟 Codex 的 `model_reasoning_effort`（默认 medium），思考摘要照常显示，签名在多轮之间往返。
+- 同一会话的请求优先用同一账号（按 Codex 的会话 ID 认）；Codex 的内置网页搜索（`web_search`）上游没有对应，会被去掉。
+
 ## 用 OpenAI SDK 接入
 
 Base URL 填接口地址加 `/v1`，API Key 填管理端新建的 Key：
@@ -132,6 +152,8 @@ print(resp.choices[0].message.content)
 - 要思考时传 `reasoning_effort`（如 `high`），思考内容在 `reasoning_content` 字段；历史里的思考不回传上游。
 - `temperature`、`stop`、结构化输出（`response_format`）等参数上游不支持，会被忽略；转换规则见[接口说明](docs/api.md#openai-chat-completions)。
 - 同一对话带同一个 `prompt_cache_key` 时优先用同一账号；缓存读写按 OpenAI 的自动缓存模拟。
+- 也可以用 Responses 接口（`client.responses.create`）：只支持无状态的用法，每轮带上完整对话，不支持 `previous_response_id`；
+  见[接口说明](docs/api.md#openai-responses)。
 
 ## 升级
 

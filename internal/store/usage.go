@@ -53,6 +53,8 @@ const (
 	ProtocolAnthropic = "anthropic"
 	// ProtocolOpenAI 是 OpenAI Chat Completions（/v1/chat/completions）。
 	ProtocolOpenAI = "openai"
+	// ProtocolOpenAIResponses 是 OpenAI Responses（/v1/responses）。
+	ProtocolOpenAIResponses = "openai_responses"
 )
 
 // InsertUsage 在一个事务里写入若干条用量记录。CreatedAt 为 0 的记录用当前时间。

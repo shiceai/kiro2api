@@ -79,7 +79,8 @@ export function buildClients(base: string, key: string, model: string): GuideCli
         },
       ],
       notes: [
-        'Codex 不认识号池里的模型名，启动时提示 "Model metadata ... not found"，不影响使用。',
+        'Codex 不认识 Claude 模型名，启动时提示 "Model metadata ... not found"，不影响使用；这时没有 apply_patch，改文件走命令行。',
+        '思考强度跟 model_reasoning_effort（默认 medium），思考摘要照常显示。',
         'Codex 的内置网页搜索（web_search）上游没有对应，会被去掉。',
       ],
     },

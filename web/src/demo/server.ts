@@ -258,11 +258,15 @@ const demoModels: Record<string, DemoModel> = {
   haiku45: { id: 'claude-haiku-4.5', alias: 'claude-haiku-4-5-20251001', rate: 0.4, system: 4075 },
   gpt: { id: 'gpt-5.6-terra', alias: 'gpt-5.6-terra', rate: 2.2, system: 0 },
 }
-type ClientKind = 'claude_code' | 'cherry' | 'sdk' | 'openai' | 'curl'
+type ClientKind = 'claude_code' | 'codex' | 'cherry' | 'sdk' | 'openai' | 'curl'
 const clients: Record<ClientKind, { ip: string; ua: string; weight: number; models: [DemoModel, number][] }> = {
   claude_code: {
-    ip: '192.0.2.15', ua: 'claude-cli/2.1.334 (external, cli)', weight: 64,
+    ip: '192.0.2.15', ua: 'claude-cli/2.1.334 (external, cli)', weight: 56,
     models: [[demoModels.sonnet55, 55], [demoModels.opus55, 25], [demoModels.haiku55, 15], [demoModels.sonnet46, 5]],
+  },
+  codex: {
+    ip: '198.51.100.22', ua: 'codex_cli_rs/0.174.0 (Mac OS 15.5.0; arm64) iTerm.app/3.6.6', weight: 8,
+    models: [[demoModels.sonnet55, 60], [demoModels.opus55, 25], [demoModels.gpt, 15]],
   },
   cherry: {
     ip: '198.51.100.7', ua: 'CherryStudio/1.5.3', weight: 12,
@@ -290,15 +294,16 @@ const upstreamErrors = {
 const rawOf = (e: { reason: string; message: string }) => JSON.stringify(e.reason ? { message: e.message, reason: e.reason } : { message: e.message })
 
 // demoTokens 编造一次请求的输入构成：Claude Code 的长会话大多读上一轮的缓存、只写新增的部分，新会话能读到同一个 Key
-// 下共享的工具定义和系统提示，闲置超过 5 分钟后整段重写；OpenAI 接口自动缓存（多轮对话读上一轮的前缀）；
-// 其它客户端不写缓存断点，按官方不缓存。
+// 下共享的工具定义和系统提示，闲置超过 5 分钟后整段重写；OpenAI 接口（OpenAI SDK 的 Chat、Codex 的 Responses）
+// 自动缓存（多轮对话读上一轮的前缀，Codex 的会话长）；其它客户端不写缓存断点，按官方不缓存。
 function demoTokens(client: ClientKind, m: DemoModel): { prompt: number; cached: number; write: number; output: number } {
   const small = m === demoModels.haiku55 || m === demoModels.haiku45
   const output = small ? between(10, 300) : between(80, 2400)
-  if (client === 'openai' && isClaude(m) && !small) {
-    const prompt = between(1500, 24_000)
-    if (rand() < 0.4) return { prompt, cached: 0, write: prompt - 1, output }
-    const cached = prompt - between(200, 1200)
+  if ((client === 'openai' || client === 'codex') && isClaude(m) && !small) {
+    const codex = client === 'codex'
+    const prompt = codex ? between(12_000, 120_000) : between(1500, 24_000)
+    if (rand() < (codex ? 0.1 : 0.4)) return { prompt, cached: 0, write: prompt - 1, output }
+    const cached = prompt - between(200, codex ? 4000 : 1200)
     return { prompt, cached, write: prompt - cached - 1, output }
   }
   if (client !== 'claude_code' || !isClaude(m) || small) {
@@ -358,7 +363,7 @@ function fakeRecord(at: number): UsageRecord {
   const m = weighted(clients[client].models)
   // 团队共享的 Key 只允许 Claude 模型；临时测试的 Key 两天前到期
   const keyId = !isClaude(m) ? 1 : at < start - 2 * DAY ? weighted([[1, 5], [2, 3], [3, 2]]) : weighted([[1, 6], [2, 4]])
-  const stream = client === 'claude_code' || rand() < 0.5
+  const stream = client === 'claude_code' || client === 'codex' || rand() < 0.5
   // 能接请求的账号：当时已经导入、没停用的
   const ready = accounts.filter((a) => a.id <= 4 && a.created_at < at)
   const first = ready[between(0, ready.length - 1)]
@@ -421,21 +426,24 @@ function fakeRecord(at: number): UsageRecord {
   const last = attempts.at(-1)
   const price = ok ? priceOf(m.id) : null
   const cost = price ? withSearchFee(demoCost(price, tokens), search) : undefined
-  // 会话粘性的依据：Claude Code 带会话头（部分是子代理），SDK 部分带 X-Session-Id，其余按首条消息
+  // 会话粘性的依据：Claude Code 带会话头（部分是子代理），Codex 在 prompt_cache_key 里带会话 ID，SDK 部分带 X-Session-Id
+  // 或 prompt_cache_key，其余按首条消息
   const affinitySource = client === 'claude_code' ? (rand() < 0.2 ? 'claude_code_agent' as const : 'claude_code' as const)
+    : client === 'codex' ? 'prompt_cache_key' as const
     : client === 'sdk' && rand() < 0.4 ? 'header' as const : client === 'openai' && rand() < 0.5 ? 'prompt_cache_key' as const : 'first_message' as const
   const reasoning = client === 'claude_code' ? (m === demoModels.haiku55 ? '' : m === demoModels.opus55 ? 'high' : 'medium')
+    : client === 'codex' ? weighted([['medium', 3], ['high', 2]])
     : client === 'sdk' && m !== demoModels.haiku55 ? weighted([['', 2], ['adaptive', 2], ['budget:4096', 1]])
     : client === 'openai' && m !== demoModels.haiku55 ? weighted([['', 3], ['medium', 1], ['high', 1]]) : ''
   const limit = (a: DemoAccount | undefined) => (a ? a.max_concurrency || defaultLimit(a) : 0)
   const okAccount = ok && last ? accounts.find((a) => a.id === last.account_id) : undefined
-  // 结束原因：Claude Code 多数是调用工具；少数到了输出上限被截断，偶尔被内容过滤拒答（Kiro 的原始值是 CONTENT_FILTERED）
+  // 结束原因：Claude Code、Codex 多数是调用工具；少数到了输出上限被截断，偶尔被内容过滤拒答（Kiro 的原始值是 CONTENT_FILTERED）
   const stopReason = !ok ? undefined : search ? 'end_turn' : weighted<string>([
-    [client === 'claude_code' ? 'tool_use' : 'end_turn', 60], ['end_turn', 34], ['max_tokens', 4], ['refusal', 1], ['model_context_window_exceeded', 1],
+    [client === 'claude_code' || client === 'codex' ? 'tool_use' : 'end_turn', 60], ['end_turn', 34], ['max_tokens', 4], ['refusal', 1], ['model_context_window_exceeded', 1],
   ])
   return {
     id: nextUsageId++, request_id: hex(16), api_key_id: keyId, account_id: okAccount?.id ?? 0,
-    protocol: client === 'openai' ? 'openai' : 'anthropic', request_model: client === 'cherry' ? m.id : m.alias,
+    protocol: client === 'openai' ? 'openai' : client === 'codex' ? 'openai_responses' : 'anthropic', request_model: client === 'cherry' ? m.id : m.alias,
     resolved_model: m.id, upstream_model: '', reasoning,
     prompt_tokens: ok ? tokens.prompt : 0, output_tokens: ok ? tokens.output : 0,
     cached_tokens: ok && !search ? tokens.cached : null, cache_write_tokens: ok && !search ? tokens.write : null, thoughts_tokens: null,

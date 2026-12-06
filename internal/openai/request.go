@@ -130,8 +130,8 @@ func ParseRequest(raw []byte) (*Request, error) {
 	} else if in.MaxTokens != nil {
 		out.MaxTokens = *in.MaxTokens
 	}
-	if err := reasoning(out, in.ReasoningEffort); err != nil {
-		return nil, err
+	if !reasoning(out, in.ReasoningEffort) {
+		return nil, invalid("reasoning_effort: must be one of none, minimal, low, medium, high, xhigh, max")
 	}
 	if rf := in.ResponseFormat; rf != nil && rf.Type != "" && rf.Type != "text" {
 		c.drop("response_format " + rf.Type) // 上游没有结构化输出，和 Messages 入站一样忽略
@@ -201,17 +201,19 @@ func (c *converter) messages(msgs []chatMessage) error {
 	return nil
 }
 
-// append 追加一条消息；和上一条同一角色时合并进去（连续的 tool 消息、转成提醒的 system 消息等），
+func (c *converter) append(role string, blocks ...kiro.Block) { appendBlocks(c.out, role, blocks) }
+
+// appendBlocks 追加一条消息；和上一条同一角色时合并进去（连续的 tool 消息、转成提醒的 system 消息等），
 // 上游的历史要求一问一答。没有内容时不追加。
-func (c *converter) append(role string, blocks ...kiro.Block) {
+func appendBlocks(out *kiro.MessagesRequest, role string, blocks []kiro.Block) {
 	if len(blocks) == 0 {
 		return
 	}
-	if n := len(c.out.Messages); n > 0 && c.out.Messages[n-1].Role == role {
-		c.out.Messages[n-1].Content = append(c.out.Messages[n-1].Content, blocks...)
+	if n := len(out.Messages); n > 0 && out.Messages[n-1].Role == role {
+		out.Messages[n-1].Content = append(out.Messages[n-1].Content, blocks...)
 		return
 	}
-	c.out.Messages = append(c.out.Messages, kiro.Message{Role: role, Content: blocks})
+	out.Messages = append(out.Messages, kiro.Message{Role: role, Content: blocks})
 }
 
 // decodeParts 解析消息内容：字符串当成一个 text 项，null 或缺省为空。
@@ -279,8 +281,7 @@ func (c *converter) userContent(raw json.RawMessage, i int) ([]kiro.Block, error
 	return blocks, nil
 }
 
-// imageSource 转 image_url（对象 {url, detail}，或直接是网址字符串）：data URL → base64 来源；http(s) → url 来源
-// （上游只收内联图片，kiro 包的转换换成一句说明）。错误说明以字段路径的剩余部分开头。
+// imageSource 转 image_url（对象 {url, detail}，或直接是网址字符串），见 imageURL。错误说明以字段路径的剩余部分开头。
 func imageSource(raw json.RawMessage) (*kiro.Source, error) {
 	var url string
 	if err := json.Unmarshal(raw, &url); err != nil {
@@ -292,20 +293,29 @@ func imageSource(raw json.RawMessage) (*kiro.Source, error) {
 		}
 		url = obj.URL
 	}
+	src, err := imageURL(url)
+	if err != nil {
+		return nil, errors.New(".url: " + err.Error())
+	}
+	return src, nil
+}
+
+// imageURL 转图片网址：data URL → base64 来源；http(s) → url 来源（上游只收内联图片，kiro 包的转换换成一句说明）。
+func imageURL(url string) (*kiro.Source, error) {
 	switch {
 	case url == "":
-		return nil, errors.New(".url: field required")
+		return nil, errors.New("field required")
 	case strings.HasPrefix(url, "data:"):
 		meta, data, found := strings.Cut(strings.TrimPrefix(url, "data:"), ",")
 		mediaType, isBase64 := strings.CutSuffix(meta, ";base64")
 		if !found || !isBase64 || mediaType == "" || data == "" {
-			return nil, errors.New(".url: data URL must be base64 encoded with a media type")
+			return nil, errors.New("data URL must be base64 encoded with a media type")
 		}
 		return &kiro.Source{Type: "base64", MediaType: mediaType, Data: data}, nil
 	case strings.HasPrefix(url, "http://"), strings.HasPrefix(url, "https://"):
 		return &kiro.Source{Type: "url", URL: url}, nil
 	}
-	return nil, errors.New(".url: must be an http(s) URL or a data URL")
+	return nil, errors.New("must be an http(s) URL or a data URL")
 }
 
 // assistant 转助手消息：文字在前、工具调用在后。历史里的 reasoning_content 不带签名，去掉。
@@ -337,14 +347,18 @@ func (c *converter) assistant(m chatMessage, i int) ([]kiro.Block, error) {
 		if id == "" {
 			id = "call_" + randomString(24)
 		}
-		blocks = append(blocks, kiro.Block{Type: "tool_use", ID: id, Name: tc.Function.Name, Input: c.arguments(tc.Function.Arguments)})
+		input, ok := toolInput(tc.Function.Arguments)
+		if !ok {
+			c.drop("tool call arguments that are not a JSON object")
+		}
+		blocks = append(blocks, kiro.Block{Type: "tool_use", ID: id, Name: tc.Function.Name, Input: input})
 	}
 	return blocks, nil
 }
 
-// arguments 把工具调用的 arguments（JSON 字符串，个别客户端直接给对象）转成工具输入；不是 JSON 对象时用空对象，
-// 不让一条坏历史拖垮整个请求。
-func (c *converter) arguments(raw json.RawMessage) json.RawMessage {
+// toolInput 把工具调用的 arguments（JSON 字符串，个别客户端直接给对象）转成工具输入；不是 JSON 对象时用空对象并返回
+// false（调用方记下），不让一条坏历史拖垮整个请求。
+func toolInput(raw json.RawMessage) (json.RawMessage, bool) {
 	var s string
 	if json.Unmarshal(raw, &s) == nil {
 		raw = json.RawMessage(s)
@@ -352,12 +366,9 @@ func (c *converter) arguments(raw json.RawMessage) json.RawMessage {
 	raw = bytes.TrimSpace(raw)
 	var obj map[string]json.RawMessage
 	if len(raw) == 0 || json.Unmarshal(raw, &obj) != nil || obj == nil {
-		if len(raw) > 0 {
-			c.drop("tool call arguments that are not a JSON object")
-		}
-		return json.RawMessage("{}")
+		return json.RawMessage("{}"), len(raw) == 0
 	}
-	return raw
+	return raw, true
 }
 
 // tools 转 function 工具，其它类型（OpenAI 的内置工具等）上游没有对应，去掉。没有 parameters 时给一个空对象 schema。
@@ -405,9 +416,10 @@ func toolChoice(raw json.RawMessage) json.RawMessage {
 	return out
 }
 
-// reasoning 转 reasoning_effort：none 关掉思考（GPT 模型照传 none，见 kiro 包的思考强度），minimal 按 low，
-// 其余档位照传；要了思考时返回思考文字（OpenAI 客户端写了档位就是想看推理过程）。
-func reasoning(out *kiro.MessagesRequest, effort string) error {
+// reasoning 转思考强度（Chat 的 reasoning_effort、Responses 的 reasoning.effort）：none 关掉思考（GPT 模型照传 none，
+// 见 kiro 包的思考强度），minimal 按 low，其余档位照传；要了思考时返回思考文字（OpenAI 客户端写了档位就是想看推理过程）。
+// 认不出的档位返回 false，调用方按自己的字段名回 400。
+func reasoning(out *kiro.MessagesRequest, effort string) bool {
 	switch e := strings.ToLower(strings.TrimSpace(effort)); e {
 	case "":
 	case "none":
@@ -420,9 +432,9 @@ func reasoning(out *kiro.MessagesRequest, effort string) error {
 		out.Thinking = &kiro.Thinking{Type: "adaptive", Display: "summarized"}
 		out.OutputConfig = &kiro.OutputConfig{Effort: e}
 	default:
-		return invalid("reasoning_effort: must be one of none, minimal, low, medium, high, xhigh, max")
+		return false
 	}
-	return nil
+	return true
 }
 
 const alphanumeric = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"

@@ -9,12 +9,14 @@ import (
 // messagesResponse 是执行层返回的 Messages 响应（非流式）里用到的字段。
 type messagesResponse struct {
 	Content []struct {
-		Type     string          `json:"type"`
-		Text     string          `json:"text"`
-		Thinking string          `json:"thinking"`
-		ID       string          `json:"id"`
-		Name     string          `json:"name"`
-		Input    json.RawMessage `json:"input"`
+		Type      string          `json:"type"`
+		Text      string          `json:"text"`
+		Thinking  string          `json:"thinking"`
+		Signature string          `json:"signature"`
+		Data      string          `json:"data"`
+		ID        string          `json:"id"`
+		Name      string          `json:"name"`
+		Input     json.RawMessage `json:"input"`
 	} `json:"content"`
 	StopReason string        `json:"stop_reason"`
 	Usage      messagesUsage `json:"usage"`

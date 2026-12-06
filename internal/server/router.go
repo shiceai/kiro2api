@@ -19,8 +19,8 @@ func (s *Service) Router() http.Handler {
 		writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
 	})
 
-	// 入站接口：Anthropic Messages（Claude Code 等，见 anthropic.go）、OpenAI Chat Completions（见 openai.go），
-	// 模型列表两边共用（见 models.go）。API Key 鉴权。
+	// 入站接口：Anthropic Messages（Claude Code 等，见 anthropic.go）、OpenAI Chat Completions（见 openai.go）、
+	// OpenAI Responses（Codex 等，见 openai_responses.go），模型列表共用（见 models.go）。API Key 鉴权。
 	r.Group(func(r chi.Router) {
 		r.Use(s.apiKeyAuth)
 		r.Get("/v1/models", s.listModels)
@@ -28,6 +28,7 @@ func (s *Service) Router() http.Handler {
 		r.Post("/v1/messages", s.handleMessages)
 		r.Post("/v1/messages/count_tokens", s.handleMessagesCountTokens)
 		r.Post("/v1/chat/completions", s.handleChatCompletions)
+		r.Post("/v1/responses", s.handleResponses)
 	})
 
 	// 管理端：先按 IP 白名单（KIRO2API_ADMIN_ALLOW），再校验静态口令。

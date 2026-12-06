@@ -16,7 +16,7 @@
   <img src="https://img.shields.io/github/go-mod/go-version/shiceai/kiro2api?style=flat-square&logo=go&logoColor=white" alt="Go version">
   <img src="https://img.shields.io/github/package-json/dependency-version/shiceai/kiro2api/vue?filename=web%2Fpackage.json&style=flat-square&logo=vuedotjs&logoColor=white&label=Vue" alt="Vue version">
   <a href="https://github.com/shiceai/kiro2api/pkgs/container/kiro2api"><img src="https://img.shields.io/badge/Docker-ghcr.io-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker image"></a>
-  <img src="https://img.shields.io/badge/API-Anthropic%20%7C%20OpenAI-D97757?style=flat-square" alt="API: Anthropic Messages, OpenAI Chat Completions">
+  <img src="https://img.shields.io/badge/API-Anthropic%20%7C%20OpenAI-D97757?style=flat-square" alt="API: Anthropic Messages, OpenAI Chat Completions, OpenAI Responses">
 </p>
 
 <p align="center"><a href="https://kiro2api.pages.dev"><strong>Live demo</strong></a> (password <code>demo</code>, simulated data)</p>
@@ -24,7 +24,7 @@
 <p align="center"><a href="README.md">简体中文</a> | English</p>
 
 Manages multiple Kiro accounts (Kiro API keys) with account selection, cooldown recovery, failover and quota avoidance,
-and exposes the Anthropic Messages and OpenAI Chat Completions APIs so Claude Code, the OpenAI SDK and similar clients connect directly. Usage is recorded and reported
+and exposes the Anthropic Messages, OpenAI Chat Completions and Responses APIs so Claude Code, Codex, the OpenAI SDK and similar clients connect directly. Usage is recorded and reported
 to downstream clients the way the official API would report it, and it ships with an admin console.
 
 > **Risk notice**: this project reaches AWS's Kiro / Amazon Q APIs through Kiro accounts. This may violate Kiro's terms
@@ -34,8 +34,9 @@ to downstream clients the way the official API would report it, and it ships wit
 
 - **Anthropic API**: `/v1/messages` (streaming and non-streaming), `count_tokens` and the model list, with tool use, images and
   thinking (signatures round-trip unchanged); official model names sent by Claude Code map to the pool's models automatically
-- **OpenAI API**: `/v1/chat/completions` (streaming and non-streaming) with tool use, images and thinking (`reasoning_effort`,
-  thinking text in `reasoning_content`); the model list switches to the OpenAI format based on request headers
+- **OpenAI API**: `/v1/chat/completions` and `/v1/responses` (streaming and non-streaming) with tool use, images and thinking;
+  the model list switches to the OpenAI format based on request headers. The Responses API works with Codex (stateless;
+  namespaced tools, custom tools and thinking signatures round-trip)
 - **Usage the official way**: input tokens exclude Kiro's own system prompt (measured per model automatically); prompt caching is
   simulated by the official rules and reported as cache reads and writes, so long sessions are not overbilled downstream at official
   prices; optional alignment to credits makes input-heavy requests billed at a fixed downstream rate equal their credit cost
@@ -67,7 +68,7 @@ to downstream clients the way the official API would report it, and it ships wit
 ```mermaid
 flowchart LR
     claude["Claude Code and other<br/>Anthropic clients"] -->|Anthropic Messages| auth
-    openai["OpenAI SDK and other<br/>OpenAI clients"] -->|Chat Completions| auth
+    openai["Codex, OpenAI SDK and other<br/>OpenAI clients"] -->|Chat Completions · Responses| auth
     subgraph gw["Kiro2API"]
         auth["API key auth and limits"] --> pool["Scheduling<br/>cooldown · failover · quota avoidance"]
         pool -.-> usage["Usage and cost<br/>system prompt deduction · cache simulation"]
@@ -126,6 +127,29 @@ claude
 - Cache reads and writes in usage are simulated by the official rules (Kiro does not report them); turn this off under
   Settings → Prices → Usage metering.
 
+## Using with Codex
+
+Put a key created in the admin console in the `KIRO2API_KEY` environment variable, then add a provider to `~/.codex/config.toml`:
+
+```toml
+model = "claude-sonnet-5-5"
+model_provider = "kiro2api"
+
+[model_providers.kiro2api]
+name = "Kiro2API"
+base_url = "http://127.0.0.1:8250/v1"
+env_key = "KIRO2API_KEY"
+wire_api = "responses"
+```
+
+- Codex does not know Claude model names and warns "Model metadata ... not found" at startup; it still works, but Codex then
+  offers no `apply_patch` and edits files through shell commands. GPT models in the pool that Codex knows (such as
+  `gpt-5.6-terra`) run with the official toolset.
+- Thinking effort follows Codex's `model_reasoning_effort` (medium by default); thinking summaries show as usual and
+  signatures round-trip between turns.
+- Requests in the same session prefer the same account (keyed by Codex's session ID); Codex's built-in web search
+  (`web_search`) has no upstream counterpart and is dropped.
+
 ## Using with the OpenAI SDK
 
 Set the base URL to the gateway address plus `/v1` and the API key to a key created in the admin console:
@@ -147,6 +171,8 @@ print(resp.choices[0].message.content)
   ignored; see the [API notes](docs/api.md#openai-chat-completions) (Chinese) for the conversion rules.
 - Requests with the same `prompt_cache_key` prefer the same account; cache reads and writes are simulated the way OpenAI
   caches automatically.
+- The Responses API (`client.responses.create`) also works, statelessly only: send the whole conversation every turn;
+  `previous_response_id` is not supported. See the [API notes](docs/api.md#openai-responses).
 
 ## Upgrading
 
