@@ -2,6 +2,25 @@
 
 格式：每个版本一节（`## vX.Y.Z - YYYY-MM-DD`），按"功能""改动""修复""升级说明"分小节，写给使用者看。
 
+## v1.6.0 - 2026-12-05
+
+新增 OpenAI 和 Gemini 接口，Codex、OpenAI SDK、Gemini SDK 可以直接接入。
+
+### 功能
+
+- **支持 OpenAI Chat Completions 接口。** `/v1/chat/completions` 支持流式、工具调用、图片和思考（`reasoning_effort`），OpenAI SDK 和兼容它的客户端把 Base URL 设为接口地址加 `/v1` 即可。
+- **支持 OpenAI Responses 接口，可以接入 Codex。** `/v1/responses` 支持流式、工具调用和思考，思考签名在多轮之间往返；只支持无状态的用法，每轮带上完整对话。
+- **支持 Gemini 接口。** `generateContent`、`streamGenerateContent`、`countTokens` 和模型列表，支持函数调用、图片和思考，Google Gen AI SDK 把 Base URL 设为接口地址即可。
+- **可以内联远程图片。** 设置 → 请求处理 → 远程图片打开后，网关下载请求里的图片地址再交给模型（默认关，只连公网地址）。
+
+### 改动
+
+- **"思考过程"设置移到设置 → 请求处理。** 和"远程图片"放在同一个标签里。
+
+### 升级说明
+
+- **只带 `Authorization: Bearer` 查 `/v1/models` 的，返回 OpenAI 格式。** 带 `anthropic-version` 或 `x-api-key` 头时仍是 Anthropic 格式，Claude Code 和 Anthropic SDK 不受影响。
+
 ## v1.5.0 - 2026-12-05
 
 用量里能看到回复为什么结束，模型写大文件时流式请求不再被提前断开。
