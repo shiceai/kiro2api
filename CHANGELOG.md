@@ -2,6 +2,19 @@
 
 格式：每个版本一节（`## vX.Y.Z - YYYY-MM-DD`），按"功能""改动""修复""升级说明"分小节，写给使用者看。
 
+## v1.7.0 - 2026-12-06
+
+支持结构化输出，SDK 的 parse 方法可以直接拿到 JSON。
+
+### 功能
+
+- **支持结构化输出。** Messages 的 `output_config.format`、Chat Completions 的 `response_format`、Responses 的 `text.format`、Gemini 的 `responseSchema` 和 `responseJsonSchema` 都会生效，客户端收到的回复只有符合 schema 的 JSON；靠提示词实现，模型没照做时原样返回。
+- **用量详情显示结构化输出的结果。** 标出直接合规、已提取、没取到或未检查，以及从输入里扣掉的指令 token。
+
+### 升级说明
+
+- **原来带结构化输出字段的请求，升级后回复是 JSON。** 这些字段以前会被忽略；格式类型写错的（如 Messages 的 `type` 不是 `json_schema`）现在返回 400。
+
 ## v1.6.0 - 2026-12-05
 
 新增 OpenAI 和 Gemini 接口，Codex、OpenAI SDK、Gemini SDK 可以直接接入。
