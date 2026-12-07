@@ -628,6 +628,10 @@ func (r *Relay) Generate(ctx context.Context, req Request) (*Response, error) {
 
 		now := time.Now()
 		d := decide(ue, p, now)
+		if search && (ue.Kind == kiro.KindServerError || ue.Kind == kiro.KindModelCapacity) {
+			// 搜索接口出错和模型无关：只换号重试，不冷却账号的这个模型，免得连累同一模型的普通请求。
+			d.cooldown = 0
+		}
 		cooldown, until := r.applyDecision(ctx, lease.Account, lease.Model, ue, d, p)
 		if ue.Kind == kiro.KindServerError || ue.Kind == kiro.KindRateLimit {
 			r.pool.NoteFailure(lease.Account.ID) // 账号近期的失败率，智能选号用

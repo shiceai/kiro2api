@@ -5,12 +5,14 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
+	"unicode/utf16"
 	"unicode/utf8"
 )
 
@@ -18,7 +20,8 @@ import (
 // "Perform a web search for the query: …"），官方由服务端执行搜索、模型再整理。Kiro 数据面有搜索接口（/mcp，JSON-RPC
 // tools/call web_search），这类请求不经过模型：直接搜，结果按 Messages 的服务端工具格式回给客户端：server_tool_use、
 // web_search_tool_result 和一段列出结果的正文（网关不替模型写评论）。搜索本身不扣 credit（2026-12-04 实测）。
-// 带别的工具的请求里的 web_search 照旧去掉（见 convertTools）。
+// 只认带这个前缀的请求：聊天客户端打开联网时也只带 web_search，但发的是普通对话，要模型回答，按普通请求交给模型
+// （2026-12-07 线上把这种对话的整条消息当成搜索词，超长被上游拒绝）。普通请求里的 web_search 照旧去掉（见 convertTools）。
 
 // webSearchPrefix 是 Claude Code 搜索请求里用户消息的前缀，后面是搜索词。
 const webSearchPrefix = "Perform a web search for the query: "
@@ -27,11 +30,14 @@ const (
 	mcpResponseLimit = 4 << 20
 	// snippetMax 是正文里每条结果摘要的最大字数。
 	snippetMax = 500
+	// searchQueryMax 是发给上游的搜索词的最大长度（2026-12-07 实测：200 个字符可以，201 个回 -32602
+	// "Invalid tool parameters provided"；汉字也按一个字符算）。按 UTF-16 码元数，比按字符数保守。
+	searchQueryMax = 200
 )
 
 // WebSearch 是一次单独的联网搜索请求（见 Request.WebSearch）。
 type WebSearch struct {
-	// Query 是搜索词：最后一条用户消息的文字，去掉 Claude Code 的前缀。
+	// Query 是搜索词：最后一条用户消息里 Claude Code 前缀后面的文字。
 	Query string
 	// Allowed、Blocked 是工具的 allowed_domains、blocked_domains：拼进发给上游的搜索词（site:），结果再按它们过滤一遍。
 	Allowed, Blocked []string
@@ -42,7 +48,8 @@ func isWebSearchTool(t Tool) bool {
 	return strings.HasPrefix(t.Type, "web_search_")
 }
 
-// detectWebSearch 识别单独的联网搜索请求：工具都是联网搜索、tool_choice 没禁止它、最后一条用户消息有文字。不是时返回 nil。
+// detectWebSearch 识别单独的联网搜索请求：工具都是联网搜索、tool_choice 没禁止它、最后一条用户消息的文字以 Claude Code
+// 的前缀开头且后面有搜索词。不是时返回 nil。
 func detectWebSearch(req *MessagesRequest) *WebSearch {
 	var tool *Tool
 	for i := range req.Tools {
@@ -56,8 +63,8 @@ func detectWebSearch(req *MessagesRequest) *WebSearch {
 	if tool == nil || !allowsTool(req.ToolChoice, tool.Name) {
 		return nil
 	}
-	query := strings.TrimSpace(strings.TrimPrefix(lastUserText(req.Messages), webSearchPrefix))
-	if query == "" {
+	query, ok := strings.CutPrefix(strings.TrimSpace(lastUserText(req.Messages)), webSearchPrefix)
+	if query = strings.TrimSpace(query); !ok || query == "" {
 		return nil
 	}
 	return &WebSearch{Query: query, Allowed: cleanDomains(tool.AllowedDomains), Blocked: cleanDomains(tool.BlockedDomains)}
@@ -114,20 +121,42 @@ func cleanDomains(in []string) []string {
 	return out
 }
 
-// upstreamQuery 是发给上游的搜索词：允许的网站拼成 site:（多个用 OR），屏蔽的拼成 -site:。
+// upstreamQuery 是发给上游的搜索词：允许的网站拼成 site:（多个用 OR），屏蔽的拼成 -site:。超过 searchQueryMax 时
+// 截短搜索词、保留网站条件；网站条件本身就超长时整体截短。
 func (ws *WebSearch) upstreamQuery() string {
-	q := ws.Query
+	var filters string
 	var sites []string
 	for _, d := range ws.Allowed {
 		sites = append(sites, "site:"+d)
 	}
 	if len(sites) > 0 {
-		q += " " + strings.Join(sites, " OR ")
+		filters += " " + strings.Join(sites, " OR ")
 	}
 	for _, d := range ws.Blocked {
-		q += " -site:" + d
+		filters += " -site:" + d
 	}
-	return q
+	q := strings.TrimSpace(truncateUTF16(ws.Query, searchQueryMax-utf16Len(filters)))
+	return strings.TrimSpace(truncateUTF16(q+filters, searchQueryMax))
+}
+
+// utf16Len 返回 s 的 UTF-16 码元数。
+func utf16Len(s string) int {
+	n := 0
+	for _, r := range s {
+		n += utf16.RuneLen(r)
+	}
+	return n
+}
+
+// truncateUTF16 把 s 截到最多 n 个 UTF-16 码元（不拆开字符）；n <= 0 时返回空串。
+func truncateUTF16(s string, n int) string {
+	used := 0
+	for i, r := range s {
+		if used += utf16.RuneLen(r); used > n {
+			return s[:i]
+		}
+	}
+	return s
 }
 
 // keeps 报告结果的网址符不符合允许、屏蔽的网站：网站写的是域名时含子域名，带路径时还要路径前缀相同。
@@ -226,20 +255,34 @@ type mcpResponse struct {
 	} `json:"result"`
 }
 
-// mcpNoResults 是搜不到结果时上游的 JSON-RPC 错误（未实抓核对），当成没有结果。
-const mcpNoResults = -32602
+// mcpInvalidParams 是 JSON-RPC 的参数错误。搜不到结果时上游也回它（消息里有 "no results"，未实抓核对），当成没有结果；
+// 其它是搜索词不合格（如超长，2026-12-07 实测），换号也一样，按请求错误返回。
+const mcpInvalidParams = -32602
 
-// parseSearchResults 解析 /mcp 的响应，返回搜索结果；上游报错或格式不对时返回错误说明。
+// searchError 是搜索接口报的错，status 是交给执行层分类的状态码。
+type searchError struct {
+	status int
+	msg    string
+}
+
+func (e *searchError) Error() string { return e.msg }
+
+// parseSearchResults 解析 /mcp 的响应，返回搜索结果；上游报错或格式不对时返回错误说明，参数错误是 status 为 400 的
+// *searchError。
 func parseSearchResults(raw []byte) ([]searchResult, error) {
 	var resp mcpResponse
 	if err := json.Unmarshal(raw, &resp); err != nil {
 		return nil, fmt.Errorf("invalid web search response: %w", err)
 	}
 	if e := resp.Error; e != nil {
-		if e.Code == mcpNoResults && strings.Contains(strings.ToLower(e.Message), "no results") {
-			return nil, nil
+		msg := fmt.Sprintf("web search error %d: %s", e.Code, e.Message)
+		if e.Code == mcpInvalidParams {
+			if strings.Contains(strings.ToLower(e.Message), "no results") {
+				return nil, nil
+			}
+			return nil, &searchError{status: http.StatusBadRequest, msg: msg}
 		}
-		return nil, fmt.Errorf("web search error %d: %s", e.Code, e.Message)
+		return nil, errors.New(msg)
 	}
 	if resp.Result == nil {
 		return nil, fmt.Errorf("invalid web search response: no result")
@@ -276,8 +319,8 @@ func (c *Client) setMCPHeaders(h http.Header, cred Credential) {
 
 // WebSearch 调上游的联网搜索，按 stream 把结果转成流式或非流式的 Messages 响应（见 renderWebSearch）。req 是 BuildRequest
 // 转好的请求，req.WebSearch 非空；proxy 是账号绑定的代理（空为直连）。返回发出的请求体（失败时保存正文用）。
-// 和 Generate 一样：上游非 2xx 时 Body 是原始错误，交给调用方分类；上游返回了搜索错误时按 502 返回；连不上时返回 error，
-// 请求没完整发出去时包成 NotSentError。
+// 和 Generate 一样：上游非 2xx 时 Body 是原始错误，交给调用方分类；上游返回了搜索错误时按 502 返回（参数错误按 400）；
+// 连不上时返回 error，请求没完整发出去时包成 NotSentError。
 func (c *Client) WebSearch(ctx context.Context, proxy string, cred Credential, req *Request, stream bool) (*Response, []byte, error) {
 	ws := req.WebSearch
 	if ws == nil {
@@ -309,6 +352,10 @@ func (c *Client) WebSearch(ctx context.Context, proxy string, cred Credential, r
 	if err != nil {
 		msg, _ := json.Marshal(map[string]string{"message": err.Error()})
 		out.Status = http.StatusBadGateway
+		var se *searchError
+		if errors.As(err, &se) {
+			out.Status = se.status
+		}
 		out.Body = io.NopCloser(bytes.NewReader(msg))
 		return out, payload, nil
 	}

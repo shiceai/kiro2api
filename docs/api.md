@@ -60,7 +60,7 @@
 - **消息**：连续同角色的消息合并；末尾连续的用户消息（如工具结果后面跟一条提醒）合并成当前消息；末尾是助手消息
   （预填、续写）时去掉它，从最后一条用户消息重新生成，Kiro 不支持续写。
 - **工具**：
-  - 服务端工具（如 `web_search`、`web_fetch`、`code_execution`）去掉，其它工具照常；只声明了联网搜索的请求见"联网搜索"。
+  - 服务端工具（如 `web_search`、`web_fetch`、`code_execution`）去掉，其它工具照常；Claude Code 的搜索请求见"联网搜索"。
   - 超过 63 字节的工具名缩短，回给客户端时还原；名字不分大小写去重；空描述用名字代替，描述最长 10000 字。
   - 参数 schema 规范成上游接受的写法：顶层是 object，去掉组合关键字和 Draft 2020-12 才有的写法。
   - 工具调用 id 不合上游要求的换成合法 id，调用和结果仍对得上。
@@ -76,7 +76,7 @@
   只收 JPEG、PNG、GIF、WebP。下载失败时整个请求返回 400（错误里不带地址），用量里记为"图片链接处理失败"。客户端每轮带上
   完整对话时，历史里的图片地址每次请求都重新下载，也计入张数和大小。
 - **结构化输出**：`output_config.format`（旧写法顶层 `output_format` 也认）由网关用提示词实现，见"结构化输出"。
-- **不支持**：文档（PDF 等，换成一句说明文字）、文件 API（`file_id`）、批处理 API、和其它工具一起声明的联网搜索。
+- **不支持**：文档（PDF 等，换成一句说明文字）、文件 API（`file_id`）、批处理 API、Claude Code 以外的联网搜索。
 - **思考**：`thinking`（`adaptive`、`enabled`）或 `output_config.effort` 换成上游的思考强度：
   - 给了 `effort` 直接用；只给了 `budget_tokens` 时，≤4000 为 low、≤16000 为 medium、≤64000 为 high，更多为 xhigh。
   - 4.5、4.6 代模型不支持 xhigh，降为 high；`thinking.type` 为 `disabled` 时不带思考强度。
@@ -203,19 +203,21 @@ Kiro 上游没有结构化输出（收下 `output_config.format` 但不生效）
 
 ## 联网搜索
 
-Claude Code 的 WebSearch 工具单独发搜索请求（工具只有 `web_search`）。这类请求不调用模型，网关直接调 Kiro 的搜索接口：
+Claude Code 的 WebSearch 工具单独发搜索请求（工具只有 `web_search`，消息是固定格式）。这类请求不调用模型，网关直接调 Kiro 的搜索接口：
 
 - **识别**：`tools` 里只有联网搜索工具（`web_search_20250305`、`web_search_20260209` 等），`tool_choice` 没禁止它，最后一条
-  用户消息有文字。搜索词是这条消息，去掉 Claude Code 的前缀 `Perform a web search for the query: `。和其它工具一起声明时
-  照常调用模型，联网搜索工具去掉。
+  用户消息以 Claude Code 的前缀 `Perform a web search for the query: ` 开头，搜索词是前缀后面的文字。其它请求（和其它工具
+  一起声明，或聊天客户端打开联网时发的普通对话）照常调用模型，联网搜索工具去掉，模型不联网回答。
+- **搜索词长度**：上游最多 200 个字符，超出的截短（保留网站限制）；`server_tool_use` 里仍是完整的搜索词。
 - **回复**：`server_tool_use`（搜索词）、`web_search_tool_result`（标题、网址、发布时间，摘要放在 `encrypted_content`）和一段
   列出结果的正文（标题、网址、发布时间、摘要），结束原因 `end_turn`。只搜一次，不管 `max_uses`；正文没有引用（`citations`）。
 - **网站限制**：`allowed_domains`、`blocked_domains` 拼成 `site:`、`-site:` 加进搜索词，结果再按它们过滤一遍（含子域名）；
   `user_location` 不支持。
-- **选号和失败处理**和生成请求一样（会话粘性、换号、冷却、停用），搜索本身不扣 credit。
+- **选号和失败处理**和生成请求一样（会话粘性、换号、停用），搜索本身不扣 credit。搜索接口出错时只换号重试，不冷却账号的
+  模型；上游说参数不合格时返回 400，不换号。
 - **用量**：输入是本地估算的请求，输出按正文估算，`usage.server_tool_use.web_search_requests` 为 1；不模拟提示缓存，
   不按 credit 对齐。费用按官方价另加搜索费，每次 $0.01（每千次 $10），是附加费用；用量页的费用前有地球图标，悬停时单列一行。
-- 适合 Claude Code 这类把搜索交给单独请求的客户端。其它客户端只声明联网搜索工具时，拿到的是结果列表，不是模型写的回答。
+- 适合 Claude Code 这类把搜索交给单独请求的客户端。其它客户端的联网搜索不生效。
 
 ## 用量和费用
 

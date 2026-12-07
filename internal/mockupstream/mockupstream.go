@@ -1,7 +1,7 @@
 // Package mockupstream 提供一个模拟的 Kiro 上游，用于本机开发和测试：生成接口（event-stream）、额度
 // （getUsageLimits）、模型目录（ListAvailableModels）和官方版本元数据。它不代表真实上游的全部行为，只保证核心链路
 // 能端到端跑通；测试可以按账号（API Key）编排一串响应（见 Upstream.Script），模拟各种上游错误。联网搜索（/mcp）回两条
-// 固定的结果，搜索词含 "noresults" 时回"没有结果"的 JSON-RPC 错误。
+// 固定的结果，搜索词含 "noresults" 时回"没有结果"的 JSON-RPC 错误，超过 200 个字符时回参数错误。
 //
 // 客户端的数据面和控制面基址都指向它（kiro.Options 的 RuntimeBase、ManagementBase），版本元数据地址指向 /metadata。
 package mockupstream
@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf16"
 
 	"github.com/shiceai/kiro2api/internal/kiro"
 )
@@ -310,6 +311,10 @@ func (u *Upstream) search(w http.ResponseWriter, r *http.Request) {
 		return
 	case status != http.StatusOK:
 		writeError(w, status)
+		return
+	case len(utf16.Encode([]rune(query))) > 200: // 上游搜索词最多 200 个字符（2026-12-07 实测）
+		writeJSON(w, http.StatusOK, map[string]any{"jsonrpc": "2.0", "id": body.ID,
+			"error": map[string]any{"code": -32602, "message": "Invalid tool parameters provided"}})
 		return
 	case strings.Contains(query, "noresults"):
 		writeJSON(w, http.StatusOK, map[string]any{"jsonrpc": "2.0", "id": body.ID,

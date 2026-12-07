@@ -97,6 +97,49 @@ func TestWebSearchEndToEnd(t *testing.T) {
 	}
 }
 
+// 2026-12-07 线上的问题：聊天客户端打开联网时只带 web_search、发的是普通对话，要交给模型回答，不能把整条消息当搜索词；
+// Claude Code 的搜索词超过上游上限时截短；搜索接口出错只换号，不冷却账号的模型（同一模型的普通请求照常可用）。
+func TestWebSearchChatAndLimits(t *testing.T) {
+	mock := mockupstream.New()
+	svc, _ := newTestServiceWith(t, mock)
+	srv := httptest.NewServer(svc.Router())
+	defer srv.Close()
+	id := importTestAccount(t, srv, "ksk_ws")
+	auth := map[string]string{"x-api-key": createTestKey(t, srv, `{"name":"search"}`)}
+	tool := `"tools":[{"type":"web_search_20250305","name":"web_search"}]`
+	long := strings.Repeat("社交系统的建模与优化 ", 60)
+
+	chat := `{"model":"claude-sonnet-4-5","max_tokens":100,` + tool + `,"messages":[{"role":"user","content":"hi"},` +
+		`{"role":"assistant","content":"hello"},{"role":"user","content":"` + long + `"}]}`
+	if resp := doReq(t, srv, http.MethodPost, "/v1/messages", auth, chat); resp.StatusCode != http.StatusOK || !strings.Contains(readBody(resp), "Hello from") {
+		t.Fatalf("chat with web search should go to the model: %d", resp.StatusCode)
+	}
+	if got := mock.Searches("ksk_ws"); len(got) != 0 {
+		t.Fatalf("chat should not search: %v", got)
+	}
+
+	search := `{"model":"claude-sonnet-4-5","max_tokens":100,` + tool + `,"messages":[{"role":"user","content":"Perform a web search for the query: ` + long + `"}]}`
+	resp := doReq(t, srv, http.MethodPost, "/v1/messages", auth, search)
+	raw := readBody(resp)
+	got := mock.Searches("ksk_ws")
+	if resp.StatusCode != http.StatusOK || len(got) != 1 || len([]rune(got[0])) > 200 || !strings.HasPrefix(long, got[0]) ||
+		gjson.Get(raw, "content.0.input.query").String() != strings.TrimSpace(long) {
+		t.Fatalf("long query: %d %s, sent %q", resp.StatusCode, raw, got)
+	}
+
+	mock.Script("ksk_ws", http.StatusInternalServerError)
+	if resp := doReq(t, srv, http.MethodPost, "/v1/messages", auth, search); resp.StatusCode == http.StatusOK {
+		t.Fatalf("search error should fail at once, not wait for a cooldown: %s", readBody(resp))
+	}
+	accounts := gjson.Parse(readBody(doReq(t, srv, http.MethodGet, "/api/admin/accounts", nil, "")))
+	if cds := accounts.Get(fmt.Sprintf("accounts.#(id==%d).cooldowns", id)); len(cds.Array()) != 0 {
+		t.Fatalf("search error should not cool down the model: %s", cds)
+	}
+	if resp := doReq(t, srv, http.MethodPost, "/v1/messages", auth, chat); resp.StatusCode != http.StatusOK {
+		t.Fatalf("model should stay available after a search error: %d %s", resp.StatusCode, readBody(resp))
+	}
+}
+
 // 搜索失败按现有规则处理：Key 失效的账号停用、换号重试；都失效时没号可用。
 func TestWebSearchSwitchesAccount(t *testing.T) {
 	mock := mockupstream.New()

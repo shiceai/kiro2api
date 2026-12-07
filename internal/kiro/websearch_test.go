@@ -3,6 +3,8 @@ package kiro
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -22,7 +24,8 @@ func searchRequest(t *testing.T, body string) *MessagesRequest {
 	return req
 }
 
-// 只有联网搜索工具、tool_choice 允许、最后一条用户消息有文字时才是单独的搜索请求；搜索词去掉 Claude Code 的前缀。
+// 只有联网搜索工具、tool_choice 允许、最后一条用户消息以 Claude Code 的前缀开头时才是单独的搜索请求；搜索词是前缀后面的
+// 文字。聊天客户端打开联网时发的普通对话（没有前缀）不是。
 func TestDetectWebSearch(t *testing.T) {
 	const tool = `{"type":"web_search_20250305","name":"web_search","max_uses":8,"allowed_domains":["https://Go.dev/","",
 		"example.com/blog"],"blocked_domains":[" spam.com "]}`
@@ -30,9 +33,11 @@ func TestDetectWebSearch(t *testing.T) {
 		name, body, want string
 	}{
 		{"claude code", `{"model":"m","tools":[` + tool + `],"messages":[{"role":"user","content":"Perform a web search for the query: go 1.27 release"}]}`, "go 1.27 release"},
-		{"plain text", `{"model":"m","tools":[{"type":"web_search_20260209","name":"web_search"}],"messages":[{"role":"user","content":[{"type":"text","text":"weather"},{"type":"text","text":"paris"}]}]}`, "weather\nparis"},
-		{"last user", `{"model":"m","tools":[` + tool + `],"messages":[{"role":"user","content":"old"},{"role":"assistant","content":"ok"},{"role":"user","content":"new"}]}`, "new"},
-		{"tool choice tool", `{"model":"m","tools":[` + tool + `],"tool_choice":{"type":"tool","name":"web_search"},"messages":[{"role":"user","content":"q"}]}`, "q"},
+		{"text blocks", `{"model":"m","tools":[{"type":"web_search_20260209","name":"web_search"}],"messages":[{"role":"user","content":[{"type":"text","text":"Perform a web search for the query: weather"},{"type":"text","text":"paris"}]}]}`, "weather\nparis"},
+		{"chat without prefix", `{"model":"m","tools":[` + tool + `],"messages":[{"role":"user","content":"weather in paris"}]}`, ""},
+		{"chat history", `{"model":"m","tools":[` + tool + `],"messages":[{"role":"user","content":"Perform a web search for the query: old"},{"role":"assistant","content":"ok"},{"role":"user","content":"now summarize"}]}`, ""},
+		{"last user", `{"model":"m","tools":[` + tool + `],"messages":[{"role":"user","content":"old"},{"role":"assistant","content":"ok"},{"role":"user","content":"Perform a web search for the query: new"}]}`, "new"},
+		{"tool choice tool", `{"model":"m","tools":[` + tool + `],"tool_choice":{"type":"tool","name":"web_search"},"messages":[{"role":"user","content":"Perform a web search for the query: q"}]}`, "q"},
 		{"mixed tools", `{"model":"m","tools":[` + tool + `,{"name":"Bash","input_schema":{}}],"messages":[{"role":"user","content":"q"}]}`, ""},
 		{"no tools", `{"model":"m","messages":[{"role":"user","content":"q"}]}`, ""},
 		{"custom named web_search", `{"model":"m","tools":[{"name":"web_search","input_schema":{}}],"messages":[{"role":"user","content":"q"}]}`, ""},
@@ -48,12 +53,39 @@ func TestDetectWebSearch(t *testing.T) {
 			t.Errorf("%s: query %q, want %q", c.name, got, c.want)
 		}
 	}
-	ws := detectWebSearch(searchRequest(t, `{"model":"m","tools":[`+tool+`],"messages":[{"role":"user","content":"q"}]}`))
+	ws := detectWebSearch(searchRequest(t, `{"model":"m","tools":[`+tool+`],"messages":[{"role":"user","content":"Perform a web search for the query: q"}]}`))
 	if strings.Join(ws.Allowed, ",") != "go.dev,example.com/blog" || strings.Join(ws.Blocked, ",") != "spam.com" {
 		t.Fatalf("domains: %+v", ws)
 	}
 	if got := ws.upstreamQuery(); got != "q site:go.dev OR site:example.com/blog -site:spam.com" {
 		t.Fatalf("upstream query: %q", got)
+	}
+}
+
+// 发给上游的搜索词最多 searchQueryMax 个 UTF-16 码元：截短搜索词、保留网站条件；不拆开字符。
+func TestUpstreamQueryLimit(t *testing.T) {
+	ws := &WebSearch{Query: strings.Repeat("go ", 100), Allowed: []string{"go.dev"}, Blocked: []string{"spam.com"}}
+	got := ws.upstreamQuery()
+	if utf16Len(got) > searchQueryMax || !strings.HasSuffix(got, "go site:go.dev -site:spam.com") || !strings.HasPrefix(got, "go go ") {
+		t.Fatalf("with filters: %d %q", utf16Len(got), got)
+	}
+	if got := (&WebSearch{Query: strings.Repeat("联网搜索", 60)}).upstreamQuery(); got != strings.Repeat("联网搜索", 50) {
+		t.Fatalf("cjk: %d %q", utf16Len(got), got)
+	}
+	// 表情占两个码元：199 个字母之后放不下，截在它前面。
+	if got := (&WebSearch{Query: strings.Repeat("a", 199) + "😀😀"}).upstreamQuery(); got != strings.Repeat("a", 199) {
+		t.Fatalf("emoji: %q", got)
+	}
+	if got := (&WebSearch{Query: "short"}).upstreamQuery(); got != "short" {
+		t.Fatalf("short: %q", got)
+	}
+	// 网站条件本身就超长：整体截短。
+	var many []string
+	for i := range 30 {
+		many = append(many, fmt.Sprintf("site%02d.example.com", i))
+	}
+	if got := (&WebSearch{Query: "q", Allowed: many}).upstreamQuery(); utf16Len(got) > searchQueryMax || !strings.HasPrefix(got, "site:site00") {
+		t.Fatalf("long filters: %d %q", utf16Len(got), got)
 	}
 }
 
@@ -86,6 +118,10 @@ func TestParseSearchResults(t *testing.T) {
 	}
 	if res, err := parseSearchResults([]byte(`{"error":{"code":-32602,"message":"Tool returned no results"}}`)); err != nil || len(res) != 0 {
 		t.Fatalf("no results: %+v %v", res, err)
+	}
+	var se *searchError
+	if _, err := parseSearchResults([]byte(`{"error":{"code":-32602,"message":"Invalid tool parameters provided"}}`)); !errors.As(err, &se) || se.status != http.StatusBadRequest {
+		t.Fatalf("invalid params: %v", err)
 	}
 	for name, raw := range map[string]string{
 		"rpc error": `{"error":{"code":-32000,"message":"boom"}}`,
@@ -202,9 +238,9 @@ func TestClientWebSearch(t *testing.T) {
 	}
 }
 
-// 上游非 2xx 原样交给调用方分类；JSON-RPC 错误按 502；没有结果照常回复。
+// 上游非 2xx 原样交给调用方分类；JSON-RPC 错误按 502，参数错误按 400（请求错误，不换号）；没有结果照常回复。
 func TestClientWebSearchErrors(t *testing.T) {
-	req, _ := BuildRequest(searchRequest(t, `{"model":"claude-sonnet-4-5","tools":[{"type":"web_search_20250305","name":"web_search"}],"messages":[{"role":"user","content":"q"}]}`))
+	req, _ := BuildRequest(searchRequest(t, `{"model":"claude-sonnet-4-5","tools":[{"type":"web_search_20250305","name":"web_search"}],"messages":[{"role":"user","content":"Perform a web search for the query: q"}]}`))
 	cred := Credential{APIKey: "ksk_test"}
 
 	c, _, _ := mcpUpstream(t, http.StatusTooManyRequests, `{"message":"Too many requests","reason":"USER_REQUEST_RATE_EXCEEDED"}`)
@@ -222,6 +258,14 @@ func TestClientWebSearchErrors(t *testing.T) {
 	raw, _ = io.ReadAll(resp.Body)
 	if resp.Status != http.StatusBadGateway || !strings.Contains(string(raw), "web search error -32000: internal") {
 		t.Fatalf("rpc error: %d %s", resp.Status, raw)
+	}
+
+	c, _, _ = mcpUpstream(t, http.StatusOK, `{"error":{"code":-32602,"message":"Invalid tool parameters provided"}}`)
+	resp, _, _ = c.WebSearch(context.Background(), "", cred, req, false)
+	raw, _ = io.ReadAll(resp.Body)
+	if e := ClassifyError(resp.Status, resp.Header, raw, time.Now()); resp.Status != http.StatusBadRequest || e.Kind != KindClientError ||
+		e.Message != "web search error -32602: Invalid tool parameters provided" {
+		t.Fatalf("invalid params: %d %s %v", resp.Status, raw, e.Kind)
 	}
 
 	c, _, _ = mcpUpstream(t, http.StatusOK, `{"error":{"code":-32602,"message":"Tool returned no results"}}`)
