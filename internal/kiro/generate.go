@@ -27,13 +27,16 @@ type Response struct {
 	Usage *Usage
 	// SearchResults 是联网搜索回给客户端的结果条数，不是搜索时为 0。
 	SearchResults int
-	stream        *eventReader
+	// firstAt 是联网搜索的流式响应写好的时间：整段一次发给客户端，算作首字时间。
+	firstAt time.Time
+	stream  *eventReader
 }
 
-// FirstTokenAt 返回流式响应第一个内容事件被读到的时间；非流式或还没有内容时为零值。
+// FirstTokenAt 返回流式响应第一个内容事件被读到的时间；联网搜索的流式响应整段一次发出，返回响应写好的时间。
+// 非流式或还没有内容时为零值。
 func (r *Response) FirstTokenAt() time.Time {
 	if r.stream == nil {
-		return time.Time{}
+		return r.firstAt
 	}
 	return r.stream.asm.firstAt
 }

@@ -371,6 +371,7 @@ func (c *Client) WebSearch(ctx context.Context, proxy string, cred Credential, r
 	out.SearchResults = len(kept)
 	if stream {
 		out.Header.Set("Content-Type", "text/event-stream")
+		out.firstAt = time.Now()
 	} else {
 		out.Header.Set("Content-Type", "application/json")
 	}

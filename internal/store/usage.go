@@ -34,7 +34,7 @@ type UsageRecord struct {
 	TotalTokens int64    `json:"total_tokens"`
 	StatusCode  int      `json:"status_code"`
 	Stream      bool     `json:"stream"`
-	// FirstTokenMs 是首字延迟：从网关收到请求到读到第一个带内容的流式帧。
+	// FirstTokenMs 是首字延迟：从网关收到请求到读到第一个带内容的流式帧（联网搜索是搜索结果回来、响应写好的时间）。
 	FirstTokenMs *int64 `json:"first_token_ms"`
 	LatencyMs    int64  `json:"latency_ms"`
 	CreatedAt    int64  `json:"created_at"`

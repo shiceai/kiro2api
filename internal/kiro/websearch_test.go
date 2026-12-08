@@ -202,14 +202,18 @@ func TestClientWebSearch(t *testing.T) {
 		t.Fatalf("summary: %q", text)
 	}
 	if msg.Get("usage.server_tool_use.web_search_requests").Int() != 1 || msg.Get("usage.input_tokens").Int() != int64(req.InputEstimate) ||
-		resp.Usage == nil || resp.Usage.WebSearches != 1 || resp.Usage.Credits != 0 || resp.SearchResults != 1 || resp.Header.Get("X-Amzn-Requestid") != "rid-1" {
+		resp.Usage == nil || resp.Usage.WebSearches != 1 || resp.Usage.Credits != 0 || resp.SearchResults != 1 || resp.Header.Get("X-Amzn-Requestid") != "rid-1" ||
+		!resp.FirstTokenAt().IsZero() {
 		t.Fatalf("usage: %s %+v", msg.Get("usage"), resp.Usage)
 	}
 
-	// 流式：server_tool_use 的参数用 input_json_delta 给，结果整块给，正文一次给完。
+	// 流式：server_tool_use 的参数用 input_json_delta 给，结果整块给，正文一次给完；首字时间是响应写好的时间。
 	resp, _, err = c.WebSearch(context.Background(), "", cred, req, true)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if first := resp.FirstTokenAt(); first.IsZero() || first.Before(resp.HeaderAt) {
+		t.Fatalf("first token: %v header %v", first, resp.HeaderAt)
 	}
 	raw, _ = io.ReadAll(resp.Body)
 	var names []string

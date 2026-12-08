@@ -85,6 +85,10 @@ func TestWebSearchEndToEnd(t *testing.T) {
 			continue
 		}
 		searches++
+		// 流式搜索整段一次发出，首字时间是响应写好的时间；非流式没有首字时间。
+		if (r.FirstTokenMs != nil) != r.Stream || (r.FirstTokenMs != nil && *r.FirstTokenMs > r.LatencyMs) {
+			t.Fatalf("first token: stream=%v %v latency %d", r.Stream, r.FirstTokenMs, r.LatencyMs)
+		}
 		tokenNanos := r.PromptTokens*1000 + r.OutputTokens*2000 // 单价 1、2 美元每百万 token
 		if r.StatusCode != http.StatusOK || r.Credits != nil || r.CostNanos == nil || *r.CostNanos != tokenNanos+pricing.WebSearchPrice ||
 			d.Get("web_search.query").String() != "golang" || d.Get("web_search.requests").Int() != 1 || d.Get("web_search.results").Int() != 1 ||
