@@ -69,7 +69,7 @@ export function isOK(code: number): boolean {
 // 速率 = (输出 + 推理) ÷ 总耗时，即整个请求的实际吞吐（含排队和首字前的时间）。不用"总耗时 − 首字"：上游常把
 // 流式回复憋到最后一次发完（首字几乎等于总耗时），分母只剩几毫秒，会算出几千甚至上百万 tok/s。
 // 按快慢上色：≥ 30 tok/s 绿，10～30 橙，< 10 红。输出加推理不足 20 个 token 时不评价（输出太短，速率主要被
-// 固定开销拉低），显示灰色。出错或没有输出时不算。
+// 固定开销拉低），显示灰色。出错或没有输出时不算；联网搜索也不算：输出是网关整理好的搜索结果，一次发完，不是模型生成。
 const rateFast = 30
 const rateSlow = 10
 const rateMinTokens = 20
@@ -82,6 +82,7 @@ export function rateOf(r: UsageRecord): Rate {
   const tokens = r.output_tokens + (r.thoughts_tokens ?? 0)
   const ms = r.latency_ms
   if (!isOK(r.status_code) || tokens <= 0 || ms <= 0) return { text: '—', tone: 'text-muted-foreground', note: '' }
+  if (r.detail?.web_search) return { text: '—', tone: 'text-muted-foreground', note: '联网搜索：结果一次返回，没有生成速率' }
   const v = (tokens / ms) * 1000
   const text = `${v >= 100 ? Math.round(v) : v.toFixed(1)} tok/s`
   if (tokens < rateMinTokens) return { text, tone: 'text-muted-foreground', note: `输出太少（${tokens} 个 token），速率不具参考性` }

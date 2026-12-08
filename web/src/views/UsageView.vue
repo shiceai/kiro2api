@@ -558,7 +558,7 @@ const protocolLabel = (p: string) => protocolLabels[p] ?? 'Anthropic'
                     <span :class="cn('cursor-default', rateOf(r).tone)">{{ rateOf(r).text }}</span>
                   </TooltipTrigger>
                   <TooltipContent class="block">
-                    <div>(输出 + 推理) ÷ 总耗时 {{ fmtDuration(r.latency_ms) }}</div>
+                    <div v-if="!r.detail?.web_search">(输出 + 推理) ÷ 总耗时 {{ fmtDuration(r.latency_ms) }}</div>
                     <div v-if="rateOf(r).note">{{ rateOf(r).note }}</div>
                   </TooltipContent>
                 </Tooltip>
