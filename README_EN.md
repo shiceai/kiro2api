@@ -59,7 +59,8 @@ to downstream clients the way the official API would report it, and it ships wit
 - **API keys**: expiry, token cap, allowed models, allowed account groups
 - **Overview**: today's requests, tokens, official-price cost and credits with day-over-day change; hourly request, token and latency
   trends, pool status, and usage per account and per model
-- **Usage and cost**: per-call details: estimated cost at official prices (including cache reads and writes), the credits the
+- **Usage and cost**: requests, tokens, cost and credits for a time range (today, yesterday, recent days) and filters, with
+  all-time totals; per-call details: estimated cost at official prices (including cache reads and writes), the credits the
   upstream actually charged with their dollar value, and optional downstream billing; failures say whether the error came from the
   upstream or the gateway, with a request summary and the raw upstream error, and request bodies can optionally be saved;
   truncated or refused replies show their stop reason
