@@ -509,7 +509,8 @@ func TestGenerateMaxGap(t *testing.T) {
 	if _, err := io.ReadAll(resp.Body); err != nil {
 		t.Fatal(err)
 	}
-	if gap := resp.MaxGap(); gap < pause || gap > pause+2*time.Second {
+	// 下限留 10 毫秒余量：第一帧可能比服务端写出时晚一点读到，量出的间隔会比服务端停的略短（见过 119.998 毫秒）。
+	if gap := resp.MaxGap(); gap < pause-10*time.Millisecond || gap > pause+2*time.Second {
 		t.Fatalf("最长间隔 %s，想要约 %s", gap, pause)
 	}
 	if (&Response{}).MaxGap() != 0 {
