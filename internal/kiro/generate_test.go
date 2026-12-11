@@ -99,7 +99,7 @@ func TestGenerateStream(t *testing.T) {
 	)
 	c := NewClient(Options{RuntimeBase: srv.URL, Version: "9.9.9"})
 	cred := Credential{APIKey: "ksk_test_key_123456"}
-	resp, err := c.Generate(context.Background(), "", cred, req, true)
+	resp, err := c.Generate(context.Background(), "", cred, req, nil, true)
 	if err != nil || resp.Status != http.StatusOK {
 		t.Fatalf("Generate：%v %+v", err, resp)
 	}
@@ -181,7 +181,7 @@ func TestGenerateNonStream(t *testing.T) {
 		ev("meteringEvent", `{"usage":0.5}`),
 		ev("metadataEvent", `{"stopReason":"MAX_TOKENS"}`),
 	)
-	resp, err := NewClient(Options{RuntimeBase: srv.URL}).Generate(context.Background(), "", Credential{APIKey: "k"}, req, false)
+	resp, err := NewClient(Options{RuntimeBase: srv.URL}).Generate(context.Background(), "", Credential{APIKey: "k"}, req, nil, false)
 	if err != nil || resp.Status != http.StatusOK {
 		t.Fatalf("Generate：%v", err)
 	}
@@ -216,7 +216,7 @@ func TestGenerateOmitThinking(t *testing.T) {
 		stored := map[string]string{}
 		req.SetThinkingSink(func(sig, text string) { stored[sig] = text })
 		srv, _, _ := upstream(t, http.StatusOK, events...)
-		resp, err := NewClient(Options{RuntimeBase: srv.URL}).Generate(context.Background(), "", Credential{APIKey: "k"}, req, stream)
+		resp, err := NewClient(Options{RuntimeBase: srv.URL}).Generate(context.Background(), "", Credential{APIKey: "k"}, req, nil, stream)
 		if err != nil || resp.Status != http.StatusOK {
 			t.Fatalf("Generate：%v", err)
 		}
@@ -257,7 +257,7 @@ func TestGenerateSystemOverhead(t *testing.T) {
 		req.SetContextWindow(1_000_000)
 		req.SetSystemOverhead(overhead)
 		srv, _, _ := upstream(t, http.StatusOK, events...)
-		resp, err := NewClient(Options{RuntimeBase: srv.URL}).Generate(context.Background(), "", Credential{APIKey: "k"}, req, false)
+		resp, err := NewClient(Options{RuntimeBase: srv.URL}).Generate(context.Background(), "", Credential{APIKey: "k"}, req, nil, false)
 		if err != nil || resp.Status != http.StatusOK {
 			t.Fatalf("Generate：%v", err)
 		}
@@ -291,7 +291,7 @@ func TestGenerateErrors(t *testing.T) {
 		EncodeException("ThrottlingException", []byte(`{"message":"Too many requests, please wait before trying again.","reason":"USER_REQUEST_RATE_EXCEEDED"}`)),
 	)
 	c := NewClient(Options{RuntimeBase: srv.URL})
-	resp, err := c.Generate(context.Background(), "", Credential{APIKey: "k"}, req, true)
+	resp, err := c.Generate(context.Background(), "", Credential{APIKey: "k"}, req, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -305,7 +305,7 @@ func TestGenerateErrors(t *testing.T) {
 	}
 
 	srv2, _, _ := upstream(t, http.StatusOK, EncodeException("ValidationException", []byte(`{"message":"Improperly formed request."}`)))
-	resp, err = NewClient(Options{RuntimeBase: srv2.URL}).Generate(context.Background(), "", Credential{APIKey: "k"}, req, false)
+	resp, err = NewClient(Options{RuntimeBase: srv2.URL}).Generate(context.Background(), "", Credential{APIKey: "k"}, req, nil, false)
 	if err != nil || resp.Status != http.StatusBadRequest {
 		t.Fatalf("非流式异常帧：%v %+v", err, resp)
 	}
@@ -315,7 +315,7 @@ func TestGenerateErrors(t *testing.T) {
 	}
 
 	srv3, _, _ := upstream(t, http.StatusForbidden, []byte(`{"message":"The bearer token included in the request is invalid."}`))
-	resp, err = NewClient(Options{RuntimeBase: srv3.URL}).Generate(context.Background(), "", Credential{APIKey: "k"}, req, true)
+	resp, err = NewClient(Options{RuntimeBase: srv3.URL}).Generate(context.Background(), "", Credential{APIKey: "k"}, req, nil, true)
 	if err != nil || resp.Status != http.StatusForbidden {
 		t.Fatalf("非 2xx：%v", err)
 	}
@@ -326,7 +326,7 @@ func TestGenerateErrors(t *testing.T) {
 
 	// 输出到上限的异常不是错误：按 max_tokens 结束。
 	srv4, _, _ := upstream(t, http.StatusOK, ev("assistantResponseEvent", `{"content":"long"}`), EncodeException("ContentLengthExceededException", []byte(`{}`)))
-	resp, _ = NewClient(Options{RuntimeBase: srv4.URL}).Generate(context.Background(), "", Credential{APIKey: "k"}, req, false)
+	resp, _ = NewClient(Options{RuntimeBase: srv4.URL}).Generate(context.Background(), "", Credential{APIKey: "k"}, req, nil, false)
 	raw, _ = io.ReadAll(resp.Body)
 	if gjson.GetBytes(raw, "stop_reason").String() != "max_tokens" || resp.Usage.StopReason != "max_tokens" || resp.Usage.UpstreamStopReason != "" {
 		t.Fatalf("ContentLengthExceededException：%s %+v", raw, resp.Usage)
@@ -339,7 +339,7 @@ func TestGenerateStreamErrorBeforeContent(t *testing.T) {
 		ev("meteringEvent", `{"usage":0}`),
 		encodeFrame([][2]string{{":message-type", "error"}, {":error-code", "InternalError"}, {":error-message", "boom"}}, nil),
 	)
-	resp, err := NewClient(Options{RuntimeBase: srv.URL}).Generate(context.Background(), "", Credential{APIKey: "k"}, toolRequest(t, false), true)
+	resp, err := NewClient(Options{RuntimeBase: srv.URL}).Generate(context.Background(), "", Credential{APIKey: "k"}, toolRequest(t, false), nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -358,7 +358,7 @@ func TestGenerateRefusal(t *testing.T) {
 		ev("assistantResponseEvent", `{"content":"I can't"}`),
 		ev("metadataEvent", `{"stopReason":"CONTENT_FILTERED"}`),
 	)
-	resp, err := NewClient(Options{RuntimeBase: srv.URL}).Generate(context.Background(), "", Credential{APIKey: "k"}, toolRequest(t, false), false)
+	resp, err := NewClient(Options{RuntimeBase: srv.URL}).Generate(context.Background(), "", Credential{APIKey: "k"}, toolRequest(t, false), nil, false)
 	if err != nil || resp.Status != http.StatusOK {
 		t.Fatalf("Generate：%v", err)
 	}
@@ -373,7 +373,7 @@ func TestGenerateRefusal(t *testing.T) {
 
 	detailed := ev("metadataEvent", `{"stopReason":"CONTENT_FILTERED","stopDetails":{"refusal":{"category":"CYBER","explanation":"Declined."},"private":"x"}}`)
 	srv2, _, _ := upstream(t, http.StatusOK, detailed)
-	resp, _ = NewClient(Options{RuntimeBase: srv2.URL}).Generate(context.Background(), "", Credential{APIKey: "k"}, toolRequest(t, false), false)
+	resp, _ = NewClient(Options{RuntimeBase: srv2.URL}).Generate(context.Background(), "", Credential{APIKey: "k"}, toolRequest(t, false), nil, false)
 	raw, _ = io.ReadAll(resp.Body)
 	if d := gjson.GetBytes(raw, "stop_details"); d.Raw != `{"category":"cyber","explanation":"Declined.","type":"refusal"}` ||
 		resp.Usage.RefusalCategory != "cyber" || resp.Usage.RefusalExplanation != "Declined." {
@@ -381,7 +381,7 @@ func TestGenerateRefusal(t *testing.T) {
 	}
 
 	srv3, _, _ := upstream(t, http.StatusOK, detailed)
-	resp, _ = NewClient(Options{RuntimeBase: srv3.URL}).Generate(context.Background(), "", Credential{APIKey: "k"}, toolRequest(t, false), true)
+	resp, _ = NewClient(Options{RuntimeBase: srv3.URL}).Generate(context.Background(), "", Credential{APIKey: "k"}, toolRequest(t, false), nil, true)
 	raw, _ = io.ReadAll(resp.Body)
 	var delta string
 	for _, e := range sse(t, string(raw)) {
@@ -396,7 +396,7 @@ func TestGenerateRefusal(t *testing.T) {
 
 	// 不是拒答时没有 stop_details。
 	srv4, _, _ := upstream(t, http.StatusOK, ev("assistantResponseEvent", `{"content":"ok"}`), ev("metadataEvent", `{"stopReason":"END_TURN"}`))
-	resp, _ = NewClient(Options{RuntimeBase: srv4.URL}).Generate(context.Background(), "", Credential{APIKey: "k"}, toolRequest(t, false), false)
+	resp, _ = NewClient(Options{RuntimeBase: srv4.URL}).Generate(context.Background(), "", Credential{APIKey: "k"}, toolRequest(t, false), nil, false)
 	raw, _ = io.ReadAll(resp.Body)
 	if gjson.GetBytes(raw, "stop_details").Exists() {
 		t.Fatalf("正常结束不该有 stop_details：%s", raw)
@@ -406,7 +406,7 @@ func TestGenerateRefusal(t *testing.T) {
 // 流正常结束但没有内容：仍发完整的事件序列。
 func TestGenerateEmptyStream(t *testing.T) {
 	srv, _, _ := upstream(t, http.StatusOK, ev("metadataEvent", `{"stopReason":"END_TURN"}`))
-	resp, err := NewClient(Options{RuntimeBase: srv.URL}).Generate(context.Background(), "", Credential{APIKey: "k"}, toolRequest(t, false), true)
+	resp, err := NewClient(Options{RuntimeBase: srv.URL}).Generate(context.Background(), "", Credential{APIKey: "k"}, toolRequest(t, false), nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -461,7 +461,7 @@ func TestCacheSharesSplit(t *testing.T) {
 		ev("assistantResponseEvent", `{"content":"Answer."}`),
 		ev("contextUsageEvent", `{"contextUsagePercentage":2.5}`),
 	)
-	resp, err := NewClient(Options{RuntimeBase: srv.URL}).Generate(context.Background(), "", Credential{APIKey: "k"}, req, false)
+	resp, err := NewClient(Options{RuntimeBase: srv.URL}).Generate(context.Background(), "", Credential{APIKey: "k"}, req, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -502,7 +502,7 @@ func TestGenerateMaxGap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp, err := c.Generate(context.Background(), "", Credential{APIKey: "ksk_test_key_123456"}, built, true)
+	resp, err := c.Generate(context.Background(), "", Credential{APIKey: "ksk_test_key_123456"}, built, nil, true)
 	if err != nil || resp.Status != http.StatusOK {
 		t.Fatalf("Generate：%v %+v", err, resp)
 	}

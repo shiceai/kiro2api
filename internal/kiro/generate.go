@@ -100,15 +100,17 @@ func IsNotSent(err error) bool {
 
 // Generate 向 Kiro 发送生成请求（上游总是返回 event-stream），按 stream 转成流式或非流式的 Messages 响应。
 // proxy 是账号绑定的代理（空为直连）。拿到上游响应（含非 2xx）就返回，交给调用方分类；连不上时返回 error，
-// 请求没完整发出去时包成 NotSentError。
-func (c *Client) Generate(ctx context.Context, proxy string, cred Credential, req *Request, stream bool) (*Response, error) {
+// 请求没完整发出去时包成 NotSentError。body 是 req 序列化好的请求体（调用方已经序列化过时传入，大请求省一次序列化），
+// nil 时在这里序列化。
+func (c *Client) Generate(ctx context.Context, proxy string, cred Credential, req *Request, body []byte, stream bool) (*Response, error) {
 	rt, err := c.route(proxy)
 	if err != nil {
 		return nil, err
 	}
-	body, err := req.MarshalBody()
-	if err != nil {
-		return nil, err
+	if body == nil {
+		if body, err = req.MarshalBody(); err != nil {
+			return nil, err
+		}
 	}
 	resp, err := sendData(ctx, rt.data, c.runtimeURL(cred.region())+"/", body, func(h http.Header) { c.setDataHeaders(h, cred) })
 	if err != nil {

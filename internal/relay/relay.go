@@ -857,7 +857,7 @@ func (r *Relay) callAccount(ctx context.Context, cfg *runtimeConfig, lease *pool
 	}
 	// 时间限制见 stream.go。流式响应需要在读取期间保持 ctx，故不能在此 defer cancel；交由 body 关闭时回收。
 	callCtx, cancel, headerArrived, headerTimedOut := startCall(ctx, req.Stream)
-	resp, err := r.client.Generate(callCtx, account.ProxyURL, account.Credential(), built, req.Stream)
+	resp, err := r.client.Generate(callCtx, account.ProxyURL, account.Credential(), built, payload, req.Stream)
 	headerArrived()
 	if err != nil {
 		cancel()

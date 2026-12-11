@@ -196,7 +196,7 @@ func TestGenerateStructured(t *testing.T) {
 			}
 			events = append(append(events, c.extra...), ev("contextUsageEvent", `{"contextUsagePercentage":2.5}`))
 			srv, _, _ := upstream(t, http.StatusOK, events...)
-			resp, err := NewClient(Options{RuntimeBase: srv.URL}).Generate(context.Background(), "", Credential{APIKey: "k"}, r, stream)
+			resp, err := NewClient(Options{RuntimeBase: srv.URL}).Generate(context.Background(), "", Credential{APIKey: "k"}, r, nil, stream)
 			if err != nil || resp.Status != http.StatusOK {
 				t.Fatalf("Generate：%v", err)
 			}

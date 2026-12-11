@@ -47,7 +47,7 @@ func TestGenerateNotSent(t *testing.T) {
 	req := toolRequest(t, false)
 	generate := func(base, proxy string) error {
 		t.Helper()
-		resp, err := NewClient(Options{RuntimeBase: base}).Generate(context.Background(), proxy, Credential{APIKey: "k"}, req, false)
+		resp, err := NewClient(Options{RuntimeBase: base}).Generate(context.Background(), proxy, Credential{APIKey: "k"}, req, nil, false)
 		if err == nil {
 			resp.Body.Close()
 			t.Fatalf("经 %q 请求 %s 应失败", proxy, base)
