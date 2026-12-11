@@ -124,20 +124,25 @@ func newControlTransport(proxy func(*http.Request) (*url.URL, error)) *http.Tran
 	}
 }
 
-// newDataTransport 构造数据面的 Transport：Go 默认 TLS 配置、允许 HTTP/2。
+// newDataTransport 构造数据面的 Transport：Go 默认 TLS 配置、允许 HTTP/2，空闲时发 PING 保活。
 //
-// 没有实抓依据：官方 Kiro 客户端（Node/Electron、Rust CLI）的 TLS 指纹和 HTTP 版本都没核对过。
+// 保活：上游会断开一段时间没有请求的 HTTP/2 连接（实测空闲 150 秒还能复用、240 秒已断开），代理也可能断开空闲的隧道，
+// 之后的请求要重新经代理握手，线上多花 300～500 毫秒。连接上 30 秒没收到任何帧就发一次 PING，连接一直可用；
+// 15 秒没回应说明连接已断，关掉它，下个请求重新建，流式中途静默时断掉的连接也能更早发现。空闲连接留 1 小时。
+//
+// 没有实抓依据：官方 Kiro 客户端（Node/Electron、Rust CLI）的 TLS 指纹、HTTP 版本和是否发 PING 都没核对过。
 func newDataTransport(proxy func(*http.Request) (*url.URL, error)) *http.Transport {
 	return &http.Transport{
 		Proxy:                  proxy,
 		OnProxyConnectResponse: rejectProxyConnect,
 		DialContext:            (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 60 * time.Second}).DialContext,
 		ForceAttemptHTTP2:      true, // 自定义了 DialContext，要显式打开 HTTP/2
+		HTTP2:                  &http.HTTP2Config{SendPingTimeout: 30 * time.Second, PingTimeout: 15 * time.Second},
 		TLSHandshakeTimeout:    10 * time.Second,
 		MaxIdleConns:           100,
 		MaxIdleConnsPerHost:    10,
 		MaxConnsPerHost:        20,
-		IdleConnTimeout:        10 * time.Minute,
+		IdleConnTimeout:        time.Hour,
 		ExpectContinueTimeout:  time.Second,
 	}
 }
