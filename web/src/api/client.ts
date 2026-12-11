@@ -442,12 +442,15 @@ export interface UsageRecord {
   // credits 是上游计量的 credit 消耗，上游没报时为 null。
   credits: number | null
 }
-// UsageTimings 是最终那次尝试的耗时明细（毫秒）：cooldown_wait_ms（整个请求累计等冷却）、acquire_ms、token_ms、upstream_ms、
-// max_gap_ms 是时长，其余是从收到请求起算的时间点。
+// UsageTimings 是最终那次尝试的耗时明细（毫秒）：cooldown_wait_ms（整个请求累计等冷却）、acquire_ms、token_ms、conn_ms、
+// upstream_ms、max_gap_ms 是时长，其余是从收到请求起算的时间点。
 export interface UsageTimings {
   cooldown_wait_ms?: number
   acquire_ms?: number
   token_ms?: number
+  conn_reused?: boolean // 复用了已有的上游连接
+  conn_ms?: number // 取得连接的用时：新建时含连代理、TLS 握手
+  sent_ms?: number // 请求发完
   header_ms?: number
   first_event_ms?: number
   first_text_ms?: number

@@ -98,6 +98,11 @@ func (t *trace) detail(c *call, uerr *store.UsageError, cost *store.UsageCost) j
 		d.Slot = &store.UsageSlot{InUse: c.lease.InUse, Limit: c.lease.Limit}
 	}
 	if c.up != nil {
+		if conn := c.up.Conn; !conn.SentAt.IsZero() {
+			d.Timings.ConnReused = &conn.Reused
+			d.Timings.ConnMs = ms(conn.Wait)
+			d.Timings.SentMs = offset(t.start, conn.SentAt)
+		}
 		d.Timings.HeaderMs = offset(t.start, c.up.HeaderAt)
 		d.Timings.FirstTextMs = offset(t.start, c.up.FirstTokenAt())
 		if gap := c.up.MaxGap(); gap > 0 {

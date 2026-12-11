@@ -334,7 +334,7 @@ func (c *Client) WebSearch(ctx context.Context, proxy string, cred Credential, r
 	if err != nil {
 		return nil, nil, err
 	}
-	resp, err := sendData(ctx, rt.data, c.runtimeURL(cred.region())+"/mcp", payload, func(h http.Header) { c.setMCPHeaders(h, cred) })
+	resp, conn, err := sendData(ctx, rt.data, c.runtimeURL(cred.region())+"/mcp", payload, func(h http.Header) { c.setMCPHeaders(h, cred) })
 	if err != nil {
 		return nil, payload, err
 	}
@@ -344,7 +344,7 @@ func (c *Client) WebSearch(ctx context.Context, proxy string, cred Credential, r
 		return nil, payload, err
 	}
 	out := &Response{Status: resp.StatusCode, Proto: resp.Proto, Header: resp.Header.Clone(), HeaderAt: time.Now(),
-		Body: io.NopCloser(bytes.NewReader(raw))}
+		Body: io.NopCloser(bytes.NewReader(raw)), Conn: conn}
 	if resp.StatusCode/100 != 2 {
 		return out, payload, nil
 	}

@@ -23,6 +23,8 @@ type Response struct {
 	Body   io.ReadCloser
 	// HeaderAt 是收到上游响应头的时间。
 	HeaderAt time.Time
+	// Conn 是这次请求用的连接：是否复用、取得连接的用时、请求发完的时间。
+	Conn ConnInfo
 	// Usage 只在非流式成功时直接可用；流式用量在流读完后由 StreamUsage 提供。联网搜索（见 Client.WebSearch）流式也直接给。
 	Usage *Usage
 	// SearchResults 是联网搜索回给客户端的结果条数，不是搜索时为 0。
@@ -112,11 +114,11 @@ func (c *Client) Generate(ctx context.Context, proxy string, cred Credential, re
 			return nil, err
 		}
 	}
-	resp, err := sendData(ctx, rt.data, c.runtimeURL(cred.region())+"/", body, func(h http.Header) { c.setDataHeaders(h, cred) })
+	resp, conn, err := sendData(ctx, rt.data, c.runtimeURL(cred.region())+"/", body, func(h http.Header) { c.setDataHeaders(h, cred) })
 	if err != nil {
 		return nil, err
 	}
-	out := &Response{Status: resp.StatusCode, Proto: resp.Proto, Header: resp.Header, Body: resp.Body, HeaderAt: time.Now()}
+	out := &Response{Status: resp.StatusCode, Proto: resp.Proto, Header: resp.Header, Body: resp.Body, HeaderAt: time.Now(), Conn: conn}
 	if resp.StatusCode/100 != 2 {
 		return out, nil
 	}
@@ -142,7 +144,8 @@ func (c *Client) Generate(ctx context.Context, proxy string, cred Credential, re
 			h.Set("Content-Type", "application/json")
 			h.Set("X-Amzn-Errortype", asm.err.Type)
 			raw := []byte(asm.err.Raw)
-			return &Response{Status: asm.err.Status, Proto: resp.Proto, Header: h, Body: io.NopCloser(bytes.NewReader(raw)), HeaderAt: out.HeaderAt}, nil
+			return &Response{Status: asm.err.Status, Proto: resp.Proto, Header: h, Body: io.NopCloser(bytes.NewReader(raw)),
+				HeaderAt: out.HeaderAt, Conn: conn}, nil
 		}
 	}
 	usage := asm.finish()
@@ -159,26 +162,48 @@ func (c *Client) Generate(ctx context.Context, proxy string, cred Credential, re
 
 // sendData 向数据面 POST 一个请求，请求头由 setHeaders 设置。拿到响应（含非 2xx）就返回；连不上时返回 error，
 // 请求没完整发出去时包成 NotSentError：请求整个写完（HTTP/1 写完请求体、HTTP/2 发出结束标记）才算发到了上游，
-// 之前失败的（包括写到一半）上游不会处理。
-func sendData(ctx context.Context, hc *http.Client, url string, body []byte, setHeaders func(http.Header)) (*http.Response, error) {
-	var sent atomic.Bool
+// 之前失败的（包括写到一半）上游不会处理。同时记下用的连接（见 ConnInfo）。
+func sendData(ctx context.Context, hc *http.Client, url string, body []byte, setHeaders func(http.Header)) (*http.Response, ConnInfo, error) {
+	// 跟踪回调可能在 HTTP/2 的写协程里调用，用原子量。
+	var sentAt, gotAt atomic.Int64
+	var reused atomic.Bool
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		GotConn: func(info httptrace.GotConnInfo) {
+			reused.Store(info.Reused)
+			gotAt.Store(time.Now().UnixNano())
+		},
 		WroteRequest: func(info httptrace.WroteRequestInfo) {
 			if info.Err == nil {
-				sent.Store(true)
+				sentAt.Store(time.Now().UnixNano())
 			}
 		},
 	})
 	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
-		return nil, err
+		return nil, ConnInfo{}, err
 	}
 	setHeaders(hreq.Header)
+	start := time.Now()
 	resp, err := hc.Do(hreq)
-	if err != nil && !sent.Load() {
-		return nil, &NotSentError{Err: err}
+	if err != nil && sentAt.Load() == 0 {
+		return nil, ConnInfo{}, &NotSentError{Err: err}
 	}
-	return resp, err
+	conn := ConnInfo{Reused: reused.Load()}
+	if t := gotAt.Load(); t != 0 {
+		conn.Wait = time.Unix(0, t).Sub(start)
+	}
+	if t := sentAt.Load(); t != 0 {
+		conn.SentAt = time.Unix(0, t)
+	}
+	return resp, conn, err
+}
+
+// ConnInfo 是一次数据面请求用的连接。Reused 表示复用了已有的连接；Wait 是取得连接的用时，新建时含连代理、
+// TLS 握手（经代理时要多几个往返），复用时接近 0；SentAt 是请求整个发完的时间，从它到收到响应头是上游处理加一个往返。
+type ConnInfo struct {
+	Reused bool
+	Wait   time.Duration
+	SentAt time.Time
 }
 
 // eventReader 把上游的 event-stream 逐帧转成 Messages 的 SSE 事件。遇到错误帧时先交出已经转好的内容，
