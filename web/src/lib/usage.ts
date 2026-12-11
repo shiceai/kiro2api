@@ -118,6 +118,21 @@ const stopReasons: Record<string, { label: string; short?: string; hint?: string
   model_context_window_exceeded: { label: '上下文已满', short: '上下文满', hint: '对话占满了模型的上下文窗口，回复不完整' },
 }
 
+// 拒答的类别（官方 stop_details.category）：中文写法，不认识的原样显示。
+const refusalCategories: Record<string, string> = {
+  cyber: '网络安全',
+  bio: '生物安全',
+  frontier_llm: '协助开发竞品模型',
+  reasoning_extraction: '索取推理过程',
+}
+
+// refusalCategoryText 是拒答类别的写法，如"网络安全（cyber）"；没给类别时为空串。
+export function refusalCategoryText(category?: string): string {
+  if (!category) return ''
+  const label = refusalCategories[category]
+  return label ? `${label}（${category}）` : category
+}
+
 // stopReasonInfo 返回结束原因的写法，没记（失败的请求、老记录）时为 undefined；不认识的值原样显示。
 export function stopReasonInfo(reason?: string): { label: string; short?: string; hint?: string } | undefined {
   if (!reason) return undefined

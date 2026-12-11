@@ -38,8 +38,16 @@ type UsageDetail struct {
 	// 给的原始值，没给时为空。看回复有没有被截断（max_tokens）、拒答（refusal）、上下文已满（model_context_window_exceeded）。
 	StopReason         string `json:"stop_reason,omitempty"`
 	UpstreamStopReason string `json:"upstream_stop_reason,omitempty"`
+	// Refusal 是拒答的类别和说明（Kiro 给了才有），回给客户端的 stop_details 里也是它们。
+	Refusal *UsageRefusal `json:"refusal,omitempty"`
 	// Structured 是结构化输出（客户端要了 JSON Schema 或 JSON 模式），没要求时为空。
 	Structured *UsageStructured `json:"structured,omitempty"`
+}
+
+// UsageRefusal 是拒答的类别（小写，如 cyber、bio、frontier_llm、reasoning_extraction）和说明，没给的项为空。
+type UsageRefusal struct {
+	Category    string `json:"category,omitempty"`
+	Explanation string `json:"explanation,omitempty"`
 }
 
 // UsageStructured 是结构化输出的处理：上游没有原生支持，网关在系统提示末尾加指令，再从回复里取出 JSON。
@@ -149,6 +157,8 @@ type UsageCost struct {
 	// 是附加费用，不参与按 credit 对齐。
 	WebSearches int64 `json:"web_searches,omitempty"`
 	WebSearch   int64 `json:"web_search,omitempty"`
+	// Refusal 表示输出前就拒答、按官方规则不计费（见 pricing.Usage）：Nanos 为 0，单价照常记。
+	Refusal bool `json:"refusal,omitempty"`
 }
 
 // UsageTimings 是最终那次尝试的耗时明细，单位毫秒。AcquireMs、TokenMs 是时长；其余是从收到请求起算的时间点

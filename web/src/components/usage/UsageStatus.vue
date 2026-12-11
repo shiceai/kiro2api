@@ -4,7 +4,7 @@ import type { UsageLog } from '@/api/client'
 import HttpStatus from '@/components/HttpStatus.vue'
 import { Badge } from '@/components/ui/badge'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { resultLabel, sourceHints, sourceLabels, stopReasonInfo } from '@/lib/usage'
+import { refusalCategoryText, resultLabel, sourceHints, sourceLabels, stopReasonInfo } from '@/lib/usage'
 
 // 用量记录的状态码。失败的在状态码后面用标签标出来源（上游、网关、网络、客户端），悬停显示来源、失败分类、上游原因码和说明；
 // 成功但中途重试过的（换号，或代理偶发连不上时同一账号再试），悬停显示前面每次失败的账号和分类。状态码保持在列的正中，成功、失败上下对齐。
@@ -76,6 +76,10 @@ const tipTitle = computed(() => {
       <TooltipContent class="block max-w-80 space-y-1">
         <div class="font-semibold">{{ stop.label }}</div>
         <div>{{ stop.hint }}</div>
+        <template v-if="record.detail?.refusal">
+          <div v-if="record.detail.refusal.category">类别：{{ refusalCategoryText(record.detail.refusal.category) }}</div>
+          <div v-if="record.detail.refusal.explanation" class="line-clamp-4 break-words">{{ record.detail.refusal.explanation }}</div>
+        </template>
         <div class="opacity-70">
           {{ record.detail?.stop_reason }}<template v-if="record.detail?.upstream_stop_reason"> · 上游 {{ record.detail.upstream_stop_reason }}</template>
         </div>

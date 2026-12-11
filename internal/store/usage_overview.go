@@ -20,6 +20,8 @@ type UsageSummary struct {
 	Unpriced int64 `json:"unpriced"`
 	// Credits 是上游计量的 credit 消耗合计。
 	Credits float64 `json:"credits"`
+	// Refusals 是拒答的请求数（含在 Successes 里）。只有 UsageSummaryOf 统计（用量页），其它合计为 0。
+	Refusals int64 `json:"refusals,omitempty"`
 }
 
 // summaryColumns 是 UsageSummary 各字段的聚合表达式，按字段顺序；用量清理归档时用同一组表达式（见 PurgeUsageBatch）。
@@ -49,7 +51,8 @@ func (u *UsageSummary) add(o UsageSummary) {
 func (s *Store) UsageSummaryOf(ctx context.Context, f UsageFilter) (UsageSummary, error) {
 	var u UsageSummary
 	where, args := f.where()
-	err := s.reader.QueryRowContext(ctx, `SELECT `+summaryColumns+` FROM usage_records u`+where, args...).Scan(u.scanArgs()...)
+	err := s.reader.QueryRowContext(ctx, `SELECT `+summaryColumns+`, COALESCE(SUM(stop_reason = 'refusal'), 0) FROM usage_records u`+where, args...).
+		Scan(append(u.scanArgs(), &u.Refusals)...)
 	return u, err
 }
 

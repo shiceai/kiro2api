@@ -959,6 +959,10 @@ func (r *Relay) recordUsage(resp *Response) {
 		resp.trace.systemTokens = usage.SystemTokens
 		resp.trace.inputEstimate = usage.InputEstimate
 		resp.trace.stopReason, resp.trace.upstreamStop = usage.StopReason, usage.UpstreamStopReason
+		rec.StopReason = usage.StopReason
+		if usage.RefusalCategory != "" || usage.RefusalExplanation != "" {
+			resp.trace.refusal = &store.UsageRefusal{Category: usage.RefusalCategory, Explanation: usage.RefusalExplanation}
+		}
 		if usage.Structured != "" {
 			resp.trace.structured = &store.UsageStructured{Result: usage.Structured, InstructionTokens: usage.StructuredTokens}
 			if usage.Structured == kiro.StructuredFailed {
@@ -982,12 +986,10 @@ func (r *Relay) recordUsage(resp *Response) {
 			r.noteContextUsage(c.lease.Account, c.lease.Model)
 		}
 	}
-	var searches int64
 	if ws := resp.trace.webSearch; ws != nil && usage != nil && usage.WebSearches > 0 {
 		ws.Requests, ws.Results = usage.WebSearches, up.SearchResults
-		searches = ws.Requests
 	}
-	cost := r.cost(rec, resp.trace.cache, searches)
+	cost := r.cost(rec, resp.trace)
 	if cost != nil {
 		rec.CostNanos = &cost.Nanos
 	}
@@ -1038,21 +1040,27 @@ func (r *Relay) recordFailure(ctx context.Context, req Request, tr *trace, c *ca
 	r.enqueueUsage(rec)
 }
 
-// cost 按记录时的价格算费用（实际发给上游的模型），searches 是联网搜索次数（另加搜索费）；没有价格服务、没有 token
-// 或没有价格时返回 nil，之后有了价格再补算。
-func (r *Relay) cost(rec *store.UsageRecord, cache *store.UsageCache, searches int64) *store.UsageCost {
+// cost 按记录时的价格算费用（实际发给上游的模型）：联网搜索按次数另加搜索费，输出前的拒答按类别决定计不计（见
+// pricing.Usage）。没有价格服务、没有 token 或没有价格时返回 nil，之后有了价格再补算。
+func (r *Relay) cost(rec *store.UsageRecord, t *trace) *store.UsageCost {
 	if r.prices == nil {
 		return nil
 	}
-	u := pricing.Usage{Prompt: rec.PromptTokens, Output: rec.OutputTokens, WebSearches: searches}
+	u := pricing.Usage{Prompt: rec.PromptTokens, Output: rec.OutputTokens, Refused: rec.StopReason == "refusal"}
+	if ws := t.webSearch; ws != nil {
+		u.WebSearches = ws.Requests
+	}
+	if t.refusal != nil {
+		u.RefusalCategory = t.refusal.Category
+	}
 	if rec.CachedTokens != nil {
 		u.Cached = *rec.CachedTokens
 	}
 	if rec.CacheWriteTokens != nil {
 		u.CacheWrite = *rec.CacheWriteTokens
 	}
-	if cache != nil {
-		u.CacheWrite1h = cache.Write1h
+	if t.cache != nil {
+		u.CacheWrite1h = t.cache.Write1h
 	}
 	return r.prices.Cost(rec.ResolvedModel, time.UnixMilli(rec.CreatedAt), u)
 }

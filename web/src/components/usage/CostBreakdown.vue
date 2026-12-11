@@ -10,7 +10,8 @@ import { Badge } from '@/components/ui/badge'
 // 一条用量的费用算法：按哪个价格（型号、官方或手动），各部分 token × 单价，联网搜索的次数 × 搜索单价（附加费用），合计；设了下游倍率时再加一行下游计费，
 // 对齐过的记录加一行按对齐倍率的费用；最后是这条记录的 credit 和折合的美元，几种成本放在一起对比；调到极限仍没对齐的，
 // 再用琥珀色标出差额和原因。费用悬浮和详情弹窗共用。
-// 没算费用时说明原因：没有 token（失败的请求），或记录时还没有这个模型的价格（有了价格后会补算）。
+// 没算费用时说明原因：没有 token（失败的请求），或记录时还没有这个模型的价格（有了价格后会补算）。输出前就拒答、
+// 按官方规则不计费的，不列各部分，只写明不计费。
 const props = defineProps<{ record: UsageRecord }>()
 
 const cost = computed(() => props.record.detail?.cost)
@@ -21,7 +22,7 @@ const gap = computed(() => alignGap(props.record))
 const rows = computed(() => {
   const r = props.record
   const c = cost.value
-  if (!c) return []
+  if (!c || c.refusal) return []
   const cached = Math.min(r.cached_tokens ?? 0, r.prompt_tokens)
   const written = Math.min(r.cache_write_tokens ?? 0, r.prompt_tokens - cached)
   const written1h = Math.min(r.detail?.cache?.write_1h ?? 0, written)
@@ -77,6 +78,7 @@ const reason = computed(() =>
         <dt class="text-muted-foreground">{{ search.label }}</dt>
         <dd>{{ fmtCost(search.nanos, true) }}</dd>
       </div>
+      <div v-if="cost.refusal" class="text-muted-foreground">输出前拒答，按官方规则不计费</div>
       <div class="mt-1 flex justify-between gap-3 border-t pt-1.5 font-semibold">
         <dt>合计</dt>
         <dd>{{ fmtCost(cost.nanos, true) }}</dd>
@@ -99,7 +101,7 @@ const reason = computed(() =>
       </div>
     </dl>
     <p v-if="gap" class="text-amber-600 dark:text-amber-400">没有完全对齐<template v-if="gap.reason">：{{ gap.reason }}</template>。</p>
-    <p class="text-muted-foreground">
+    <p v-if="!cost.refusal" class="text-muted-foreground">
       单价为美元每百万 token<template v-if="search">，联网搜索为美元每千次，是附加费用，不参与按 credit 对齐</template
       ><template v-if="cost.backfilled">；记录时还没有价格，按当时有效的价格补算</template>。
     </p>

@@ -444,8 +444,12 @@ function fakeRecord(at: number): UsageRecord {
   const okAccount = ok && last ? accounts.find((a) => a.id === last.account_id) : undefined
   // 结束原因：Claude Code、Codex 多数是调用工具；少数到了输出上限被截断，偶尔被内容过滤拒答（Kiro 的原始值是 CONTENT_FILTERED）
   const stopReason = !ok ? undefined : search ? 'end_turn' : weighted<string>([
-    [client === 'claude_code' || client === 'codex' ? 'tool_use' : 'end_turn', 60], ['end_turn', 34], ['max_tokens', 4], ['refusal', 1], ['model_context_window_exceeded', 1],
+    [client === 'claude_code' || client === 'codex' ? 'tool_use' : 'end_turn', 60], ['end_turn', 34], ['max_tokens', 3], ['refusal', 2], ['model_context_window_exceeded', 1],
   ])
+  // 拒答多在输出前：没有输出，按官方规则不计费（单价照常记），Kiro 也不扣 credit；类别多是 cyber
+  const refused = stopReason === 'refusal'
+  if (refused) tokens.output = 0
+  const finalCost = refused && cost ? { ...cost, nanos: 0, refusal: true } : cost
   // 结构化输出：SDK 的部分请求要了 JSON Schema（网关加指令、从回复里取 JSON），多数直接合规，少数从回复里取出，偶尔没取到；
   // 调用工具的回合不检查
   const structured = ok && !search && (client === 'sdk' || client === 'openai' || client === 'gemini') && rand() < 0.25
@@ -472,16 +476,17 @@ function fakeRecord(at: number): UsageRecord {
       request,
       request_body: requestBody,
       affinity: ok ? { result: weighted<'hit' | 'new' | 'diverted' | 'switched'>([['hit', 70], ['new', 22], ['diverted', 5], ['switched', 3]]), source: affinitySource } : undefined,
-      cost,
+      cost: finalCost,
       stop_reason: stopReason,
-      upstream_stop_reason: stopReason === 'refusal' ? 'CONTENT_FILTERED' : undefined,
+      upstream_stop_reason: refused ? 'CONTENT_FILTERED' : undefined,
+      refusal: refused ? { category: 'cyber', explanation: 'This request was declined by the cyber safety policy.' } : undefined,
       structured,
       ...(search
         ? { web_search: { query: searchQueries[between(0, searchQueries.length - 1)]!, requests: 1, results: 10 } }
         : ok && isClaude(m) ? { system_tokens: m.system, cache: { simulated: true } } : {}),
     },
-    cost_nanos: cost?.nanos ?? null,
-    credits: ok && !search ? demoCredits(m, tokens) : null,
+    cost_nanos: finalCost?.nanos ?? null,
+    credits: ok && !search && !refused ? demoCredits(m, tokens) : null,
   }
 }
 // demoRequestSummary 是演示用的失败请求结构摘要（不含文字）。
@@ -668,7 +673,7 @@ tickLive()
 // 概览：同服务端，从 since（管理端传本地今天零点）起统计，不传时按近 24 小时（当前整点往前 23 小时）；
 // 趋势固定从起点起 24 个小时，请求健康 96 格，按模型、按账号统计和趋势用同一个起点；昨日是昨天同一时段。
 // 总计假装已经按保留期清理过一批更早的记录（演示总含已清理的部分）。
-const demoArchived: UsageSummary = {
+const demoArchived: Omit<UsageSummary, 'refusals'> = {
   requests: 18_420, successes: 18_105, prompt_tokens: 412_000_000, output_tokens: 9_800_000, cached_tokens: 236_000_000,
   total_tokens: 428_000_000, cost_nanos: 612_400_000_000, unpriced: 0, credits: 7_650,
 }
@@ -678,7 +683,7 @@ const localKinds = new Set(['no_account', 'pool_paused', 'stream_idle', 'transpo
 // demoTotals 是全部用量的累计：内存里的记录加上假装已清理掉的那批。
 function demoTotals(): UsageTotals {
   const totals = summarize(usage)
-  for (const k of Object.keys(demoArchived) as (keyof UsageSummary)[]) totals[k] += demoArchived[k]
+  for (const k of Object.keys(demoArchived) as (keyof typeof demoArchived)[]) totals[k] += demoArchived[k]
   return { ...totals, since: start - 64 * DAY }
 }
 function summarize(rs: typeof usage): UsageSummary {
@@ -1308,6 +1313,8 @@ function filterUsage(q: URLSearchParams): UsageRecord[] {
           return ok
         case 'error':
           return !ok
+        case 'refusal':
+          return r.detail?.stop_reason === 'refusal'
         case 'upstream':
           return src === 'upstream'
         case 'local':
@@ -1330,7 +1337,10 @@ on('GET', '/usage/logs', (_m, q) => {
   return { records: list.slice(offset, offset + limit).map(logView), total: list.length }
 })
 // 统计卡片：筛选后的合计和全部累计（含演示的已清理部分）。
-on('GET', '/usage/summary', (_m, q) => ({ summary: summarize(filterUsage(q)), totals: demoTotals() }))
+on('GET', '/usage/summary', (_m, q) => {
+  const list = filterUsage(q)
+  return { summary: { ...summarize(list), refusals: list.filter((r) => r.detail?.stop_reason === 'refusal').length }, totals: demoTotals() }
+})
 on('GET', '/usage/logs/(\\d+)', (m) => ({ record: logView(usage.find((r) => r.id === Number(m[1])) ?? fail(404, 'record not found')) }))
 // 被拒上下文拦截：开关和两条示例记录，只在内存里。
 

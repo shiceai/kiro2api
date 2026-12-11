@@ -30,6 +30,8 @@ type trace struct {
 	webSearch *store.UsageWebSearch
 	// stopReason、upstreamStop 是回给客户端的结束原因和 Kiro 的原始值（见 kiro.Usage），上游没完整返回时为空。
 	stopReason, upstreamStop string
+	// refusal 是拒答的类别和说明（见 kiro.Usage），上游没给时为 nil。
+	refusal *store.UsageRefusal
 	// structured 是结构化输出的处理结果和扣掉的指令（见 kiro.Usage），没要求结构化输出时为 nil。
 	structured *store.UsageStructured
 }
@@ -88,6 +90,7 @@ func (t *trace) detail(c *call, uerr *store.UsageError, cost *store.UsageCost) j
 
 		StopReason:         t.stopReason,
 		UpstreamStopReason: t.upstreamStop,
+		Refusal:            t.refusal,
 		Structured:         t.structured,
 	}
 	// 账号检测的租约不占并发名额（Limit 为 0），不记并发占用。

@@ -96,6 +96,8 @@
 - 结束原因：正常为 `end_turn`，有工具调用为 `tool_use`，输出到上限为 `max_tokens`，上下文用满为
   `model_context_window_exceeded`，上游内容过滤为 `refusal`。结束原因连同 Kiro 的原始值记进用量详情；后三种回复不完整，
   用量页在状态码后标出"截断""上下文满""拒答"。
+- 拒答和官方一样回 HTTP 200，带 `stop_details`（`type` 为 `refusal`，类别和说明取自 Kiro，没给时为 `null`，类别如 `cyber`）。
+  拒答不换号重试（同一模型重发多半还被拒），用量里算成功；用量页可以只看拒答，统计卡片的悬停里有拒答次数。
 - 客户端没要思考时，上游给的思考内容当正文输出，签名不输出。
 - 客户端要了思考时，思考块照官方回：没写 `thinking.display` 时，Opus 4.7 及以后、Sonnet 5 及以后、Fable、Mythos
   这类模型只回签名、思考文字为空，更早的模型回思考摘要；写了 `display`（`summarized`、`omitted`）就照它。
@@ -254,6 +256,8 @@ Claude Code 的 WebSearch 工具单独发搜索请求（工具只有 `web_search
   也读，如 Kiro 还在提供的 Sonnet 4.5），其它厂商的模型在"设置 → 价格"里
   手动设价，只显示、不扣费。用量页和概览同时显示官方价费用、credit 和折合的美元（credit × 单价，默认 $0.02，Kiro 付费套餐里
   credit 的价格）；设了下游倍率时，费用的算式里另有下游计费（官方价费用 × 倍率）。联网搜索另加搜索费（见"联网搜索"）。
+- **拒答**：按官方规则计费。还没输出就被拒的不计费，`bio`、`frontier_llm`、`reasoning_extraction` 三类除外；输出了一部分才被拒的
+  按输入和已输出计费。Kiro 对拒答不扣 credit。回给客户端的用量照常带 token 数（官方也是这样），下游按用量计费时要自行处理。
 
 ## 账号分组
 

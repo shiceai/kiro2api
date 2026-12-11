@@ -486,6 +486,8 @@ export interface UsageDetail {
   // 上游完整返回时有；upstream_stop_reason 是 Kiro 给的原始值，没给时没有。
   stop_reason?: string
   upstream_stop_reason?: string
+  // refusal 是拒答的类别（小写，如 cyber）和说明，Kiro 给了才有。
+  refusal?: { category?: string; explanation?: string }
   // system_tokens 是从输入里扣掉的 Kiro 系统提示（设置 → 价格的"扣除 Kiro 系统提示"）。
   system_tokens?: number
   // structured 是结构化输出（客户端要了 JSON Schema 或 JSON 模式）：result 是回复的处理结果（ok 本身就是合规 JSON、
@@ -552,6 +554,8 @@ export interface UsageCost {
   // 不参与按 credit 对齐。
   web_searches?: number
   web_search?: number
+  // refusal 表示输出前就拒答、按官方规则不计费：nanos 为 0，单价照常记。
+  refusal?: boolean
 }
 // UsageLog 是带账号邮箱和 API Key 名称的用量记录；账号或 Key 已删除时为空串。
 // UsageModel 是用量里出现过的一个请求模型（客户端填的名字）和它的请求数，用量页搜索的候选。
@@ -585,7 +589,8 @@ export interface HourlyUsage {
   latency_p50?: number
 }
 // UsageSummary 是一段时间的用量合计：successes 是 2xx 的请求数，cached_tokens 含在 prompt_tokens 里，
-// unpriced 是有 Token 却没算出费用的请求数（费用因此偏低），credits 是上游计量的 credit 消耗合计。
+// unpriced 是有 Token 却没算出费用的请求数（费用因此偏低），credits 是上游计量的 credit 消耗合计；refusals 是拒答的
+// 请求数（含在 successes 里），只有用量页的统计有。
 export interface UsageSummary {
   requests: number
   successes: number
@@ -596,6 +601,7 @@ export interface UsageSummary {
   cost_nanos: number
   unpriced: number
   credits: number
+  refusals?: number
 }
 // HealthBucket 是请求健康的一格（15 分钟）：可用率 = success /（success + upstream + local），caller 是调用方
 // 自己造成的失败（请求本身有错、客户端断开、被 Key 或过滤规则拦下等），不算进可用率。

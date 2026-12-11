@@ -351,7 +351,8 @@ func TestGenerateStreamErrorBeforeContent(t *testing.T) {
 	}
 }
 
-// 上游内容过滤（CONTENT_FILTERED）按拒答结束，用量里记下回给客户端的和上游原始的结束原因。
+// 上游内容过滤（CONTENT_FILTERED）按拒答结束，用量里记下回给客户端的和上游原始的结束原因。回给客户端的 stop_details
+// 照官方格式：类别转小写，没给的项为 null；上游的其它字段不透传。
 func TestGenerateRefusal(t *testing.T) {
 	srv, _, _ := upstream(t, http.StatusOK,
 		ev("assistantResponseEvent", `{"content":"I can't"}`),
@@ -364,6 +365,41 @@ func TestGenerateRefusal(t *testing.T) {
 	raw, _ := io.ReadAll(resp.Body)
 	if gjson.GetBytes(raw, "stop_reason").String() != "refusal" || resp.Usage.StopReason != "refusal" || resp.Usage.UpstreamStopReason != "CONTENT_FILTERED" {
 		t.Fatalf("拒答：%s %+v", raw, resp.Usage)
+	}
+	if d := gjson.GetBytes(raw, "stop_details"); d.Get("type").String() != "refusal" || d.Get("category").Type != gjson.Null ||
+		d.Get("explanation").Type != gjson.Null || resp.Usage.RefusalCategory != "" {
+		t.Fatalf("没给类别：%s %+v", raw, resp.Usage)
+	}
+
+	detailed := ev("metadataEvent", `{"stopReason":"CONTENT_FILTERED","stopDetails":{"refusal":{"category":"CYBER","explanation":"Declined."},"private":"x"}}`)
+	srv2, _, _ := upstream(t, http.StatusOK, detailed)
+	resp, _ = NewClient(Options{RuntimeBase: srv2.URL}).Generate(context.Background(), "", Credential{APIKey: "k"}, toolRequest(t, false), false)
+	raw, _ = io.ReadAll(resp.Body)
+	if d := gjson.GetBytes(raw, "stop_details"); d.Raw != `{"category":"cyber","explanation":"Declined.","type":"refusal"}` ||
+		resp.Usage.RefusalCategory != "cyber" || resp.Usage.RefusalExplanation != "Declined." {
+		t.Fatalf("非流式类别：%s %+v", raw, resp.Usage)
+	}
+
+	srv3, _, _ := upstream(t, http.StatusOK, detailed)
+	resp, _ = NewClient(Options{RuntimeBase: srv3.URL}).Generate(context.Background(), "", Credential{APIKey: "k"}, toolRequest(t, false), true)
+	raw, _ = io.ReadAll(resp.Body)
+	var delta string
+	for _, e := range sse(t, string(raw)) {
+		if e[0] == "message_delta" {
+			delta = e[1]
+		}
+	}
+	if u := resp.StreamUsage(); gjson.Get(delta, "delta.stop_reason").String() != "refusal" ||
+		gjson.Get(delta, "delta.stop_details.category").String() != "cyber" || u == nil || u.RefusalCategory != "cyber" {
+		t.Fatalf("流式类别：%s %+v", delta, u)
+	}
+
+	// 不是拒答时没有 stop_details。
+	srv4, _, _ := upstream(t, http.StatusOK, ev("assistantResponseEvent", `{"content":"ok"}`), ev("metadataEvent", `{"stopReason":"END_TURN"}`))
+	resp, _ = NewClient(Options{RuntimeBase: srv4.URL}).Generate(context.Background(), "", Credential{APIKey: "k"}, toolRequest(t, false), false)
+	raw, _ = io.ReadAll(resp.Body)
+	if gjson.GetBytes(raw, "stop_details").Exists() {
+		t.Fatalf("正常结束不该有 stop_details：%s", raw)
 	}
 }
 

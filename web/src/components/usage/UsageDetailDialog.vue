@@ -5,7 +5,7 @@ import { api, ApiError, type UsageDetail, type UsageLog, type UsageRequestSummar
 import { copyText } from '@/lib/clipboard'
 import { toastError } from '@/lib/toast'
 import { fmtBytes, fmtDuration, fmtNum, fmtSpan, fmtTime } from '@/lib/utils'
-import { affinityText, MEASURE_KEY_ID, MEASURE_KEY_LABEL, PROBE_KEY_ID, PROBE_KEY_LABEL, rateOf, reasoningClass, reasoningText, resultLabel, sourceHints, stopReasonInfo, structuredInfo } from '@/lib/usage'
+import { affinityText, MEASURE_KEY_ID, MEASURE_KEY_LABEL, PROBE_KEY_ID, PROBE_KEY_LABEL, rateOf, reasoningClass, reasoningText, refusalCategoryText, resultLabel, sourceHints, stopReasonInfo, structuredInfo } from '@/lib/usage'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -98,10 +98,14 @@ function structuredField(s: NonNullable<UsageDetail['structured']>): Field {
   const info = structuredInfo(s.result)
   return { label: '结构化输出', value: info.label, muted: info.note, tone: info.warn ? 'text-amber-600 dark:text-amber-400' : undefined }
 }
-// stopReasonField 是结束原因一行：中文写法，灰色补充原值和 Kiro 的原始值；回复不完整的用琥珀色。
+// stopReasonField 是结束原因一行：中文写法，灰色补充原值、拒答的类别和 Kiro 的原始值；回复不完整的用琥珀色。
 function stopReasonField(d: UsageDetail): Field {
   const info = stopReasonInfo(d.stop_reason)!
-  const muted = [info.label !== d.stop_reason ? d.stop_reason : '', d.upstream_stop_reason ? `上游 ${d.upstream_stop_reason}` : '']
+  const muted = [
+    info.label !== d.stop_reason ? d.stop_reason : '',
+    refusalCategoryText(d.refusal?.category),
+    d.upstream_stop_reason ? `上游 ${d.upstream_stop_reason}` : '',
+  ]
   return {
     label: '结束原因',
     value: info.label,
@@ -133,6 +137,7 @@ const sections = computed(() => {
         { label: '上游返回', value: r.upstream_model || '—' },
         { label: '接口', value: inboundAPI(r) },
         ...(r.detail?.stop_reason ? [stopReasonField(r.detail)] : []),
+        ...(r.detail?.refusal?.explanation ? [{ label: '拒答说明', value: r.detail.refusal.explanation, wide: true }] : []),
         ...(r.detail?.structured ? [structuredField(r.detail.structured)] : []),
         ...(r.detail?.web_search ? [webSearchField(r.detail.web_search)] : []),
       ] as Field[],

@@ -61,7 +61,14 @@ type Usage struct {
 	Thoughts     int64 // 思考，按输出价计（官方价格页写明输出价包含思考 token）
 	// WebSearches 是联网搜索次数，按 WebSearchPrice 另算，不参与 Align。
 	WebSearches int64
+	// Refused 是拒答（结束原因 refusal），RefusalCategory 是拒答的类别（小写，没给时为空）。按官方规则：输出前的拒答
+	// （没有输出和思考）只有 BilledRefusalCategories 里的类别计费，其余类别和没给类别的不计费；中途拒答按输入和已输出计费。
+	Refused         bool
+	RefusalCategory string
 }
+
+// BilledRefusalCategories 是输出前拒答也计费的类别（官方"How refusals are billed"，2026-09 起）。
+var BilledRefusalCategories = map[string]bool{"bio": true, "frontier_llm": true, "reasoning_extraction": true}
 
 // WebSearchPrice 是联网搜索的官方价：每千次 10 美元，按百万分之一美元存（和 token 单价的存法相同，只是按千次计）。
 // 一次的费用按十亿分之一美元算正好是这个数。各模型相同，不随价格同步变化。

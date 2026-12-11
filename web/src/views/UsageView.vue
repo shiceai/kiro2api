@@ -96,8 +96,9 @@ interface DimFilter {
   value: string // 模型名；账号、密钥为空
   label: string
 }
-// 状态：错误按来源分两档，上游错误（上游返回的）和本地错误（网关拦截或中止、连不上上游、客户端断开）。
-const status = ref<'all' | 'success' | 'upstream' | 'local'>('all')
+// 状态：错误按来源分两档，上游错误（上游返回的）和本地错误（网关拦截或中止、连不上上游、客户端断开）；拒答是成功里
+// 上游拒绝回答的（HTTP 200）。
+const status = ref<'all' | 'success' | 'refusal' | 'upstream' | 'local'>('all')
 const stream = ref<'all' | 'stream' | 'sync'>('all')
 const protocol = ref<'all' | 'anthropic' | 'openai' | 'openai_responses' | 'gemini'>('all')
 const dimFilters = ref<Partial<Record<Dimension, DimFilter>>>({})
@@ -302,6 +303,7 @@ const dimLabels: Record<Dimension, string> = { model: '模型', account: '账号
 const statusOptions = [
   { value: 'all', label: '全部' },
   { value: 'success', label: '成功' },
+  { value: 'refusal', label: '拒答' },
   { value: 'upstream', label: '上游错误' },
   { value: 'local', label: '本地错误' },
 ] as const

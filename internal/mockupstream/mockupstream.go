@@ -37,6 +37,9 @@ const (
 	StallBeforeFrame = 2005 // 回 200 响应头后不发数据，直到请求被取消
 	WithTokenUsage   = 2006 // 正常回复，并在 metadataEvent 里带 tokenUsage（含缓存读写）
 	DropMidStream    = 2007 // 回一个正文事件后断开连接
+	// Refusal 是输出前拒答：不回正文，只有上下文占用和 metadataEvent 的 stopReason CONTENT_FILTERED（带 CYBER 类别），
+	// 不发 meteringEvent（线上拒答都没有 credit 计量）。
+	Refusal = 2008
 )
 
 // DefaultModels 是没单独设置时每个账号的模型目录。
@@ -243,6 +246,11 @@ func (u *Upstream) generate(w http.ResponseWriter, r *http.Request) {
 			writeEvents(w, event("metadataEvent", map[string]any{"tokenUsage": map[string]any{
 				"uncachedInputTokens": 30, "outputTokens": 7, "cacheReadInputTokens": 20, "cacheWriteInputTokens": 10}}))
 		}
+	case Refusal:
+		w.Header().Set("Content-Type", "application/vnd.amazon.eventstream")
+		writeEvents(w, event("contextUsageEvent", map[string]any{"contextUsagePercentage": 1.5}),
+			event("metadataEvent", map[string]any{"stopReason": "CONTENT_FILTERED",
+				"stopDetails": map[string]any{"refusal": map[string]any{"category": "CYBER", "explanation": "Declined by policy."}}}))
 	case StallStream:
 		w.Header().Set("Content-Type", "application/vnd.amazon.eventstream")
 		writeEvents(w, event("assistantResponseEvent", map[string]any{"content": text}))

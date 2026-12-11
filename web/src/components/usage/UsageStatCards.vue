@@ -41,7 +41,9 @@ const cards = computed(() => {
                 { text: fmtNum(s.successes), tone: s.successes > 0 ? 'good' : undefined },
                 { text: fmtNum(s.requests - s.successes), tone: s.requests > s.successes ? 'bad' : undefined },
               ],
-              title: `成功率 ${pct(s.successes, s.requests)}；失败是非 2xx 的请求，含客户端断开、请求本身有错`,
+              title:
+                `成功率 ${pct(s.successes, s.requests)}；失败是非 2xx 的请求，含客户端断开、请求本身有错` +
+                (s.refusals ? `\n成功里有 ${fmtNum(s.refusals)} 次拒答` : ''),
             }
           : { label: '成功 / 失败', value: dash },
         total((u) => fmtNum(u.requests), '总请求'),

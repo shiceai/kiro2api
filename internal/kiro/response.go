@@ -50,10 +50,19 @@ type Usage struct {
 	// UpstreamStopReason 是 Kiro metadataEvent 的原始 stopReason（如 END_TURN、CONTENT_FILTERED），没给时为空。
 	StopReason         string
 	UpstreamStopReason string
+	// RefusalCategory、RefusalExplanation 是拒答的类别（转成小写，如 cyber、bio）和说明，取自 metadataEvent 的
+	// stopDetails.refusal（未实抓核对），回给客户端的 stop_details 也用它们。不是拒答或上游没给时为空。
+	RefusalCategory    string
+	RefusalExplanation string
 }
 
-// upstreamStopMax 是记下的上游原始结束原因的最大长度，防止异常的长值进用量记录。
-const upstreamStopMax = 64
+// upstreamStopMax 是记下的上游原始结束原因的最大长度，防止异常的长值进用量记录；refusalCategoryMax、
+// refusalExplanationMax 是拒答类别和说明的最大字符数。
+const (
+	upstreamStopMax       = 64
+	refusalCategoryMax    = 64
+	refusalExplanationMax = 1000
+)
 
 // block 是一个输出内容块。
 type block struct {
@@ -93,6 +102,8 @@ type assembler struct {
 	err      *StreamError
 	// structured 是结构化输出的处理结果（见 finishStructured）。
 	structured string
+	// refusalCategory、refusalExplanation 是拒答的类别（小写）和说明（见 Usage）。
+	refusalCategory, refusalExplanation string
 }
 
 type tokenUsage struct {
@@ -194,6 +205,13 @@ func (a *assembler) handle(f frame) bool {
 		var e struct {
 			TokenUsage *tokenUsage `json:"tokenUsage"`
 			StopReason string      `json:"stopReason"`
+			// StopDetails 是拒答的类别和说明（未实抓核对）。只取这两个标准字段，上游的其它字段不透传。
+			StopDetails *struct {
+				Refusal *struct {
+					Category    string `json:"category"`
+					Explanation string `json:"explanation"`
+				} `json:"refusal"`
+			} `json:"stopDetails"`
 		}
 		if json.Unmarshal(f.payload, &e) != nil {
 			return true
@@ -205,10 +223,29 @@ func (a *assembler) handle(f frame) bool {
 			a.native = e.StopReason
 			if strings.EqualFold(e.StopReason, "CONTENT_FILTERED") {
 				a.setStop("refusal")
+				if d := e.StopDetails; d != nil && d.Refusal != nil {
+					a.refusalCategory = truncateRunes(strings.ToLower(strings.TrimSpace(d.Refusal.Category)), refusalCategoryMax)
+					a.refusalExplanation = truncateRunes(strings.TrimSpace(d.Refusal.Explanation), refusalExplanationMax)
+				}
 			}
 		}
 	}
 	return true
+}
+
+// stopDetails 是拒答时回给客户端的 stop_details（和官方一样，类别、说明没有时为 null），不是拒答时为 nil。
+func (a *assembler) stopDetails() map[string]any {
+	if a.stopReason() != "refusal" {
+		return nil
+	}
+	d := map[string]any{"type": "refusal", "category": nil, "explanation": nil}
+	if a.refusalCategory != "" {
+		d["category"] = a.refusalCategory
+	}
+	if a.refusalExplanation != "" {
+		d["explanation"] = a.refusalExplanation
+	}
+	return d
 }
 
 // setStop 记下结束原因；拒答一旦确定不再被覆盖。
@@ -419,9 +456,14 @@ func (a *assembler) finish() Usage {
 	if usage.UpstreamStopReason = a.native; len(a.native) > upstreamStopMax {
 		usage.UpstreamStopReason = a.native[:upstreamStopMax]
 	}
+	delta := map[string]any{"stop_reason": usage.StopReason, "stop_sequence": nil}
+	if d := a.stopDetails(); d != nil {
+		delta["stop_details"] = d
+		usage.RefusalCategory, usage.RefusalExplanation = a.refusalCategory, a.refusalExplanation
+	}
 	a.send("message_delta", map[string]any{
 		"type":  "message_delta",
-		"delta": map[string]any{"stop_reason": usage.StopReason, "stop_sequence": nil},
+		"delta": delta,
 		"usage": usageJSON(usage),
 	})
 	a.send("message_stop", map[string]any{"type": "message_stop"})
@@ -535,10 +577,14 @@ func (a *assembler) message(u Usage) map[string]any {
 			content = append(content, map[string]any{"type": "tool_use", "id": b.id, "name": b.name, "input": input})
 		}
 	}
-	return map[string]any{
+	msg := map[string]any{
 		"id": a.msgID, "type": "message", "role": "assistant", "model": a.req.clientModel,
 		"content": content, "stop_reason": a.stopReason(), "stop_sequence": nil, "usage": usageJSON(u),
 	}
+	if d := a.stopDetails(); d != nil {
+		msg["stop_details"] = d
+	}
+	return msg
 }
 
 // sseEvent 把一个事件写成 SSE。

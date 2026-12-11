@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/shiceai/kiro2api/internal/store"
 )
@@ -134,6 +135,57 @@ func TestSyncAndBackfill(t *testing.T) {
 	}
 	if len(s.Book().official) != n {
 		t.Fatalf("prices should be kept: %d → %d", n, len(s.Book().official))
+	}
+}
+
+// 拒答：输出前的拒答（没有输出）除 bio 等几类外不计费，单价照常记；中途拒答照常计费。补算时按结束原因和详情里的类别同样处理。
+func TestRefusalCost(t *testing.T) {
+	ctx := context.Background()
+	s, st := newTestService(t, pageValue(readFixture(t, "anthropic_pricing.md")))
+	if _, err := s.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	if c := s.Cost("claude-opus-5-5", now, Usage{Prompt: 1000, Refused: true}); c == nil || c.Nanos != 0 || !c.Refusal || c.Input != 4_000_000 {
+		t.Fatalf("pre-output refusal: %+v", c)
+	}
+	// 1000 × $4/M + 100 × $20/M = $0.006
+	if c := s.Cost("claude-opus-5-5", now, Usage{Prompt: 1000, Output: 100, Refused: true}); c == nil || c.Nanos != 6_000_000 || c.Refusal {
+		t.Fatalf("mid-stream refusal: %+v", c)
+	}
+	// bio 类别：输出前拒答也计费（1000 × $4/M）；cyber 不计费。
+	if c := s.Cost("claude-opus-5-5", now, Usage{Prompt: 1000, Refused: true, RefusalCategory: "bio"}); c == nil || c.Nanos != 4_000_000 || c.Refusal {
+		t.Fatalf("billed category: %+v", c)
+	}
+	if c := s.Cost("claude-opus-5-5", now, Usage{Prompt: 1000, Refused: true, RefusalCategory: "cyber"}); c == nil || c.Nanos != 0 || !c.Refusal {
+		t.Fatalf("free category: %+v", c)
+	}
+
+	insert := func(id string, output int64, detail string) int64 {
+		rec := &store.UsageRecord{RequestID: id, ResolvedModel: "gpt-oss-120b", PromptTokens: 2000, OutputTokens: output,
+			TotalTokens: 2000 + output, StatusCode: 200, StopReason: "refusal", Detail: json.RawMessage(detail)}
+		if err := st.InsertUsage(ctx, rec); err != nil {
+			t.Fatal(err)
+		}
+		logs, _, _ := st.UsageLogs(ctx, store.UsageFilter{RequestID: id}, 1, 0)
+		return logs[0].ID
+	}
+	preID := insert("r-refused", 0, `{"stop_reason":"refusal","refusal":{"category":"cyber"}}`)
+	midID := insert("r-refused-mid", 1000, `{"stop_reason":"refusal"}`)
+	bioID := insert("r-refused-bio", 0, `{"stop_reason":"refusal","refusal":{"category":"bio"}}`)
+	if err := s.SetManual(ctx, "gpt-oss-120b", Price{Rates: Rates{Input: 100_000, Output: 500_000}}); err != nil {
+		t.Fatal(err)
+	}
+	if nanos, cost := usageCost(t, st, preID); nanos == nil || *nanos != 0 || cost == nil || !cost.Refusal || !cost.Backfilled {
+		t.Fatalf("pre-output refusal backfill: %v %+v", nanos, cost)
+	}
+	// 2000 × $0.1/M + 1000 × $0.5/M = $0.0007
+	if nanos, cost := usageCost(t, st, midID); nanos == nil || *nanos != 700_000 || cost == nil || cost.Refusal {
+		t.Fatalf("mid-stream refusal backfill: %v %+v", nanos, cost)
+	}
+	// 2000 × $0.1/M = $0.0002
+	if nanos, cost := usageCost(t, st, bioID); nanos == nil || *nanos != 200_000 || cost == nil || cost.Refusal {
+		t.Fatalf("billed category backfill: %v %+v", nanos, cost)
 	}
 }
 

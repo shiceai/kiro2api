@@ -85,6 +85,10 @@ type UnpricedUsage struct {
 	Thoughts     int64
 	// WebSearches 是联网搜索次数（在用量详情里），补算时另加搜索费。
 	WebSearches int64
+	// Refused 是拒答（结束原因为 refusal），RefusalCategory 是用量详情里的拒答类别：补算时和记录时一样按类别决定
+	// 输出前的拒答计不计费。
+	Refused         bool
+	RefusalCategory string
 }
 
 // ListUnpricedUsage 返回 id 大于 afterID、还没算费用、有 token 的用量记录，按 id 升序，最多 limit 条。
@@ -94,7 +98,9 @@ func (s *Store) ListUnpricedUsage(ctx context.Context, afterID int64, limit int)
 		       COALESCE(cache_write_tokens,0),
 		       COALESCE(CASE WHEN json_valid(detail_json) THEN json_extract(detail_json,'$.cache.write_1h') END, 0),
 		       output_tokens, COALESCE(thoughts_tokens,0),
-		       COALESCE(CASE WHEN json_valid(detail_json) THEN json_extract(detail_json,'$.web_search.requests') END, 0)
+		       COALESCE(CASE WHEN json_valid(detail_json) THEN json_extract(detail_json,'$.web_search.requests') END, 0),
+		       stop_reason = 'refusal',
+		       COALESCE(CASE WHEN stop_reason = 'refusal' AND json_valid(detail_json) THEN json_extract(detail_json,'$.refusal.category') END, '')
 		FROM usage_records WHERE cost_nanos IS NULL AND total_tokens > 0 AND id > ?
 		ORDER BY id LIMIT ?`, afterID, limit)
 	if err != nil {
@@ -104,7 +110,7 @@ func (s *Store) ListUnpricedUsage(ctx context.Context, afterID int64, limit int)
 	var out []UnpricedUsage
 	for rows.Next() {
 		var u UnpricedUsage
-		if err := rows.Scan(&u.ID, &u.Model, &u.CreatedAt, &u.Prompt, &u.Cached, &u.CacheWrite, &u.CacheWrite1h, &u.Output, &u.Thoughts, &u.WebSearches); err != nil {
+		if err := rows.Scan(&u.ID, &u.Model, &u.CreatedAt, &u.Prompt, &u.Cached, &u.CacheWrite, &u.CacheWrite1h, &u.Output, &u.Thoughts, &u.WebSearches, &u.Refused, &u.RefusalCategory); err != nil {
 			return nil, err
 		}
 		out = append(out, u)

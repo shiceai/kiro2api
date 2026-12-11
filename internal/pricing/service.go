@@ -152,6 +152,10 @@ func costOf(b *Book, model string, at time.Time, u Usage) *store.UsageCost {
 		c.WebSearches, c.WebSearch = u.WebSearches, WebSearchPrice
 		c.Nanos += u.WebSearches * WebSearchPrice
 	}
+	// 输出前的拒答按类别决定（见 Usage.Refused）；Kiro 对拒答都不扣 credit。不计费时单价照常记。
+	if u.Refused && u.Output+u.Thoughts == 0 && !BilledRefusalCategories[u.RefusalCategory] {
+		c.Nanos, c.Refusal = 0, true
+	}
 	return c
 }
 
@@ -367,7 +371,8 @@ func (s *Service) backfill(ctx context.Context) (int, error) {
 		for _, r := range rows {
 			after = r.ID
 			c := costOf(book, r.Model, time.UnixMilli(r.CreatedAt), Usage{Prompt: r.Prompt, Cached: r.Cached,
-				CacheWrite: r.CacheWrite, CacheWrite1h: r.CacheWrite1h, Output: r.Output, Thoughts: r.Thoughts, WebSearches: r.WebSearches})
+				CacheWrite: r.CacheWrite, CacheWrite1h: r.CacheWrite1h, Output: r.Output, Thoughts: r.Thoughts, WebSearches: r.WebSearches,
+				Refused: r.Refused, RefusalCategory: r.RefusalCategory})
 			if c != nil {
 				c.Backfilled = true
 				updates = append(updates, store.UsageCostUpdate{ID: r.ID, Cost: c})

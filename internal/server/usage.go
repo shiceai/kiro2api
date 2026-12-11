@@ -75,14 +75,15 @@ func usageFilter(q url.Values) (store.UsageFilter, error) {
 		Protocol:  q.Get("protocol"),
 	}
 	// upstream、local 是按失败来源细分的错误：上游返回的错误，本地（网关拦截、连不上上游、客户端断开）的错误。
+	// refusal 是拒答（HTTP 200，结束原因 refusal）。
 	switch f.Status {
-	case "", "success", "error":
+	case "", "success", "error", "refusal":
 	case "upstream":
 		f.Status, f.ErrorKinds = "error", relay.FailureKinds(relay.SourceUpstream)
 	case "local":
 		f.Status, f.ErrorKinds = "error", relay.FailureKinds(relay.SourceGateway, relay.SourceNetwork, relay.SourceClient)
 	default:
-		return f, errors.New("status must be success, error, upstream or local")
+		return f, errors.New("status must be success, error, upstream, local or refusal")
 	}
 	// 接口筛选：用量页的选项。
 	switch f.Protocol {

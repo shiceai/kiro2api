@@ -45,6 +45,8 @@ type UsageRecord struct {
 	Detail json.RawMessage `json:"detail,omitempty"`
 	// CostNanos 是按模型价格估算的费用（十亿分之一美元）；nil 表示没有算（没有 token，或还没有这个模型的价格）。
 	CostNanos *int64 `json:"cost_nanos"`
+	// StopReason 是回给客户端的结束原因，只写入（stop_reason 列，用来统计、筛选拒答）；读记录时看 Detail 里的 stop_reason。
+	StopReason string `json:"-"`
 }
 
 // 入站接口（UsageRecord.Protocol）。
@@ -73,8 +75,8 @@ func (s *Store) InsertUsage(ctx context.Context, records ...*UsageRecord) error 
 		INSERT INTO usage_records
 		  (request_id,api_key_id,account_id,request_model,resolved_model,upstream_model,reasoning,
 		   prompt_tokens,output_tokens,cached_tokens,cache_write_tokens,thoughts_tokens,total_tokens,status_code,stream,
-		   first_token_ms,latency_ms,created_at,client_ip,user_agent,detail_json,cost_nanos,protocol,credits)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+		   first_token_ms,latency_ms,created_at,client_ip,user_agent,detail_json,cost_nanos,protocol,credits,stop_reason)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
 	if err != nil {
 		return err
 	}
@@ -96,7 +98,7 @@ func (s *Store) InsertUsage(ctx context.Context, records ...*UsageRecord) error 
 		if _, err := stmt.ExecContext(ctx, r.RequestID, r.APIKeyID, r.AccountID, r.RequestModel, r.ResolvedModel,
 			r.UpstreamModel, r.Reasoning, r.PromptTokens, r.OutputTokens, r.CachedTokens, r.CacheWriteTokens, r.ThoughtsTokens,
 			r.TotalTokens, r.StatusCode, stream, r.FirstTokenMs, r.LatencyMs, createdAt, r.ClientIP, r.UserAgent, string(r.Detail), r.CostNanos, protocol,
-			r.Credits); err != nil {
+			r.Credits, r.StopReason); err != nil {
 			return err
 		}
 	}
@@ -248,7 +250,7 @@ func (s *Store) UsageHourly(ctx context.Context, since int64) ([]*HourlyUsage, e
 type UsageFilter struct {
 	Since int64 // Unix 毫秒，含
 	Until int64 // Unix 毫秒，不含；0 表示不设上限
-	// Status 为 "success"（2xx）、"error"（非 2xx），或空。
+	// Status 为 "success"（2xx）、"error"（非 2xx）、"refusal"（拒答，HTTP 是 2xx），或空。
 	Status    string
 	Model     string // 请求模型
 	AccountID int64
@@ -275,6 +277,8 @@ func (f UsageFilter) where() (string, []any) {
 		conds = append(conds, "u.status_code BETWEEN 200 AND 299")
 	case "error":
 		conds = append(conds, "u.status_code NOT BETWEEN 200 AND 299")
+	case "refusal":
+		conds = append(conds, "u.stop_reason = 'refusal'")
 	}
 	if f.Model != "" {
 		conds = append(conds, "u.request_model = ?")
