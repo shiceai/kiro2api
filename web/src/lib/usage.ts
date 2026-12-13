@@ -24,6 +24,7 @@ export const resultLabels: Record<string, string> = {
   key_quota: '密钥额度用完',
   model_not_allowed: '密钥不允许该模型',
   stream_idle: '流式空闲超时',
+  upstream_stalled: '上游空闲断开',
   pool_paused: '号池暂停',
 }
 

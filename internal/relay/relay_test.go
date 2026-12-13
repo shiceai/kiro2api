@@ -39,6 +39,12 @@ type env struct {
 // 要目录的测试用 setCatalog。
 func newEnv(t *testing.T, accounts ...string) *env {
 	t.Helper()
+	return newEnvWith(t, kiro.Options{}, accounts...)
+}
+
+// newEnvWith 同 newEnv，o 里可以改上游客户端的选项（上游地址总是模拟上游的）。
+func newEnvWith(t *testing.T, o kiro.Options, accounts ...string) *env {
+	t.Helper()
 	up := mockupstream.New()
 	srv := httptest.NewServer(up)
 	t.Cleanup(srv.Close)
@@ -60,7 +66,8 @@ func newEnv(t *testing.T, accounts ...string) *env {
 		}
 		e.ids[key] = a.ID
 	}
-	client := kiro.NewClient(kiro.Options{RuntimeBase: srv.URL, ManagementBase: srv.URL, VersionURL: srv.URL + "/metadata"})
+	o.RuntimeBase, o.ManagementBase, o.VersionURL = srv.URL, srv.URL, srv.URL+"/metadata"
+	client := kiro.NewClient(o)
 	e.relay = New(client, st, enc)
 	t.Cleanup(func() { e.relay.Close(context.Background()) })
 	// 这些测试发的是同样的请求，靠轮询分散到不同账号；会话粘性另有测试（affinity_test.go）。

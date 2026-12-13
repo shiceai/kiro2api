@@ -551,6 +551,12 @@ func (r *Relay) Generate(ctx context.Context, req Request) (*Response, error) {
 				tr.add(try, lease, attemptStart, 0, KindCanceled, err.Error(), 0)
 				return canceled()
 			}
+			if stalledBefore(ctx, log, tr, try, lease, attemptStart, err) {
+				// 非流式读上游时，上游很久没有数据后自己断开：换号重发多半一样。
+				e := errStalled(err)
+				r.recordNoResponse(ctx, req, tr, e)
+				return nil, e
+			}
 			id := lease.Account.ID
 			r.pool.NoteFailure(id)
 			last = &failure{err: err}
@@ -609,6 +615,11 @@ func (r *Relay) Generate(ctx context.Context, req Request) (*Response, error) {
 					tr.add(try, lease, attemptStart, 0, KindCanceled, err.Error(), 0)
 					return canceled()
 				}
+				if stalledBefore(ctx, log, tr, try, lease, attemptStart, err) {
+					e := errStalled(err)
+					r.recordNoResponse(ctx, req, tr, e)
+					return nil, e
+				}
 				kind := KindStreamIdle
 				if !errors.Is(err, ErrStreamIdle) {
 					kind = r.transportFailure(ctx, lease.Account.ID, err)
@@ -661,6 +672,19 @@ func (r *Relay) Generate(ctx context.Context, req Request) (*Response, error) {
 		lastUpstream, lastErr = c, ue
 	}
 	return fail(exhaustedError(nil, last, minCooldown))
+}
+
+// stalledBefore 报告 err 是不是上游很久没有数据后自己断开（kiro.StalledError，非流式读完之前、流式第一个事件之前），
+// 是时记进尝试列表。这种失败多半出在模型生成很长的工具参数时，换号重发多半同样超时，还要再等 4 分钟：调用方不换号，
+// 也不算账号的失败。
+func stalledBefore(ctx context.Context, log *slog.Logger, tr *trace, try int, lease *pool.Lease, started time.Time, err error) bool {
+	var stall *kiro.StalledError
+	if !errors.As(err, &stall) {
+		return false
+	}
+	log.WarnContext(ctx, "上游很久没有数据后断开，不换号", "silence", stall.Silence, "err", err)
+	tr.add(try, lease, started, http.StatusOK, KindUpstreamStalled, err.Error(), 0)
+	return true
 }
 
 // sleepCtx 睡 d，被 ctx 取消时提前返回 false，正常睡满返回 true。d <= 0 直接返回 true。
@@ -917,7 +941,8 @@ func reasoningLabel(req Request) string {
 // recordUsage 在成功响应关闭时生成用量记录，交给写协程异步落库，避开请求热路径。
 // 成功的那次尝试在这里才记进尝试列表：耗时要算到流读完。
 //
-// 流式中途出错时客户端收到的是 200 加一个错误事件，用量记成失败，Token 记已收到的部分：空闲断开记 504；
+// 流式中途出错时客户端收到的是 200 加一个错误事件，用量记成失败，Token 记已收到的部分：空闲断开、上游很久没有数据后
+// 自己断开记 504；
 // 上游推来错误帧记它的状态码，并且和非 2xx 一样处理账号（冷却、停用）；上游连接中途断开记 502。
 // 客户端在输出中途断开时记 499：上游请求随之取消，Kiro 只在流结束时计量，不报用量也不扣 credit。
 func (r *Relay) recordUsage(resp *Response) {
@@ -928,6 +953,8 @@ func (r *Relay) recordUsage(resp *Response) {
 		usage = up.StreamUsage()
 	}
 	var uerr *store.UsageError
+	var stall *kiro.StalledError // 上游很久没有数据后自己断开
+	errors.As(up.StreamReadError(), &stall)
 	switch se := up.StreamError(); {
 	case streamIdled(up.Body):
 		uerr = &store.UsageError{Kind: KindStreamIdle,
@@ -946,6 +973,13 @@ func (r *Relay) recordUsage(resp *Response) {
 		uerr = &store.UsageError{Kind: KindCanceled, Message: "客户端在输出中途断开，上游未计费"}
 		rec.StatusCode = StatusClientClosed
 		resp.trace.add(c.try, c.lease, c.started, up.Status, KindCanceled, uerr.Message, 0)
+	case stall != nil:
+		uerr = &store.UsageError{Kind: KindUpstreamStalled, Message: fmt.Sprintf(
+			"upstream reset the response after %s without data (upstream limit is about 4 minutes)", stall.Silence.Round(time.Second))}
+		rec.StatusCode = http.StatusGatewayTimeout
+		resp.trace.add(c.try, c.lease, c.started, up.Status, KindUpstreamStalled, uerr.Message, 0)
+		slog.WarnContext(logx.WithRequestID(context.Background(), resp.requestID), "上游很久没有数据后在流式中途断开",
+			"account_id", c.lease.Account.ID, "model", c.lease.Model, "silence", stall.Silence, "err", stall.Err)
 	default:
 		err := up.StreamReadError()
 		uerr = &store.UsageError{Kind: KindTransport, Message: "upstream connection lost mid-stream: " + err.Error()}

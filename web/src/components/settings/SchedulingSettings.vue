@@ -246,7 +246,7 @@ function restoreDefaults() {
       <SettingCard title="流式">
         <template #info>
           <p>流式响应不限总时长，但中途上游太久没有数据就断开，释放账号的并发名额。断开时客户端会收到一个错误事件，用量里记为失败。</p>
-          <p>Kiro 把工具调用里很长的参数值生成完才一起发，模型写大文件时上游几分钟没有数据（Opus 5.5 写 1 万 token 约 5 分钟），超时太短会误断。等待期间网关每 15 秒给客户端发 ping，客户端和反代不会先断开。用量详情的耗时里有每个请求的上游最长空闲。</p>
+          <p>Kiro 把工具调用里很长的参数值生成完才一起发，模型写大文件时上游几分钟没有数据，超时太短会误断。上游自己连续约 4 分钟没有数据就会断开这个回复，所以超时超过 240 秒时实际不会触发。等待期间网关每 15 秒给客户端发 ping，客户端和反代不会先断开。用量详情的耗时里有每个请求的上游最长空闲。</p>
         </template>
         <SettingRow label="空闲时断开" description="关闭后一直等上游" input-id="sched-idle-on">
           <Switch id="sched-idle-on" v-model="form.idleOn" />

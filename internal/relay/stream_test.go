@@ -196,13 +196,14 @@ func TestMidStreamClientLeft(t *testing.T) {
 	}
 }
 
-// 流式中途出错时给客户端的错误事件：空闲断开 504，错误帧按分类改写，上游连接断开 502；正常结束和客户端断开不发。
+// 流式中途出错时给客户端的错误事件：空闲断开、上游很久没有数据后断开 504，错误帧按分类改写，上游连接断开 502；正常结束和客户端断开不发。
 func TestStreamFailure(t *testing.T) {
 	cases := []struct {
 		err    error
 		status int
 	}{
 		{ErrStreamIdle, http.StatusGatewayTimeout},
+		{&kiro.StalledError{Silence: 4 * time.Minute, Err: io.ErrUnexpectedEOF}, http.StatusGatewayTimeout},
 		{&kiro.StreamError{UpstreamError: kiro.UpstreamError{Status: 429, Kind: kiro.KindRateLimit}}, http.StatusTooManyRequests},
 		{&kiro.StreamError{UpstreamError: kiro.UpstreamError{Status: 500, Kind: kiro.KindServerError, Message: "internal detail"}}, http.StatusServiceUnavailable},
 		{&kiro.StreamError{UpstreamError: kiro.UpstreamError{Status: 400, Kind: kiro.KindClientError, Message: "bad part"}}, http.StatusBadRequest},
@@ -275,5 +276,51 @@ func TestStreamErrorFrameFirstExhausted(t *testing.T) {
 	rec, d := e.usageByRequest("r-only")
 	if rec.StatusCode != http.StatusTooManyRequests || d.Error == nil || d.Error.Kind != string(kiro.KindRateLimit) {
 		t.Fatalf("用量应记 429 rate_limit：status %d detail %+v", rec.StatusCode, d)
+	}
+}
+
+// 上游很久没有数据后自己断开（kiro.StalledError）：换号重发多半同样超时，不换号；给客户端 504（DEADLINE_EXCEEDED）和
+// 可能的原因，用量记成失败（504、upstream_stalled），账号不冷却。流式中途、流式第一帧之前、非流式都一样。
+func TestUpstreamStalled(t *testing.T) {
+	cases := []struct {
+		name   string
+		script int
+		stream bool
+	}{
+		{"流式中途", mockupstream.SilentReset, true},
+		{"流式第一帧之前", mockupstream.SilentResetBeforeFrame, true},
+		{"非流式", mockupstream.SilentReset, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnvWith(t, kiro.Options{StallSilence: mockupstream.SilenceBeforeReset / 2}, "a", "b")
+			e.up.Script("a", tc.script)
+			e.up.Script("b", tc.script)
+			resp, err := e.relay.Generate(logx.WithRequestID(context.Background(), "r-stall"), Request{Messages: messages("m1"), Stream: tc.stream})
+			var re *Error
+			if tc.script == mockupstream.SilentReset && tc.stream {
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, err = io.ReadAll(resp.Body)
+				resp.Close()
+				re = StreamFailure(err)
+			} else if !errors.As(err, &re) {
+				t.Fatalf("应返回 *Error，实际 %v", err)
+			}
+			if re == nil || re.Status != http.StatusGatewayTimeout || re.Code != "DEADLINE_EXCEEDED" || !strings.Contains(re.Message, "smaller parts") {
+				t.Fatalf("应回 504 并说明原因：%+v", re)
+			}
+			for _, key := range []string{"a", "b"} {
+				if cds := e.relay.Cooldowns()[e.ids[key]]; len(cds) != 0 {
+					t.Fatalf("不冷却账号：%s %+v", key, cds)
+				}
+			}
+			rec, d := e.usageByRequest("r-stall")
+			if rec.StatusCode != http.StatusGatewayTimeout || d.Error == nil || d.Error.Kind != KindUpstreamStalled || !strings.Contains(d.Error.Message, "without data") ||
+				len(d.Attempts) != 1 || d.Attempts[0].Result != KindUpstreamStalled {
+				t.Fatalf("用量应记成 504 失败、只试一次：status %d detail %+v", rec.StatusCode, d)
+			}
+		})
 	}
 }

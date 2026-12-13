@@ -570,3 +570,43 @@ func TestGeneratePolicyBlocked(t *testing.T) {
 		t.Fatalf("流式：%v %s %+v", err, raw, u)
 	}
 }
+
+// 上游很久没有数据后断开：静默达到 StallSilence 的报 StalledError（非流式、流式都是），不到的照常是连接错误。
+func TestGenerateStalled(t *testing.T) {
+	const silence = 150 * time.Millisecond
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/vnd.amazon.eventstream")
+		_, _ = w.Write(ev("assistantResponseEvent", `{"content":"Hi"}`))
+		w.(http.Flusher).Flush()
+		time.Sleep(silence)
+		if conn, _, err := w.(http.Hijacker).Hijack(); err == nil {
+			conn.Close()
+		}
+	}))
+	defer srv.Close()
+	call := func(stall time.Duration, stream bool) error {
+		t.Helper()
+		resp, err := NewClient(Options{RuntimeBase: srv.URL, StallSilence: stall}).Generate(context.Background(), "", Credential{APIKey: "k"}, toolRequest(t, false), nil, stream)
+		if err != nil || !stream {
+			return err
+		}
+		raw, err := io.ReadAll(resp.Body)
+		if !strings.Contains(string(raw), "Hi") {
+			t.Fatalf("断开之前的内容应照常交出：%q", raw)
+		}
+		return err
+	}
+	for _, stream := range []bool{false, true} {
+		var se *StalledError
+		if err := call(silence/2, stream); !errors.As(err, &se) || se.Silence < silence/2 || !strings.Contains(err.Error(), "without data") {
+			t.Fatalf("stream=%v：静默够久应报 StalledError，实际 %v", stream, err)
+		}
+		if err := call(time.Minute, stream); err == nil || errors.As(err, &se) {
+			t.Fatalf("stream=%v：静默不够久应是普通的连接错误，实际 %v", stream, err)
+		}
+	}
+	if stalled(context.Canceled, time.Hour, time.Second) != context.Canceled || stalled(io.EOF, time.Hour, time.Second) != io.EOF {
+		t.Fatal("取消、正常结束不算上游断开")
+	}
+}

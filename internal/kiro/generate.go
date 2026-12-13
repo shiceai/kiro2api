@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptrace"
@@ -100,6 +101,32 @@ func IsNotSent(err error) bool {
 	return errors.As(err, &ne)
 }
 
+// StalledError 表示上游很久没有数据之后断开了这个响应。Kiro 把工具调用里很长的参数值（如写大文件）生成完才一起发，
+// 上游连续约 240 秒没有数据就重置这个流（2026-12 线上：静默 237、238.9 秒的成功，239.8～247 秒的都被重置，
+// 同一连接上的其它请求不受影响）。重发多半同样超时，调用方不换号。Silence 是断开前没有数据的时长。
+type StalledError struct {
+	Silence time.Duration
+	Err     error
+}
+
+func (e *StalledError) Error() string {
+	return fmt.Sprintf("upstream reset the response after %s without data: %v", e.Silence.Round(time.Second), e.Err)
+}
+func (e *StalledError) Unwrap() error { return e.Err }
+
+// DefaultStallSilence 是判为 StalledError 的最短静默：比上游的约 240 秒略短（见 Options.StallSilence）。
+const DefaultStallSilence = 230 * time.Second
+
+// stalled 在读上游出错时，按出错前没有数据的时长 silence 判断是不是 StalledError（至少 min），不是时原样返回。
+// 网关自己取消、超时的不算。
+func stalled(err error, silence, min time.Duration) error {
+	if err == nil || errors.Is(err, io.EOF) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
+		silence < min {
+		return err
+	}
+	return &StalledError{Silence: silence, Err: err}
+}
+
 // Generate 向 Kiro 发送生成请求（上游总是返回 event-stream），按 stream 转成流式或非流式的 Messages 响应。
 // proxy 是账号绑定的代理（空为直连）。拿到上游响应（含非 2xx）就返回，交给调用方分类；连不上时返回 error，
 // 请求没完整发出去时包成 NotSentError。body 是 req 序列化好的请求体（调用方已经序列化过时传入，大请求省一次序列化），
@@ -123,21 +150,23 @@ func (c *Client) Generate(ctx context.Context, proxy string, cred Credential, re
 		return out, nil
 	}
 	if stream {
-		out.stream = newEventReader(resp.Body, req)
+		out.stream = newEventReader(resp.Body, req, c.stallSilence)
 		out.Body = out.stream
 		return out, nil
 	}
 	defer resp.Body.Close()
 	asm := newAssembler(req, nil)
 	fr := newFrameReader(resp.Body)
+	last := out.HeaderAt // 上一次读到上游数据的时间
 	for {
 		f, err := fr.next()
 		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
-			return nil, err
+			return nil, stalled(err, time.Since(last), c.stallSilence)
 		}
+		last = time.Now()
 		if !asm.handle(f) {
 			// 流里的错误：按非 2xx 交给调用方分类。
 			h := http.Header{}
@@ -216,11 +245,12 @@ type eventReader struct {
 	err      error
 	usage    *Usage
 	lastRead atomic.Int64
-	maxGap   atomic.Int64 // 两次读到上游数据之间的最长间隔（纳秒），见 Response.MaxGap
+	maxGap   atomic.Int64  // 两次读到上游数据之间的最长间隔（纳秒），见 Response.MaxGap
+	stall    time.Duration // 判为 StalledError 的最短静默
 }
 
-func newEventReader(src io.ReadCloser, req *Request) *eventReader {
-	r := &eventReader{src: src, frames: newFrameReader(src)}
+func newEventReader(src io.ReadCloser, req *Request, stall time.Duration) *eventReader {
+	r := &eventReader{src: src, frames: newFrameReader(src), stall: stall}
 	r.asm = newAssembler(req, func(name string, data any) { sseEvent(&r.buf, name, data) })
 	r.lastRead.Store(time.Now().UnixNano())
 	return r
@@ -230,7 +260,8 @@ func (r *eventReader) Read(p []byte) (int, error) {
 	for r.buf.Len() == 0 && r.err == nil {
 		f, err := r.frames.next()
 		now := time.Now().UnixNano()
-		if gap := now - r.lastRead.Swap(now); gap > r.maxGap.Load() {
+		gap := now - r.lastRead.Swap(now)
+		if gap > r.maxGap.Load() {
 			r.maxGap.Store(gap)
 		}
 		switch {
@@ -239,7 +270,7 @@ func (r *eventReader) Read(p []byte) (int, error) {
 			r.usage = &u
 			r.err = io.EOF
 		case err != nil:
-			r.err = err
+			r.err = stalled(err, time.Duration(gap), r.stall)
 		case !r.asm.handle(f):
 			r.err = r.asm.err
 		}

@@ -6,6 +6,7 @@
 package kiro
 
 import (
+	"cmp"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -79,6 +80,8 @@ type Options struct {
 	Version string
 	// VersionURL 是官方发布元数据的地址，空为 VersionMetadataURL（见 FetchLatestVersion）。
 	VersionURL string
+	// StallSilence 是读上游时出错前没有数据多久算上游很久没有数据后断开（StalledError），0 为 DefaultStallSilence。测试用。
+	StallSilence time.Duration
 }
 
 // Client 是无状态的上游客户端，控制面和数据面共用，可并发使用。
@@ -89,6 +92,7 @@ type Client struct {
 	managementBase string
 	versionURL     string
 	version        atomic.Pointer[string]
+	stallSilence   time.Duration
 }
 
 // NewClient 构造一个上游客户端。
@@ -101,6 +105,7 @@ func NewClient(o Options) *Client {
 		runtimeBase:    strings.TrimRight(o.RuntimeBase, "/"),
 		managementBase: strings.TrimRight(o.ManagementBase, "/"),
 		versionURL:     o.VersionURL,
+		stallSilence:   cmp.Or(o.StallSilence, DefaultStallSilence),
 	}
 	c.SetVersion(o.Version)
 	return c

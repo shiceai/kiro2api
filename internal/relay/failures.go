@@ -27,6 +27,7 @@ const (
 	KindInvalidRequest  = "invalid_request"   // 请求本身有问题，转换成上游请求时就发现了（没有发往上游）
 	KindRequestTooLarge = "request_too_large" // 请求体超过入站上限（没读完，没有发往上游）
 	KindRemoteImage     = "remote_image"      // 下载请求里的图片地址失败（没有发往上游）
+	KindUpstreamStalled = "upstream_stalled"  // 上游很久没有数据后自己断开（见 kiro.StalledError）
 )
 
 // 失败来源：用量页给失败记录标出错误是谁给的，并按它筛选（上游错误、本地错误）。
@@ -49,6 +50,7 @@ var failureSources = map[string]string{
 	string(kiro.KindModelCapacity):      SourceUpstream,
 	string(kiro.KindServerError):        SourceUpstream,
 	string(kiro.KindClientError):        SourceUpstream,
+	KindUpstreamStalled:                 SourceUpstream,
 	KindKeyQuota:                        SourceGateway,
 	KindModelNotAllowed:                 SourceGateway,
 	KindInvalidRequest:                  SourceGateway,
@@ -132,9 +134,10 @@ func noResponseKind(err *Error, tr *trace) string {
 	return KindNoAccount
 }
 
-// connectFailure 报告尝试结果是不是没拿到可用的上游响应：连不上上游、连不上代理、流式第一帧之前空闲超时。
+// connectFailure 报告尝试结果是不是没拿到可用的上游响应：连不上上游、连不上代理、流式第一帧之前空闲超时、上游很久没有数据后
+// 断开（非流式读完之前、流式第一帧之前）。
 func connectFailure(result string) bool {
-	return result == KindTransport || result == KindProxy || result == KindStreamIdle
+	return result == KindTransport || result == KindProxy || result == KindStreamIdle || result == KindUpstreamStalled
 }
 
 // recordNoResponse 为没拿到任何上游响应就失败的请求记一条用量：状态码是返回给客户端的（客户端取消记 499），

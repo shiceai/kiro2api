@@ -42,7 +42,14 @@ const (
 	Refusal = 2008
 	// PolicyBlocked 回一个正文事件后推来内容策略拦截（exception 帧 validationError，原因 CONTENT_POLICY_BLOCKED），不发计量。
 	PolicyBlocked = 2009
+	// SilentReset 回一个正文事件，再过 SilenceBeforeReset 没有数据后断开连接（上游很久没有数据时会重置流）。
+	SilentReset = 2010
+	// SilentResetBeforeFrame 回 200 响应头后不发数据，过 SilenceBeforeReset 断开连接。
+	SilentResetBeforeFrame = 2011
 )
+
+// SilenceBeforeReset 是 SilentReset、SilentResetBeforeFrame 断开前不发数据的时长。
+const SilenceBeforeReset = 300 * time.Millisecond
 
 // DefaultModels 是没单独设置时每个账号的模型目录。
 var DefaultModels = []string{"claude-sonnet-4.5", "claude-haiku-4.5", "claude-sonnet-5.5", "claude-opus-5.5"}
@@ -270,17 +277,23 @@ func (u *Upstream) generate(w http.ResponseWriter, r *http.Request) {
 		writeEvents(w, event("assistantResponseEvent", map[string]any{"content": text}))
 		_, _ = w.Write(kiro.EncodeException("validationError",
 			[]byte(`{"message":"Improperly formed request.","reason":"CONTENT_POLICY_BLOCKED"}`)))
-	case DropMidStream:
+	case DropMidStream, SilentReset:
 		w.Header().Set("Content-Type", "application/vnd.amazon.eventstream")
 		writeEvents(w, event("assistantResponseEvent", map[string]any{"content": text}))
 		w.(http.Flusher).Flush()
+		if status == SilentReset {
+			time.Sleep(SilenceBeforeReset)
+		}
 		if conn, _, err := w.(http.Hijacker).Hijack(); err == nil {
 			conn.Close()
 		}
-	case DropBeforeFrame, StallBeforeFrame:
+	case DropBeforeFrame, StallBeforeFrame, SilentResetBeforeFrame:
 		w.Header().Set("Content-Type", "application/vnd.amazon.eventstream")
 		w.WriteHeader(http.StatusOK)
 		w.(http.Flusher).Flush()
+		if status == SilentResetBeforeFrame {
+			time.Sleep(SilenceBeforeReset)
+		}
 		if status == StallBeforeFrame {
 			<-r.Context().Done()
 		} else if conn, _, err := w.(http.Hijacker).Hijack(); err == nil {
