@@ -19,6 +19,8 @@ func ErrorType(status int) string {
 		return "rate_limit_error"
 	case http.StatusServiceUnavailable, 529:
 		return "overloaded_error"
+	case http.StatusGatewayTimeout:
+		return "timeout_error"
 	default:
 		if status >= 400 && status < 500 {
 			return "invalid_request_error"
