@@ -517,3 +517,56 @@ func TestGenerateMaxGap(t *testing.T) {
 		t.Fatal("非流式的最长间隔应为 0")
 	}
 }
+
+// 流内异常帧的类型两种写法都认：ThrottlingException 和 validationError。
+func TestStreamErrorStatus(t *testing.T) {
+	cases := map[string]int{
+		"ThrottlingException":   http.StatusTooManyRequests,
+		"ValidationException":   http.StatusBadRequest,
+		"validationError":       http.StatusBadRequest,
+		"AccessDeniedException": http.StatusForbidden,
+		"InternalServerError":   http.StatusInternalServerError,
+		"SomethingElse":         http.StatusBadGateway,
+	}
+	for typ, want := range cases {
+		if got := streamErrorStatus(typ); got != want {
+			t.Errorf("%s → %d，期望 %d", typ, got, want)
+		}
+	}
+}
+
+// 生成中途的内容策略拦截（validationError，原因 CONTENT_POLICY_BLOCKED）按拒答结束、不当错误：已输出的内容保留，
+// 结束原因 refusal，上游原始的结束原因记 CONTENT_POLICY_BLOCKED。
+func TestGeneratePolicyBlocked(t *testing.T) {
+	frames := [][]byte{
+		ev("assistantResponseEvent", `{"content":"partial"}`),
+		EncodeException("validationError", []byte(`{"message":"Improperly formed request.","reason":"CONTENT_POLICY_BLOCKED"}`)),
+	}
+	srv, _, _ := upstream(t, http.StatusOK, frames...)
+	resp, err := NewClient(Options{RuntimeBase: srv.URL}).Generate(context.Background(), "", Credential{APIKey: "k"}, toolRequest(t, false), nil, false)
+	if err != nil || resp.Status != http.StatusOK {
+		t.Fatalf("非流式：%v %+v", err, resp)
+	}
+	raw, _ := io.ReadAll(resp.Body)
+	if gjson.GetBytes(raw, "stop_reason").String() != "refusal" || !strings.Contains(string(raw), "partial") ||
+		resp.Usage.StopReason != "refusal" || resp.Usage.UpstreamStopReason != "CONTENT_POLICY_BLOCKED" {
+		t.Fatalf("非流式：%s %+v", raw, resp.Usage)
+	}
+
+	srv2, _, _ := upstream(t, http.StatusOK, frames...)
+	resp, err = NewClient(Options{RuntimeBase: srv2.URL}).Generate(context.Background(), "", Credential{APIKey: "k"}, toolRequest(t, false), nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err = io.ReadAll(resp.Body)
+	var delta string
+	for _, e := range sse(t, string(raw)) {
+		if e[0] == "message_delta" {
+			delta = e[1]
+		}
+	}
+	if u := resp.StreamUsage(); err != nil || gjson.Get(delta, "delta.stop_reason").String() != "refusal" || !strings.Contains(string(raw), "partial") ||
+		u == nil || u.UpstreamStopReason != "CONTENT_POLICY_BLOCKED" {
+		t.Fatalf("流式：%v %s %+v", err, raw, u)
+	}
+}

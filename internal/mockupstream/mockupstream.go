@@ -40,6 +40,8 @@ const (
 	// Refusal 是输出前拒答：不回正文，只有上下文占用和 metadataEvent 的 stopReason CONTENT_FILTERED（带 CYBER 类别），
 	// 不发 meteringEvent（线上拒答都没有 credit 计量）。
 	Refusal = 2008
+	// PolicyBlocked 回一个正文事件后推来内容策略拦截（exception 帧 validationError，原因 CONTENT_POLICY_BLOCKED），不发计量。
+	PolicyBlocked = 2009
 )
 
 // DefaultModels 是没单独设置时每个账号的模型目录。
@@ -263,6 +265,11 @@ func (u *Upstream) generate(w http.ResponseWriter, r *http.Request) {
 		}
 		_, _ = w.Write(kiro.EncodeException("ThrottlingException",
 			[]byte(`{"message":"Too many requests, please wait before trying again.","reason":"USER_REQUEST_RATE_EXCEEDED"}`)))
+	case PolicyBlocked:
+		w.Header().Set("Content-Type", "application/vnd.amazon.eventstream")
+		writeEvents(w, event("assistantResponseEvent", map[string]any{"content": text}))
+		_, _ = w.Write(kiro.EncodeException("validationError",
+			[]byte(`{"message":"Improperly formed request.","reason":"CONTENT_POLICY_BLOCKED"}`)))
 	case DropMidStream:
 		w.Header().Set("Content-Type", "application/vnd.amazon.eventstream")
 		writeEvents(w, event("assistantResponseEvent", map[string]any{"content": text}))

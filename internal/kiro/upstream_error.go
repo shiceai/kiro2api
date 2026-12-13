@@ -64,12 +64,15 @@ const (
 	rawLimit     = 8 << 10
 )
 
-// 原因码（未实抓核对）。
+// 原因码（未实抓核对）。CONTENT_POLICY_BLOCKED 是内容策略拦截（2026-12 线上见到，流里的拦截按拒答结束，见
+// assembler.handle）：换号重发多半还被拦，算请求本身的问题，不冷却账号。
 var (
 	quotaReasons     = []string{"MONTHLY_REQUEST_COUNT", "OVERAGE_REQUEST_LIMIT_EXCEEDED"}
 	rateLimitReasons = []string{"USER_REQUEST_RATE_EXCEEDED", "CREDIT_CONSUMPTION_RATE_EXCEEDED", "SERVICE_REQUEST_RATE_EXCEEDED"}
-	clientReasons    = []string{"TOOL_USE_RESULT_MISMATCH", "TOOL_SCHEMA_INVALID"}
+	clientReasons    = []string{"TOOL_USE_RESULT_MISMATCH", "TOOL_SCHEMA_INVALID", reasonContentPolicyBlocked}
 )
+
+const reasonContentPolicyBlocked = "CONTENT_POLICY_BLOCKED"
 
 // ClassifyError 把上游错误（状态码、响应头、正文）分类。now 用于换算 Retry-After。
 func ClassifyError(status int, header http.Header, raw []byte, now time.Time) UpstreamError {
@@ -145,19 +148,21 @@ func classify(status int, reason, typ, message, raw string) ErrorKind {
 }
 
 // streamErrorStatus 给流里的 exception 帧定一个 HTTP 状态，用于分类和回给客户端（依据：AWS 错误类型的常见语义）。
+// 类型有两种写法：ThrottlingException 和 validationError（2026-12 线上内容策略拦截的帧是后者），去掉后缀、不分大小写比较。
 func streamErrorStatus(typ string) int {
-	switch typ {
-	case "ThrottlingException", "ServiceQuotaExceededException":
+	name := strings.ToLower(strings.TrimSuffix(strings.TrimSuffix(typ, "Exception"), "Error"))
+	switch name {
+	case "throttling", "servicequotaexceeded":
 		return http.StatusTooManyRequests
-	case "ValidationException":
+	case "validation":
 		return http.StatusBadRequest
-	case "AccessDeniedException":
+	case "accessdenied":
 		return http.StatusForbidden
-	case "ResourceNotFoundException":
+	case "resourcenotfound":
 		return http.StatusNotFound
-	case "ServiceUnavailableException":
+	case "serviceunavailable":
 		return http.StatusServiceUnavailable
-	case "InternalServerException":
+	case "internalserver":
 		return http.StatusInternalServerError
 	default:
 		return http.StatusBadGateway

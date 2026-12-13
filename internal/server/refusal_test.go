@@ -72,3 +72,41 @@ func TestRefusal(t *testing.T) {
 		t.Fatalf("拒答也算成功：%d", list.Total)
 	}
 }
+
+// 生成中途的内容策略拦截（CONTENT_POLICY_BLOCKED）按拒答回给客户端：Messages 是 200、stop_reason refusal，OpenAI 是
+// finish_reason content_filter；不换号、不冷却账号，用量记成功并记下上游原始的结束原因。
+func TestPolicyBlocked(t *testing.T) {
+	up := mockupstream.New()
+	svc, st := newTestServiceWith(t, up)
+	srv := httptest.NewServer(svc.Router())
+	defer srv.Close()
+	importTestAccount(t, srv, "ksk_block")
+	auth := map[string]string{"x-api-key": createTestKey(t, srv, `{"name":"k"}`)}
+
+	up.Script("ksk_block", mockupstream.PolicyBlocked, mockupstream.PolicyBlocked)
+	resp := doReq(t, srv, http.MethodPost, "/v1/messages", auth, messagesBody("block me"))
+	body := readBody(resp)
+	if resp.StatusCode != http.StatusOK || gjson.Get(body, "stop_reason").String() != "refusal" || gjson.Get(body, "content.0.text").String() == "" {
+		t.Fatalf("Messages：%d %s", resp.StatusCode, body)
+	}
+	resp = doReq(t, srv, http.MethodPost, "/v1/chat/completions", auth, `{"model":"claude-sonnet-4.5","messages":[{"role":"user","content":"block me"}]}`)
+	body = readBody(resp)
+	if resp.StatusCode != http.StatusOK || gjson.Get(body, "choices.0.finish_reason").String() != "content_filter" {
+		t.Fatalf("Chat Completions：%d %s", resp.StatusCode, body)
+	}
+	// 账号没被冷却：下一个请求照常。
+	if resp := doReq(t, srv, http.MethodPost, "/v1/messages", auth, messagesBody("hi")); resp.StatusCode != http.StatusOK {
+		t.Fatalf("拦截后的请求：%d %s", resp.StatusCode, readBody(resp))
+	}
+
+	logs := waitUsage(t, st, 3)
+	for _, rec := range logs[1:] {
+		var d store.UsageDetail
+		if err := json.Unmarshal(rec.Detail, &d); err != nil {
+			t.Fatal(err)
+		}
+		if rec.StatusCode != http.StatusOK || d.StopReason != "refusal" || d.UpstreamStopReason != "CONTENT_POLICY_BLOCKED" || len(d.Attempts) != 1 {
+			t.Fatalf("拦截记录：%+v %s", rec.UsageRecord, rec.Detail)
+		}
+	}
+}

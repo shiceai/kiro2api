@@ -125,12 +125,18 @@ func (a *assembler) handle(f frame) bool {
 		if len(raw) == 0 {
 			raw, _ = json.Marshal(map[string]string{"reason": f.headers[":error-code"], "message": f.headers[":error-message"]})
 		}
+		if a.policyBlocked(raw) {
+			return true
+		}
 		a.err = &StreamError{UpstreamError: ClassifyError(http.StatusBadGateway, nil, raw, time.Now())}
 		return false
 	case "exception":
 		typ := f.headers[":exception-type"]
 		if typ == "ContentLengthExceededException" {
 			a.setStop("max_tokens") // 输出到了上限，不是错误
+			return true
+		}
+		if a.policyBlocked(f.payload) {
 			return true
 		}
 		h := http.Header{}
@@ -246,6 +252,22 @@ func (a *assembler) stopDetails() map[string]any {
 		d["explanation"] = a.refusalExplanation
 	}
 	return d
+}
+
+// policyBlocked 处理内容策略拦截：上游在生成中途推来流内错误（2026-12 线上：exception 帧 validationError，原因
+// CONTENT_POLICY_BLOCKED，说明却是 "Improperly formed request."，几个账号都一样）。和内容过滤一样按拒答结束，不当错误：
+// 换号重发多半还被拦，官方 API 的内容拦截也是 stop_reason refusal。原始值记成 CONTENT_POLICY_BLOCKED。
+// 是拦截时返回 true，流照常结束。
+func (a *assembler) policyBlocked(raw []byte) bool {
+	var e struct {
+		Reason string `json:"reason"`
+	}
+	if json.Unmarshal(raw, &e) != nil || e.Reason != reasonContentPolicyBlocked {
+		return false
+	}
+	a.native = reasonContentPolicyBlocked
+	a.setStop("refusal")
+	return true
 }
 
 // setStop 记下结束原因；拒答一旦确定不再被覆盖。
