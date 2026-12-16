@@ -117,11 +117,18 @@ func writeRelayError(w http.ResponseWriter, r *http.Request, err error, model st
 	if !errors.As(err, &re) {
 		re = &relay.Error{Status: http.StatusServiceUnavailable, Code: "UNAVAILABLE", Message: "upstream is temporarily unavailable, retry later", Err: err}
 	}
-	// 内部原因只进日志。
-	slog.WarnContext(r.Context(), "生成请求失败", "model", model, "stream", stream,
+	// 内部原因只进日志。调用方被暂停时暂停开始已记过 WARN，之后每次拒绝只记 INFO。
+	level := slog.LevelWarn
+	if re.NoRetry {
+		level = slog.LevelInfo
+	}
+	slog.Log(r.Context(), level, "生成请求失败", "model", model, "stream", stream,
 		"status", re.Status, "retry_after", re.RetryAfter, "err", re.Err)
 	if re.RetryAfter > 0 {
 		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(re.RetryAfter.Seconds()))))
+	}
+	if re.NoRetry {
+		w.Header().Set("x-should-retry", "false")
 	}
 	msg := re.Message
 	if re.Status >= 500 {

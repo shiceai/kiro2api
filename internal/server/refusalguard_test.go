@@ -35,8 +35,8 @@ func TestRefusalGuardAdmin(t *testing.T) {
 	}
 	resp := doReq(t, srv, http.MethodPost, "/v1/messages", h, messagesBody("hi"))
 	if body := readBody(resp); resp.StatusCode != http.StatusTooManyRequests || resp.Header.Get("Retry-After") == "" ||
-		!strings.Contains(body, `"rate_limit_error"`) {
-		t.Fatalf("应被暂停：%d %q %s", resp.StatusCode, resp.Header.Get("Retry-After"), body)
+		resp.Header.Get("x-should-retry") != "false" || !strings.Contains(body, `"rate_limit_error"`) {
+		t.Fatalf("应被暂停：%d %q %q %s", resp.StatusCode, resp.Header.Get("Retry-After"), resp.Header.Get("x-should-retry"), body)
 	}
 
 	var list struct {

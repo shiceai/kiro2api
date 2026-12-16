@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -374,14 +375,16 @@ func (r *Relay) rejectIfRefusing(ctx context.Context, cfg *runtimeConfig, req Re
 	if p.Scope == RefusalScopeSession {
 		who = "this conversation"
 	}
-	r.RecordRejected(ctx, req, start, http.StatusTooManyRequests, KindRefusalGuard, fmt.Sprintf(
-		"paused by the refusal guard until %s: %d refusals in 10 minutes (%s %s)",
-		p.Until.Format(time.RFC3339), p.Refusals, p.Scope, p.ID))
+	reason := fmt.Sprintf("paused by the refusal guard until %s: %d refusals in 10 minutes (%s %s)",
+		p.Until.Format(time.RFC3339), p.Refusals, p.Scope, p.ID)
+	r.RecordRejected(ctx, req, start, http.StatusTooManyRequests, KindRefusalGuard, reason)
 	return &Error{
 		Status:     http.StatusTooManyRequests,
 		Code:       "RESOURCE_EXHAUSTED",
 		Message:    "too many recent requests from " + who + " were refused by the model, retry later",
 		RetryAfter: retryAfter(time.Until(p.Until)),
+		NoRetry:    true,
+		Err:        errors.New(reason),
 	}
 }
 

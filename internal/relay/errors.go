@@ -15,13 +15,16 @@ import (
 // Error 是生成失败时交给入站协议层的类型化错误。
 //
 // Status、Code、Message 可以直接返回给客户端，不含上游地址、账号、额度等内部细节；
-// RetryAfter > 0 时应带 Retry-After 头；Err 是内部原因，只进日志。
+// RetryAfter > 0 时应带 Retry-After 头；NoRetry 时应带 x-should-retry: false；Err 是内部原因，只进日志。
 type Error struct {
 	Status     int
 	Code       string // 错误状态名（gRPC 风格），如 INVALID_ARGUMENT、RESOURCE_EXHAUSTED、UNAVAILABLE
 	Message    string
 	RetryAfter time.Duration
-	Err        error
+	// NoRetry 表示调用方被暂停（如拒答保护），到期前重试也不会成功：官方 SDK 看到 x-should-retry: false 就不自动重试。
+	// 暂停开始时已记 WARN 并告警，之后每次拒绝只记 INFO。
+	NoRetry bool
+	Err     error
 }
 
 func (e *Error) Error() string {
