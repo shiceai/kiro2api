@@ -58,6 +58,7 @@ var failureSources = map[string]string{
 	KindRequestTooLarge:                 SourceGateway,
 	KindRemoteImage:                     SourceGateway,
 	KindPoolPaused:                      SourceGateway,
+	KindRefusalGuard:                    SourceGateway,
 	KindModelNotFound:                   SourceGateway,
 	KindNoAccount:                       SourceGateway,
 	KindStreamIdle:                      SourceGateway,
@@ -72,7 +73,7 @@ func FailureSource(kind string) string {
 }
 
 // callerKinds 是调用方自己造成的失败：请求本身有错（上游回 4xx 或转换时就发现）、图片地址下载不了、客户端断开、被 Key 的额度或允许的
-// 模型拦下、模型不存在。概览的请求健康不把它们算进可用率。
+// 模型拦下、模型不存在、拒答太多被暂停。概览的请求健康不把它们算进可用率。
 var callerKinds = map[string]bool{
 	string(kiro.KindClientError): true,
 	KindInvalidRequest:           true,
@@ -82,6 +83,7 @@ var callerKinds = map[string]bool{
 	KindKeyQuota:                 true,
 	KindModelNotAllowed:          true,
 	KindModelNotFound:            true,
+	KindRefusalGuard:             true,
 }
 
 // CallerFailure 报告失败分类是不是调用方自己造成的（见 callerKinds）。

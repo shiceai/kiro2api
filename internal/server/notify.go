@@ -356,6 +356,8 @@ func (s *Service) relayEventMessage(ctx context.Context, e relay.Event) (notify.
 			},
 			Key: key(e.Type, e.AccountID), Throttle: accountThrottle,
 		}, true
+	case relay.EventRefusalGuard:
+		return s.refusalGuardMessage(ctx, e), true
 	case relay.EventPoolResumed:
 		how := "暂停到时自动恢复"
 		if e.Manual {

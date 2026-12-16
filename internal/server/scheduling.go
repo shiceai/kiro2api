@@ -42,6 +42,13 @@ type schedulingView struct {
 	// TOSPause、TOSPauseHours 是封禁后全池暂停的开关和时长（小时），见 relay.Policy.TOSPause。
 	TOSPause      bool `json:"tos_pause"`
 	TOSPauseHours int  `json:"tos_pause_hours"`
+	// RefusalGuard 到 RefusalAccountLimit 是拒答保护的开关和上限（见 relay.Policy.RefusalGuard），RefusalPauseMinutes 是
+	// 调用方第一次被暂停的时长（分钟）。
+	RefusalGuard        bool `json:"refusal_guard"`
+	RefusalUserLimit    int  `json:"refusal_user_limit"`
+	RefusalSessionLimit int  `json:"refusal_session_limit"`
+	RefusalAccountLimit int  `json:"refusal_account_limit"`
+	RefusalPauseMinutes int  `json:"refusal_pause_minutes"`
 }
 
 // schedulingSetting 存在 settings 的 scheduling 键，默认值是 relay.DefaultPolicy。
@@ -79,6 +86,11 @@ func schedulingFromPolicy(p relay.Policy) schedulingView {
 		StickyTTL:           secs(p.StickyTTL),
 		TOSPause:            p.TOSPause,
 		TOSPauseHours:       int(p.TOSPauseWindow / time.Hour),
+		RefusalGuard:        p.RefusalGuard,
+		RefusalUserLimit:    p.RefusalUserLimit,
+		RefusalSessionLimit: p.RefusalSessionLimit,
+		RefusalAccountLimit: p.RefusalAccountLimit,
+		RefusalPauseMinutes: int(p.RefusalPause / time.Minute),
 	}
 }
 
@@ -102,6 +114,11 @@ func (v schedulingView) policy() relay.Policy {
 		StickyTTL:           dur(v.StickyTTL),
 		TOSPause:            v.TOSPause,
 		TOSPauseWindow:      time.Duration(v.TOSPauseHours) * time.Hour,
+		RefusalGuard:        v.RefusalGuard,
+		RefusalUserLimit:    v.RefusalUserLimit,
+		RefusalSessionLimit: v.RefusalSessionLimit,
+		RefusalAccountLimit: v.RefusalAccountLimit,
+		RefusalPause:        time.Duration(v.RefusalPauseMinutes) * time.Minute,
 	}
 }
 
@@ -141,7 +158,8 @@ func (v *schedulingView) UnmarshalJSON(b []byte) error {
 
 // validate 检查取值范围。额度刷新间隔 0 表示关闭，
 // 开启时 5 分钟到 2 小时：太频繁会给上游添无谓的请求。流式空闲超时 0 表示不断开，开启时 30 秒到 10 分钟：
-// 太短会误断正常的长思考。会话粘性的闲置失效 5 分钟到 24 小时。
+// 太短会误断正常的长思考。会话粘性的闲置失效 5 分钟到 24 小时。拒答保护的账号上限 0 表示不按账号冷却，开启时不低于 10：
+// 太低会因为零星的拒答冷却账号。
 func (v schedulingView) validate() error {
 	checks := []struct {
 		name     string
@@ -160,6 +178,9 @@ func (v schedulingView) validate() error {
 		{"low_quota", v.LowQuota, 0, 50},
 		{"sticky_ttl", v.StickyTTL, 300, 86400},
 		{"tos_pause_hours", v.TOSPauseHours, 1, 72},
+		{"refusal_user_limit", v.RefusalUserLimit, 5, 1000},
+		{"refusal_session_limit", v.RefusalSessionLimit, 3, 500},
+		{"refusal_pause_minutes", v.RefusalPauseMinutes, 5, 1440},
 	}
 	for _, c := range checks {
 		if c.val < c.min || c.val > c.max {
@@ -181,6 +202,9 @@ func (v schedulingView) validate() error {
 	}
 	if v.StreamIdle != 0 && (v.StreamIdle < 30 || v.StreamIdle > 600) {
 		return fmt.Errorf("stream_idle must be 0 (off) or between 30 and 600")
+	}
+	if v.RefusalAccountLimit != 0 && (v.RefusalAccountLimit < 10 || v.RefusalAccountLimit > 5000) {
+		return fmt.Errorf("refusal_account_limit must be 0 (off) or between 10 and 5000")
 	}
 	return nil
 }

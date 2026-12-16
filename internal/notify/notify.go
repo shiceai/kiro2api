@@ -30,6 +30,7 @@ const (
 	EventQuotaAccount    = "quota_account"    // 单个账号的 credit 用到额度告警线
 	EventQuotaPool       = "quota_pool"       // 启用账号合计的 credit 用到额度告警线
 	EventModelRestricted = "model_restricted" // 上游限制了账号的模型（模型访问受限）
+	EventRefusalGuard    = "refusal_guard"    // 拒答过多：调用方被暂停，或账号冷却
 	eventTest            = "test"             // 管理端的发送测试，不受开关限制
 )
 
@@ -46,6 +47,7 @@ var defaultEvents = map[string]bool{
 	EventQuotaAccount:    false,
 	EventQuotaPool:       true,
 	EventModelRestricted: true,
+	EventRefusalGuard:    true,
 }
 
 // 额度告警线的个数上限和默认值（用掉的百分比）。

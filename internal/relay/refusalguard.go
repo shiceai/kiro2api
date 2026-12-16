@@ -1,0 +1,411 @@
+package relay
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/shiceai/kiro2api/internal/kiro"
+	"github.com/shiceai/kiro2api/internal/pool"
+	"github.com/shiceai/kiro2api/internal/store"
+)
+
+// 拒答保护（Policy.RefusalGuard，默认开）：上游在一个账号上的拒答多了，会限制这个账号的模型（见 kiro.KindModelRestricted），
+// 一个调用方反复发会被拒答的内容，就能把号池里的账号挨个连累。按三层数拒答（拿到上游回复、停止原因是 refusal 的请求；
+// 模型访问受限不算，那是限制的结果）：
+//
+//   - 下游用户：同一 API Key 下按 Request.EndUser 认，没带时按客户端 IP。10 分钟内拒答达到 Policy.RefusalUserLimit、
+//     且占它同期请求的一半以上时，暂停它 Policy.RefusalPause。
+//   - 会话：同一下游用户的同一对话（Request.Session，没有时按发给上游的会话 ID）。10 分钟内拒答达到
+//     Policy.RefusalSessionLimit 时暂停这个对话 Policy.RefusalPause，同一用户的其他对话不受影响。
+//   - 账号：30 分钟内一个账号的拒答达到 Policy.RefusalAccountLimit 时，这个账号的全部模型冷却 refusalAccountCooldown。
+//     拒答分散在很多调用方时前两层拦不住，靠这层兜底。
+//
+// 暂停结束后 refusalStrikeReset 内同一调用方再被暂停，时长翻倍，最多 refusalMaxPause。被暂停的调用方的请求在网关直接拒绝：
+// 429，Retry-After 到暂停结束，用量记一条（分类 KindRefusalGuard）。计数和暂停只在内存里，重启后清空；管理端可以提前解除。
+
+// KindRefusalGuard 是被拒答保护拦下的请求在用量里的失败分类，也是账号因拒答过多冷却时的冷却原因。
+const KindRefusalGuard = "refusal_guard"
+
+const (
+	refusalCallerWindow    = 10 * time.Minute // 下游用户、会话数拒答的时间窗
+	refusalAccountWindow   = 30 * time.Minute // 账号数拒答的时间窗
+	refusalAccountCooldown = time.Hour
+	refusalMaxPause        = 24 * time.Hour
+	refusalStrikeReset     = 24 * time.Hour // 上次暂停结束后多久内再触发算"再次"，时长翻倍
+	// refusalGuardLimit 是下游用户、会话各自最多跟踪的个数：满了以后新出现的不再计数（已经在跟踪的照常）。
+	refusalGuardLimit = 100_000
+	// refusalSweepInterval 是清理不再活跃的计数的间隔。
+	refusalSweepInterval = time.Minute
+)
+
+// 拒答保护暂停的对象（RefusalPause.Scope）。
+const (
+	RefusalScopeUser    = "user"    // 下游用户（没带下游用户时是客户端 IP）
+	RefusalScopeSession = "session" // 下游用户的一个对话
+)
+
+// RefusalPause 是被拒答保护暂停的一个调用方。
+type RefusalPause struct {
+	// ID 是这个调用方的标识（管理端解除暂停用），同一调用方每次暂停相同。
+	ID       string
+	Scope    string // RefusalScope*
+	APIKeyID int64
+	// EndUser 是下游用户，没带时为空、按 ClientIP 认。
+	EndUser  string
+	ClientIP string
+	// Session、SessionSource 是暂停的对话（Scope 是会话时）：会话标识（过长时截短）和它的来源。
+	Session       string
+	SessionSource string
+	Model         string // 触发暂停的那次拒答请求的模型
+	Refusals      int    // 触发时 10 分钟内的拒答数
+	Requests      int    // 触发时 10 分钟内的请求数（拿到上游回复的）
+	Strikes       int    // 第几次暂停（暂停结束后 refusalStrikeReset 内再触发才累计）
+	Since, Until  time.Time
+}
+
+// refusalBucket 是一分钟里的请求数和拒答数。
+type refusalBucket struct {
+	minute          int64 // Unix 分钟
+	refusals, total int
+}
+
+// refusalCounter 是按分钟分桶的滑动窗口计数，窗口是桶数分钟。
+type refusalCounter struct {
+	buckets []refusalBucket
+}
+
+func newRefusalCounter(window time.Duration) refusalCounter {
+	return refusalCounter{buckets: make([]refusalBucket, int(window/time.Minute))}
+}
+
+func (c *refusalCounter) add(now time.Time, refusal bool) {
+	m := now.Unix() / 60
+	b := &c.buckets[m%int64(len(c.buckets))]
+	if b.minute != m {
+		*b = refusalBucket{minute: m}
+	}
+	b.total++
+	if refusal {
+		b.refusals++
+	}
+}
+
+// sum 返回窗口内的拒答数和请求数。
+func (c *refusalCounter) sum(now time.Time) (refusals, total int) {
+	m := now.Unix() / 60
+	for _, b := range c.buckets {
+		if m-b.minute < int64(len(c.buckets)) {
+			refusals += b.refusals
+			total += b.total
+		}
+	}
+	return refusals, total
+}
+
+func (c *refusalCounter) reset() {
+	clear(c.buckets)
+}
+
+// idle 报告窗口内是否没有计数。
+func (c *refusalCounter) idle(now time.Time) bool {
+	_, total := c.sum(now)
+	return total == 0
+}
+
+// refusalCaller 是一个下游用户或会话的计数和暂停状态。
+type refusalCaller struct {
+	counter refusalCounter
+	pause   RefusalPause // Until 为零值或已过去表示没在暂停
+}
+
+func (c *refusalCaller) paused(now time.Time) bool {
+	return now.Before(c.pause.Until)
+}
+
+// refusalGuard 是拒答保护的计数和暂停状态，可并发使用。
+type refusalGuard struct {
+	mu       sync.Mutex
+	users    map[string]*refusalCaller
+	sessions map[string]*refusalCaller
+	accounts map[int64]*refusalCounter
+	swept    time.Time
+}
+
+func newRefusalGuard() *refusalGuard {
+	return &refusalGuard{users: map[string]*refusalCaller{}, sessions: map[string]*refusalCaller{}, accounts: map[int64]*refusalCounter{}}
+}
+
+// refusalKeys 返回请求所属的下游用户和会话的键；认不出时为空（如没有 IP 的内部请求、没有会话标识）。
+// 会话的键包含下游用户：不同用户恰好发了同样的第一条消息（派生出同一个会话 ID）不会算成同一个对话。
+func refusalKeys(req Request) (user, session, sessionID, sessionSource string) {
+	switch {
+	case req.EndUser != "":
+		user = fmt.Sprintf("%d\x00u\x00%s", req.APIKeyID, req.EndUser)
+	case req.ClientIP != "":
+		user = fmt.Sprintf("%d\x00ip\x00%s", req.APIKeyID, req.ClientIP)
+	default:
+		return "", "", "", ""
+	}
+	sessionID, sessionSource = req.Session, req.SessionSource
+	if sessionID == "" && req.built != nil {
+		sessionID, sessionSource = req.built.ConversationID, store.SessionFirstMessage
+	}
+	if sessionID != "" {
+		session = user + "\x00" + sessionSource + "\x00" + sessionID
+	}
+	return user, session, sessionID, sessionSource
+}
+
+// refusalID 是调用方在管理端的标识：键的摘要，不暴露键里的内容。
+func refusalID(scope, key string) string {
+	sum := sha256.Sum256([]byte(scope + "\x00" + key))
+	return hex.EncodeToString(sum[:8])
+}
+
+// sessionLabelLimit 是暂停记录里会话标识的最大长度。
+const sessionLabelLimit = 64
+
+// active 返回请求所属的、暂停中的调用方（下游用户优先），没有时为 nil。
+func (g *refusalGuard) active(req Request, now time.Time) *RefusalPause {
+	user, session, _, _ := refusalKeys(req)
+	if user == "" {
+		return nil
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if c := g.users[user]; c != nil && c.paused(now) {
+		p := c.pause
+		return &p
+	}
+	if c := g.sessions[session]; session != "" && c != nil && c.paused(now) {
+		p := c.pause
+		return &p
+	}
+	return nil
+}
+
+// refusalOutcome 是记一次请求后要做的事：新开始的暂停，和要冷却的账号（accountRefusals > 0 时）。
+type refusalOutcome struct {
+	paused          []RefusalPause
+	accountRefusals int
+}
+
+// note 记一次拿到上游回复的请求（refusal 表示被拒答），达到阈值时开始暂停、重置这一层的计数。
+func (g *refusalGuard) note(req Request, accountID int64, model string, refusal bool, p Policy, now time.Time) refusalOutcome {
+	var out refusalOutcome
+	user, session, sessionID, sessionSource := refusalKeys(req)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.sweepLocked(now)
+	base := RefusalPause{APIKeyID: req.APIKeyID, EndUser: req.EndUser, Model: model}
+	if req.EndUser == "" {
+		base.ClientIP = req.ClientIP
+	}
+	if user != "" {
+		c := g.callerLocked(g.users, user)
+		if c != nil {
+			c.counter.add(now, refusal)
+			n, total := c.counter.sum(now)
+			if refusal && p.RefusalUserLimit > 0 && n >= p.RefusalUserLimit && n*2 >= total {
+				pause := base
+				pause.Scope, pause.ID = RefusalScopeUser, refusalID(RefusalScopeUser, user)
+				out.paused = append(out.paused, c.start(pause, n, total, p.RefusalPause, now))
+			}
+		}
+	}
+	// 会话只数拒答：没被拒答过的对话不占内存。
+	if session != "" && refusal {
+		if c := g.callerLocked(g.sessions, session); c != nil {
+			c.counter.add(now, true)
+			n, total := c.counter.sum(now)
+			if p.RefusalSessionLimit > 0 && n >= p.RefusalSessionLimit {
+				pause := base
+				pause.Scope, pause.ID = RefusalScopeSession, refusalID(RefusalScopeSession, session)
+				pause.Session, pause.SessionSource = truncate(sessionID, sessionLabelLimit), sessionSource
+				out.paused = append(out.paused, c.start(pause, n, total, p.RefusalPause, now))
+			}
+		}
+	}
+	if refusal && accountID > 0 && p.RefusalAccountLimit > 0 {
+		c := g.accounts[accountID]
+		if c == nil {
+			cc := newRefusalCounter(refusalAccountWindow)
+			c = &cc
+			g.accounts[accountID] = c
+		}
+		c.add(now, true)
+		if n, _ := c.sum(now); n >= p.RefusalAccountLimit {
+			out.accountRefusals = n
+			c.reset()
+		}
+	}
+	return out
+}
+
+// callerLocked 返回键对应的计数，没有时新建；跟踪的个数已满时不新建，返回 nil。需持 g.mu。
+func (g *refusalGuard) callerLocked(m map[string]*refusalCaller, key string) *refusalCaller {
+	c := m[key]
+	if c == nil && len(m) < refusalGuardLimit {
+		c = &refusalCaller{counter: newRefusalCounter(refusalCallerWindow)}
+		m[key] = c
+	}
+	return c
+}
+
+// start 开始一次暂停：上次暂停结束后 refusalStrikeReset 内再触发时，时长按次数翻倍（最多 refusalMaxPause）。
+// 计数清零，暂停结束后重新数。
+func (c *refusalCaller) start(pause RefusalPause, refusals, total int, base time.Duration, now time.Time) RefusalPause {
+	strikes := 1
+	if prev := c.pause; !prev.Until.IsZero() && now.Sub(prev.Until) < refusalStrikeReset {
+		strikes = prev.Strikes + 1
+	}
+	d := base
+	for i := 1; i < strikes && d < refusalMaxPause; i++ {
+		d *= 2
+	}
+	d = min(d, refusalMaxPause)
+	pause.Refusals, pause.Requests, pause.Strikes = refusals, total, strikes
+	pause.Since, pause.Until = now, now.Add(d)
+	c.pause = pause
+	c.counter.reset()
+	return pause
+}
+
+// sweepLocked 每隔 refusalSweepInterval 清掉不再活跃的计数：窗口内没有计数、没在暂停，且上次暂停已经结束超过
+// refusalStrikeReset（不再影响翻倍）。需持 g.mu。
+func (g *refusalGuard) sweepLocked(now time.Time) {
+	if now.Sub(g.swept) < refusalSweepInterval {
+		return
+	}
+	g.swept = now
+	for _, m := range []map[string]*refusalCaller{g.users, g.sessions} {
+		for k, c := range m {
+			if c.counter.idle(now) && !c.paused(now) && (c.pause.Until.IsZero() || now.Sub(c.pause.Until) >= refusalStrikeReset) {
+				delete(m, k)
+			}
+		}
+	}
+	for id, c := range g.accounts {
+		if c.idle(now) {
+			delete(g.accounts, id)
+		}
+	}
+}
+
+// list 返回暂停中的调用方，最近开始的在前。
+func (g *refusalGuard) list(now time.Time) []RefusalPause {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var out []RefusalPause
+	for _, m := range []map[string]*refusalCaller{g.users, g.sessions} {
+		for _, c := range m {
+			if c.paused(now) {
+				out = append(out, c.pause)
+			}
+		}
+	}
+	slices.SortFunc(out, func(a, b RefusalPause) int { return b.Since.Compare(a.Since) })
+	return out
+}
+
+// resume 提前结束标识为 id 的暂停，没找到（或已经结束）时返回 false。结束时间记成现在：之后再触发仍算"再次"，时长翻倍。
+func (g *refusalGuard) resume(id string, now time.Time) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, m := range []map[string]*refusalCaller{g.users, g.sessions} {
+		for _, c := range m {
+			if c.pause.ID == id && c.paused(now) {
+				c.pause.Until = now
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// clearAll 清掉全部计数和暂停（关闭拒答保护时）。
+func (g *refusalGuard) clearAll() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	clear(g.users)
+	clear(g.sessions)
+	clear(g.accounts)
+}
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n]
+}
+
+// RefusalPauses 返回被拒答保护暂停中的调用方（管理端看），最近开始的在前。
+func (r *Relay) RefusalPauses() []RefusalPause {
+	return r.guard.list(time.Now())
+}
+
+// ResumeRefusal 提前解除一个调用方的暂停（管理端操作），没在暂停时返回 false。
+func (r *Relay) ResumeRefusal(ctx context.Context, id string) bool {
+	if !r.guard.resume(id, time.Now()) {
+		return false
+	}
+	slog.InfoContext(ctx, "已手动解除拒答保护的暂停", "id", id)
+	return true
+}
+
+// rejectIfRefusing 在请求的调用方被拒答保护暂停中时记一条用量并返回 429，否则返回 nil。
+// 给客户端的说明只说被拒答太多、稍后再试；用量里记暂停的对象和原因（管理端看）。
+func (r *Relay) rejectIfRefusing(ctx context.Context, cfg *runtimeConfig, req Request, start time.Time) *Error {
+	if !cfg.policy.RefusalGuard || req.APIKeyID <= 0 {
+		return nil
+	}
+	p := r.guard.active(req, start)
+	if p == nil {
+		return nil
+	}
+	who := "this user"
+	if p.Scope == RefusalScopeSession {
+		who = "this conversation"
+	}
+	r.RecordRejected(ctx, req, start, http.StatusTooManyRequests, KindRefusalGuard, fmt.Sprintf(
+		"paused by the refusal guard until %s: %d refusals in 10 minutes (%s %s)",
+		p.Until.Format(time.RFC3339), p.Refusals, p.Scope, p.ID))
+	return &Error{
+		Status:     http.StatusTooManyRequests,
+		Code:       "RESOURCE_EXHAUSTED",
+		Message:    "too many recent requests from " + who + " were refused by the model, retry later",
+		RetryAfter: retryAfter(time.Until(p.Until)),
+	}
+}
+
+// noteRefusal 把一次拿到上游回复的请求记进拒答保护：调用方达到阈值时暂停并告警；账号达到阈值时冷却它的全部模型并告警。
+// 内部请求（账号检测、测量系统提示）不算。
+func (r *Relay) noteRefusal(ctx context.Context, cfg *runtimeConfig, req Request, account *pool.Account, model string, u *kiro.Usage) {
+	if !cfg.policy.RefusalGuard || req.APIKeyID <= 0 || u == nil {
+		return
+	}
+	refusal := u.StopReason == "refusal" && !kiro.ModelRestricted(u.RefusalExplanation)
+	now := time.Now()
+	out := r.guard.note(req, account.ID, req.requestModel(), refusal, cfg.policy, now)
+	for _, p := range out.paused {
+		slog.WarnContext(ctx, "拒答过多，暂停调用方", "scope", p.Scope, "id", p.ID, "api_key_id", p.APIKeyID,
+			"end_user", p.EndUser, "client_ip", p.ClientIP, "refusals", p.Refusals, "requests", p.Requests,
+			"strikes", p.Strikes, "until", p.Until.Format(time.RFC3339))
+		pause := p
+		r.emit(Event{Type: EventRefusalGuard, Model: p.Model, Until: p.Until, Refusal: &pause})
+	}
+	if out.accountRefusals > 0 {
+		until := now.Add(refusalAccountCooldown)
+		r.pool.Cooldown(ctx, account.ID, until, KindRefusalGuard, account.ModelIDs()...)
+		slog.WarnContext(ctx, "账号拒答过多，冷却全部模型", "account_id", account.ID, "refusals", out.accountRefusals,
+			"until", until.Format(time.RFC3339))
+		r.emit(Event{Type: EventRefusalGuard, AccountID: account.ID, Model: model, Until: until, Refusals: out.accountRefusals})
+	}
+}

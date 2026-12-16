@@ -54,7 +54,8 @@ to downstream clients the way the official API would report it, and it ships wit
   tests accounts individually, and checks suspended accounts in one click to re-enable those that were reinstated
 - **Lower risk**: a fixed machine ID per key, and the declared client version follows Kiro's official releases automatically;
   optional warm-up for new accounts (gradual ramp-up) and request pacing; optional ban protection that pauses the whole pool for a
-  while after an account is suspended
+  while after an account is suspended; refusal protection that pauses a downstream user or conversation that gets too many refusals
+  in a short time, so upstream does not restrict the accounts' models
 - **Egress proxies**: a fixed egress proxy per account (http, https, socks5), with egress and latency-to-Kiro tests
 - **API keys**: expiry, token cap, allowed models, allowed account groups
 - **Overview**: today's requests, tokens, official-price cost and credits with day-over-day change; hourly request, token and latency
@@ -64,7 +65,7 @@ to downstream clients the way the official API would report it, and it ships wit
   upstream actually charged with their dollar value, and optional downstream billing; failures say whether the error came from the
   upstream or the gateway, with a request summary and the raw upstream error, and request bodies can optionally be saved;
   truncated or refused replies show their stop reason
-- **Alerts**: suspended accounts, invalid keys, no available account, credits running low, pool pause, failed proxy checks, low disk space
+- **Alerts**: suspended accounts, invalid keys, no available account, credits running low, pool pause, too many refusals, failed proxy checks, low disk space
   and more, sent to a generic webhook, DingTalk, Feishu, WeCom or Telegram
 - **Operations**: a health check listing what needs attention, background task results, process and host metrics, disk and database usage
 - **Admin console**: works on desktop and mobile, light and dark themes; brute-force protection for the admin password and an IP allowlist

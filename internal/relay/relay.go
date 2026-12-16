@@ -89,6 +89,8 @@ type Relay struct {
 	// restrictedAt 是各账号上次处理模型访问受限的时间（见 restricted.go），restrictMu 保护它。
 	restrictMu   sync.Mutex
 	restrictedAt map[int64]time.Time
+	// guard 是拒答保护的计数和暂停（见 refusalguard.go）。
+	guard *refusalGuard
 	// bg 是请求触发的后台任务（如刷新受限账号的目录），Close 时等它们结束。
 	bg sync.WaitGroup
 }
@@ -108,7 +110,7 @@ func (r *Relay) SetPricing(p *pricing.Service) {
 func New(client *kiro.Client, st *store.Store, enc store.Encryptor) *Relay {
 	r := &Relay{client: client, pool: pool.New(st, enc), store: st, enc: enc, usage: newUsageWriter(st),
 		capture: newCapturer(st), affinity: newAffinityStore(affinityLimit), overheads: newOverheadTable(), promptCache: promptcache.New(0),
-		thinking: newThinkingCache(thinkingMaxBytes)}
+		thinking: newThinkingCache(thinkingMaxBytes), guard: newRefusalGuard()}
 	r.cfg.Store(&runtimeConfig{})
 	r.SetPolicy(DefaultPolicy())
 	return r
@@ -462,11 +464,20 @@ func (r *Relay) Generate(ctx context.Context, req Request) (*Response, error) {
 		return nil, err
 	}
 	cfg := r.config() // 整个请求（含换号重试）用同一份配置
+	// 拒答保护暂停了这个调用方：不选号，直接拒绝。会话按客户端给的标识认，没给时转换后按会话 ID 再查一次。
+	if err := r.rejectIfRefusing(ctx, cfg, req, start); err != nil {
+		return nil, err
+	}
 	if err := r.inlineRemoteImages(ctx, cfg, req, start); err != nil {
 		return nil, err
 	}
 	if err := r.build(ctx, &req, start); err != nil {
 		return nil, err
+	}
+	if req.Session == "" {
+		if err := r.rejectIfRefusing(ctx, cfg, req, start); err != nil {
+			return nil, err
+		}
 	}
 	scope := pool.Scope(req.Groups)
 	model := req.built.Model
@@ -1032,6 +1043,7 @@ func (r *Relay) recordUsage(resp *Response) {
 		if usage.Estimated && usage.ContextPercent > 0 && resp.req.APIKeyID != MeasureKeyID {
 			r.noteContextUsage(c.lease.Account, c.lease.Model)
 		}
+		r.noteRefusal(logx.WithRequestID(context.Background(), resp.requestID), resp.cfg, resp.req, c.lease.Account, c.lease.Model, usage)
 	}
 	if ws := resp.trace.webSearch; ws != nil && usage != nil && usage.WebSearches > 0 {
 		ws.Requests, ws.Results = usage.WebSearches, up.SearchResults

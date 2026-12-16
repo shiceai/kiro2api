@@ -724,6 +724,36 @@ export interface Scheduling {
   // tos_pause 是封禁保护：账号被上游停用后整个号池暂停 tos_pause_hours 小时（1～72）。
   tos_pause: boolean
   tos_pause_hours: number
+  // refusal_guard 是拒答保护：下游用户（10 分钟内拒答 refusal_user_limit 次且过半）、会话（10 分钟内 refusal_session_limit 次）
+  // 暂停 refusal_pause_minutes 分钟，再次触发翻倍；账号 30 分钟内拒答 refusal_account_limit 次时冷却全部模型（0 表示不按账号冷却）。
+  refusal_guard: boolean
+  refusal_user_limit: number
+  refusal_session_limit: number
+  refusal_account_limit: number
+  refusal_pause_minutes: number
+}
+// RefusalPause 是被拒答保护暂停中的一个调用方（/api/admin/refusal-guard），时间是 Unix 毫秒。scope 是 user（下游用户，
+// 没带下游用户时按 client_ip 认）或 session（这个用户的一个对话，session 是会话标识）；refusals、requests 是触发时
+// 10 分钟内的拒答数和请求数，strikes 是第几次暂停。
+export interface RefusalPause {
+  id: string
+  scope: 'user' | 'session'
+  api_key_id: number
+  api_key_name: string
+  end_user: string
+  client_ip: string
+  session: string
+  session_source: string
+  model: string
+  refusals: number
+  requests: number
+  strikes: number
+  since: number
+  until: number
+}
+export interface RefusalPauses {
+  enabled: boolean
+  paused: RefusalPause[]
 }
 export type StickyMode = 'off' | 'preferred' | 'strict'
 export type Strategy = 'round_robin' | 'smart' | 'reset_first'
@@ -915,6 +945,7 @@ export type NotifyEvent =
   | 'quota_account'
   | 'quota_pool'
   | 'model_restricted'
+  | 'refusal_guard'
 // NotifySettings 是通知设置：各事件开关、实例名称（写进每条通知，区分多套部署）、显示时间用的时区（保存时取浏览器时区）。
 export interface NotifySettings {
   events: Partial<Record<NotifyEvent, boolean>>

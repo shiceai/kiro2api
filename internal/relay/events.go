@@ -11,6 +11,8 @@ const (
 	EventPoolResumed   = "pool_resumed"   // 全池暂停结束（到时或管理端手动恢复）
 	// EventModelRestricted 是上游限制了账号的模型（拒答说明是模型访问受限），这个模型已换号。
 	EventModelRestricted = "model_restricted"
+	// EventRefusalGuard 是拒答保护起作用：调用方（Event.Refusal）被暂停，或账号（Event.AccountID）冷却了全部模型。
+	EventRefusalGuard = "refusal_guard"
 	// EventQuotaRefreshed 是后台刷新了账号的额度或模型目录（号池已重新加载），服务层据此检查额度告警。
 	EventQuotaRefreshed = "quota_refreshed"
 )
@@ -22,9 +24,12 @@ type Event struct {
 	Model     string    // 涉及的模型（客户端请求的名字）
 	RetryAt   time.Time // EventNoAccount：最早有账号恢复的时间，不知道时为零值
 	Groups    []int64   // EventNoAccount：请求的 Key 限定的分组，不限时为空
-	Until     time.Time // EventPoolPaused：暂停到什么时候
+	Until     time.Time // EventPoolPaused、EventRefusalGuard：暂停（冷却）到什么时候
 	Manual    bool      // EventPoolResumed：是否管理端手动恢复
-	At        time.Time
+	// Refusal 是 EventRefusalGuard 里被暂停的调用方，账号冷却时为 nil；Refusals 是账号冷却时 30 分钟内的拒答数。
+	Refusal  *RefusalPause
+	Refusals int
+	At       time.Time
 }
 
 // SetEventHandler 设置事件回调，只能在开始服务前调用一次。回调在请求路径上同步执行，要快（不读库、不发网络请求）。

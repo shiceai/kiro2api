@@ -37,6 +37,8 @@ import type {
   PriceEntry,
   PricesView,
   ProbeResult,
+  RefusalPause,
+  RefusalPauses,
   Proxy,
   ProxyAddResult,
   ProxyScheme,
@@ -518,6 +520,7 @@ const schedulingDefaults: Scheduling = {
   quota_refresh: 900, low_quota: 10, stream_idle: 300,
   require_proxy: false, strategy: 'round_robin', sticky: true, sticky_mode: 'strict', sticky_ttl: 3600,
   tos_pause: false, tos_pause_hours: 6,
+  refusal_guard: true, refusal_user_limit: 30, refusal_session_limit: 10, refusal_account_limit: 60, refusal_pause_minutes: 30,
 }
 let scheduling: Scheduling = { ...schedulingDefaults }
 // 按套餐档次的默认并发上限，和服务端一样认不出档次的按 Pro。
@@ -529,7 +532,7 @@ let retention: RetentionSettings = { enabled: true, days: 90 }
 const notifyDefaults: NotifySettings = {
   events: {
     account_banned: true, token_invalid: true, no_account: true, pool_pause: true, proxy_failed: false, new_version: false,
-    disk_low: true, quota_account: false, quota_pool: true, model_restricted: true,
+    disk_low: true, quota_account: false, quota_pool: true, model_restricted: true, refusal_guard: true,
   },
   instance: '',
   timezone: '',
@@ -615,7 +618,7 @@ function keyView(k: DemoKey): ApiKey {
   }
 }
 // 失败分类的来源，同服务端 relay.failureSources（以服务端为准）。
-const gatewayKinds = ['key_quota', 'model_not_allowed', 'invalid_request', 'request_too_large', 'remote_image', 'pool_paused', 'model_not_found', 'no_account', 'stream_idle']
+const gatewayKinds = ['key_quota', 'model_not_allowed', 'invalid_request', 'request_too_large', 'remote_image', 'pool_paused', 'refusal_guard', 'model_not_found', 'no_account', 'stream_idle']
 function failureSource(r: UsageRecord): FailureSource | undefined {
   const kind = r.status_code >= 200 && r.status_code < 300 ? '' : r.detail?.error?.kind
   if (!kind) return undefined
@@ -683,7 +686,7 @@ const demoArchived: Omit<UsageSummary, 'refusals'> = {
   total_tokens: 428_000_000, cost_nanos: 612_400_000_000, unpriced: 0, credits: 7_650,
 }
 // callerKinds 同服务端 relay.CallerFailure：调用方自己造成的失败，不算进可用率；localKinds 是网关和网络的失败。
-const callerKinds = new Set(['client_error', 'invalid_request', 'request_too_large', 'remote_image', 'canceled', 'key_quota', 'model_not_allowed', 'model_not_found'])
+const callerKinds = new Set(['client_error', 'invalid_request', 'request_too_large', 'remote_image', 'canceled', 'key_quota', 'model_not_allowed', 'model_not_found', 'refusal_guard'])
 const localKinds = new Set(['no_account', 'pool_paused', 'stream_idle', 'transport', 'proxy'])
 // demoTotals 是全部用量的累计：内存里的记录加上假装已清理掉的那批。
 function demoTotals(): UsageTotals {
@@ -1474,6 +1477,24 @@ on('POST', '/notify/channels/(\\d+)/test', async (m) => {
 })
 // 演示站不模拟封号，号池不会暂停。
 on('POST', '/pool-pause/resume', () => ({ resumed: false }))
+
+// 拒答保护：演示一个被暂停的下游用户（团队共享 Key 下），可以提前解除；关了拒答保护时清空，和服务端一样。
+let refusalPauses: RefusalPause[] = [
+  {
+    id: '3f9a1c2e7b4d5a60', scope: 'user', api_key_id: 2, api_key_name: '团队共享', end_user: '1024', client_ip: '', session: '', session_source: '',
+    model: 'claude-sonnet-4.5', refusals: 42, requests: 47, strikes: 1, since: start - 12 * 60_000, until: start + 18 * 60_000,
+  },
+]
+on('GET', '/refusal-guard', (): RefusalPauses => {
+  if (!scheduling.refusal_guard) refusalPauses = []
+  const now = Date.now()
+  return { enabled: scheduling.refusal_guard, paused: refusalPauses.filter((p) => p.until > now) }
+})
+on('POST', '/refusal-guard/([0-9a-f]+)/resume', (m) => {
+  const before = refusalPauses.length
+  refusalPauses = refusalPauses.filter((p) => p.id !== m[1])
+  return { resumed: refusalPauses.length < before }
+})
 
 on('GET', '/prices', () => prices)
 on('POST', '/prices/sync', async () => {

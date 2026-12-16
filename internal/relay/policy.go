@@ -45,13 +45,21 @@ type Policy struct {
 	// 接着被连带。默认关：没有证据表明暂停能避免连带，而暂停期间所有请求都会失败。关闭时 TOSPauseWindow 保留，供再次开启。
 	TOSPause       bool
 	TOSPauseWindow time.Duration
+	// RefusalGuard 是拒答保护的开关（见 refusalguard.go）。RefusalUserLimit、RefusalSessionLimit 是下游用户、会话 10 分钟内
+	// 的拒答上限，RefusalAccountLimit 是账号 30 分钟内的拒答上限（0 表示不按账号冷却），RefusalPause 是调用方第一次被暂停的时长。
+	RefusalGuard        bool
+	RefusalUserLimit    int
+	RefusalSessionLimit int
+	RefusalAccountLimit int
+	RefusalPause        time.Duration
 }
 
 // DefaultPolicy 是未配置时的设置。5xx 休息时间按小号池取得较短：一两个号的池子不能因为一次 500
 // 整体停很久。等冷却默认 30 秒：容量不足（10 秒）、5xx 休息（30 秒）这类短冷却等得到，瞬时限流（60 秒起）和额度耗尽不等。
 // 流式空闲 300 秒：Kiro 把工具调用里很长的参数值生成完才一起发，模型写大文件时上游几分钟没有数据（Opus 5.5 约 33 token/秒，
 // 写 4,000 token 以上就超过 2 分钟）。上游自己连续约 240 秒没有数据就断开这个回复（见 kiro.StalledError），300 秒的空闲超时
-// 在那之前不会触发，留作上游行为变化时的兜底。
+// 在那之前不会触发，留作上游行为变化时的兜底。拒答保护的上限留了余量：正常使用时一个调用方 10 分钟里的拒答很少超过二三十次，
+// 也很少占到一半。
 func DefaultPolicy() Policy {
 	return Policy{
 		Concurrency:         pool.DefaultConcurrency,
@@ -69,6 +77,11 @@ func DefaultPolicy() Policy {
 		Sticky:              StickyStrict,
 		StickyTTL:           time.Hour,
 		TOSPauseWindow:      6 * time.Hour,
+		RefusalGuard:        true,
+		RefusalUserLimit:    30,
+		RefusalSessionLimit: 10,
+		RefusalAccountLimit: 60,
+		RefusalPause:        30 * time.Minute,
 	}
 }
 
@@ -81,6 +94,9 @@ func (r *Relay) SetPolicy(p Policy) {
 		r.pool.SetRequireProxy(p.RequireProxy)
 		r.pool.SetStrategy(p.Strategy)
 	})
+	if !p.RefusalGuard {
+		r.guard.clearAll()
+	}
 }
 
 // ConcurrencyLimit 返回号池里某账号当前生效的并发上限；账号不在号池里（停用、不存在）时返回 0。

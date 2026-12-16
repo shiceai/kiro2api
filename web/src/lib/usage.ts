@@ -27,6 +27,7 @@ export const resultLabels: Record<string, string> = {
   upstream_stalled: '上游空闲断开',
   model_restricted: '模型访问受限',
   pool_paused: '号池暂停',
+  refusal_guard: '拒答过多暂停',
 }
 
 // 失败来源：状态列在状态码前标出错误是谁给的（label），悬停说明里写全（hint）。

@@ -35,6 +35,11 @@ interface Form {
   stickyMin: number
   tosPause: boolean
   tosHours: number
+  refusalOn: boolean
+  refusalUser: number
+  refusalSession: number
+  refusalAccount: number
+  refusalPauseMin: number
 }
 const MIN = 60
 const QUOTA_DEFAULT_MIN = 15
@@ -84,6 +89,11 @@ function toForm(s: Scheduling): Form {
     stickyMin: s.sticky_ttl / MIN,
     tosPause: s.tos_pause,
     tosHours: s.tos_pause_hours,
+    refusalOn: s.refusal_guard,
+    refusalUser: s.refusal_user_limit,
+    refusalSession: s.refusal_session_limit,
+    refusalAccount: s.refusal_account_limit,
+    refusalPauseMin: s.refusal_pause_minutes,
   }
 }
 function toApi(f: Form): Scheduling {
@@ -109,6 +119,11 @@ function toApi(f: Form): Scheduling {
     sticky_ttl: r(f.stickyMin * MIN),
     tos_pause: f.tosPause,
     tos_pause_hours: r(f.tosHours),
+    refusal_guard: f.refusalOn,
+    refusal_user_limit: r(f.refusalUser),
+    refusal_session_limit: r(f.refusalSession),
+    refusal_account_limit: r(f.refusalAccount),
+    refusal_pause_minutes: r(f.refusalPauseMin),
   }
 }
 
