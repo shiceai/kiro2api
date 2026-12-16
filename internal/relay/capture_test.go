@@ -36,6 +36,27 @@ func captureBody() *kiro.MessagesRequest {
 	return req
 }
 
+// 工具参数按原文计字数；工具结果是内容块数组时文字计字数，图片计进媒体，不按 base64 原文计进文字。
+func TestSummaryCountsToolContent(t *testing.T) {
+	req, err := kiro.ParseMessagesRequest([]byte(`{"model":"m","max_tokens":10,"messages":[
+		{"role":"user","content":"截图"},
+		{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"shot","input":{"x":1}}]},
+		{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":[
+			{"type":"text","text":"屏幕"},
+			{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAAAAAAAAAAA"}}]}]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := summarizeRequest(req, 0)
+	// "截图" 2 + `{"x":1}` 7 + "屏幕" 2
+	if s.TextChars != 11 || s.FunctionCalls != 1 || s.FunctionResponses != 1 {
+		t.Fatalf("字数和工具计数不对：%+v", s)
+	}
+	if len(s.Media) != 1 || s.Media[0].MimeType != "image/png" || s.Media[0].Count != 1 || s.Media[0].Bytes != 9 {
+		t.Fatalf("工具结果里的图片应计进媒体：%+v", s.Media)
+	}
+}
+
 // 上游返回错误：用量详情里有请求的结构摘要（不含文字）和上游错误原文；没开保存正文时不存、不标。
 func TestFailureRecordsRequestSummary(t *testing.T) {
 	e := newEnv(t, "a")
@@ -49,7 +70,7 @@ func TestFailureRecordsRequestSummary(t *testing.T) {
 	if s == nil {
 		t.Fatal("失败的请求应有结构摘要")
 	}
-	if s.Bytes <= 0 || s.Turns != 3 || s.Roles["user"] != 2 || s.Roles["assistant"] != 1 || s.TextChars != 7 || s.SystemChars != 4 ||
+	if s.Bytes <= 0 || s.Turns != 3 || s.Roles["user"] != 2 || s.Roles["assistant"] != 1 || s.TextChars != 11 || s.SystemChars != 4 ||
 		s.FunctionCalls != 1 || s.FunctionResponses != 1 || s.Tools != 2 || len(s.OtherTools) != 1 || s.OtherTools[0] != "web_search_20250305" {
 		t.Fatalf("摘要的计数不对：%+v", s)
 	}

@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"encoding/json"
 	"sort"
 	"unicode/utf8"
 
@@ -69,7 +70,7 @@ func summarizeRequest(req *kiro.MessagesRequest, bytes int) *store.UsageRequestS
 	return s
 }
 
-// countBlock 把一个内容块计入摘要：文字和思考的字符数、图片和文档（按媒体类型）、工具调用和结果。
+// countBlock 把一个内容块计入摘要：文字、思考、工具参数和工具结果的字符数，图片和文档（按媒体类型），工具调用和结果的个数。
 func countBlock(s *store.UsageRequestSummary, media map[string]*store.UsageMedia, b kiro.Block) {
 	s.TextChars += utf8.RuneCountInString(b.Text) + utf8.RuneCountInString(b.Thinking)
 	switch b.Type {
@@ -90,7 +91,28 @@ func countBlock(s *store.UsageRequestSummary, media map[string]*store.UsageMedia
 		}
 	case "tool_use":
 		s.FunctionCalls++
+		s.TextChars += utf8.RuneCount(b.Input)
 	case "tool_result":
 		s.FunctionResponses++
+		countToolResult(s, media, b.ResultContent)
+	}
+}
+
+// countToolResult 把工具结果计入摘要：字符串计字数；内容块数组（文字、图片、文档）逐块计，图片、文档计进媒体，
+// 不按原文计进文字（base64 截图按原文会算出上百万字）。
+func countToolResult(s *store.UsageRequestSummary, media map[string]*store.UsageMedia, raw json.RawMessage) {
+	if len(raw) == 0 {
+		return
+	}
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		s.TextChars += utf8.RuneCountInString(text)
+		return
+	}
+	var blocks []kiro.Block
+	if json.Unmarshal(raw, &blocks) == nil {
+		for _, b := range blocks {
+			countBlock(s, media, b)
+		}
 	}
 }
