@@ -59,7 +59,7 @@ func (s *Service) adminUsageModels(w http.ResponseWriter, r *http.Request) {
 }
 
 // usageFilter 解析用量页的筛选条件（记录列表和统计共用）：since、until，status=success|error|upstream|local，
-// stream=stream|sync，protocol，model、account_id、api_key_id、request_id 精确匹配。
+// stream=stream|sync，protocol，model、account_id、api_key_id、request_id、end_user 精确匹配。
 func usageFilter(q url.Values) (store.UsageFilter, error) {
 	since, until, err := usageRange(q)
 	if err != nil {
@@ -72,6 +72,7 @@ func usageFilter(q url.Values) (store.UsageFilter, error) {
 		Model:     strings.TrimSpace(q.Get("model")),
 		Stream:    q.Get("stream"),
 		RequestID: strings.TrimSpace(q.Get("request_id")),
+		EndUser:   strings.TrimSpace(q.Get("end_user")),
 		Protocol:  q.Get("protocol"),
 	}
 	// upstream、local 是按失败来源细分的错误：上游返回的错误，本地（网关拦截、连不上上游、客户端断开）的错误。

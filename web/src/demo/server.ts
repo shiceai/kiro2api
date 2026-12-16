@@ -470,7 +470,8 @@ function fakeRecord(at: number): UsageRecord {
     cached_tokens: ok && !search ? tokens.cached : null, cache_write_tokens: ok && !search ? tokens.write : null, thoughts_tokens: null,
     total_tokens: ok ? tokens.prompt + tokens.output : 0,
     status_code: status, stream, first_token_ms: stream && ok ? firstText : null, latency_ms: ok ? total : between(40, 3000),
-    created_at: at, client_ip: ip, user_agent: ua,
+    // 下游用户：演示里多数请求经前面一层网关转来，带着那边的用户 ID
+    created_at: at, client_ip: ip, user_agent: ua, end_user: rand() < 0.7 ? String(between(2, 40)) : '',
     detail: {
       timings: ok ? { acquire_ms: 0, conn_reused: connReused, conn_ms: connMs, sent_ms: connMs + 2 + (base % 5), header_ms: header, ...(stream ? { first_text_ms: firstText, max_gap_ms: Math.max(30, Math.min(total - firstText, between(150, 3500))) } : {}) } : undefined,
       slot: okAccount ? { in_use: between(1, limit(okAccount)), limit: limit(okAccount) } : undefined,
@@ -1296,7 +1297,7 @@ on('GET', '/usage/models', (_m, q) => {
   for (const r of usage) if (r.created_at >= since && r.request_model) counts.set(r.request_model, (counts.get(r.request_model) ?? 0) + 1)
   return { models: [...counts].sort((a, b) => b[1] - a[1]).map(([model, requests]) => ({ model, requests })) }
 })
-// filterUsage 按用量页的条件筛选记录（记录列表和统计共用），同服务端：since、until，状态、类型、接口、请求 ID、模型、账号、Key。
+// filterUsage 按用量页的条件筛选记录（记录列表和统计共用），同服务端：since、until，状态、类型、接口、请求 ID、下游用户、模型、账号、Key。
 function filterUsage(q: URLSearchParams): UsageRecord[] {
   const since = Number(q.get('since')) || 0
   const until = Number(q.get('until')) || 0
@@ -1304,6 +1305,7 @@ function filterUsage(q: URLSearchParams): UsageRecord[] {
   const stream = q.get('stream')
   const protocol = q.get('protocol')
   const requestId = q.get('request_id')
+  const endUser = q.get('end_user')
   const model = q.get('model')
   const accountId = Number(q.get('account_id')) || 0
   const keyId = Number(q.get('api_key_id')) || 0
@@ -1330,6 +1332,7 @@ function filterUsage(q: URLSearchParams): UsageRecord[] {
     .filter((r) => !stream || (stream === 'stream') === r.stream)
     .filter((r) => !protocol || r.protocol === protocol)
     .filter((r) => !requestId || r.request_id.startsWith(requestId))
+    .filter((r) => !endUser || r.end_user === endUser)
     .filter((r) => !model || r.request_model === model || r.resolved_model === model)
     .filter((r) => !accountId || r.account_id === accountId)
     .filter((r) => !keyId || r.api_key_id === keyId)

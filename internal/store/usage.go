@@ -41,6 +41,8 @@ type UsageRecord struct {
 	// ClientIP、UserAgent 是调用方的 IP 和 User-Agent（截断到 512 字符）。
 	ClientIP  string `json:"client_ip"`
 	UserAgent string `json:"user_agent"`
+	// EndUser 是下游用户：前面那层网关在 X-End-User 请求头里带的用户标识，没带时为空。
+	EndUser string `json:"end_user"`
 	// Detail 是 UsageDetail 序列化后的 JSON，老记录为空。
 	Detail json.RawMessage `json:"detail,omitempty"`
 	// CostNanos 是按模型价格估算的费用（十亿分之一美元）；nil 表示没有算（没有 token，或还没有这个模型的价格）。
@@ -75,8 +77,8 @@ func (s *Store) InsertUsage(ctx context.Context, records ...*UsageRecord) error 
 		INSERT INTO usage_records
 		  (request_id,api_key_id,account_id,request_model,resolved_model,upstream_model,reasoning,
 		   prompt_tokens,output_tokens,cached_tokens,cache_write_tokens,thoughts_tokens,total_tokens,status_code,stream,
-		   first_token_ms,latency_ms,created_at,client_ip,user_agent,detail_json,cost_nanos,protocol,credits,stop_reason)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+		   first_token_ms,latency_ms,created_at,client_ip,user_agent,detail_json,cost_nanos,protocol,credits,stop_reason,end_user)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
 	if err != nil {
 		return err
 	}
@@ -98,7 +100,7 @@ func (s *Store) InsertUsage(ctx context.Context, records ...*UsageRecord) error 
 		if _, err := stmt.ExecContext(ctx, r.RequestID, r.APIKeyID, r.AccountID, r.RequestModel, r.ResolvedModel,
 			r.UpstreamModel, r.Reasoning, r.PromptTokens, r.OutputTokens, r.CachedTokens, r.CacheWriteTokens, r.ThoughtsTokens,
 			r.TotalTokens, r.StatusCode, stream, r.FirstTokenMs, r.LatencyMs, createdAt, r.ClientIP, r.UserAgent, string(r.Detail), r.CostNanos, protocol,
-			r.Credits, r.StopReason); err != nil {
+			r.Credits, r.StopReason, r.EndUser); err != nil {
 			return err
 		}
 	}
@@ -108,7 +110,7 @@ func (s *Store) InsertUsage(ctx context.Context, records ...*UsageRecord) error 
 // usageCols 是读用量记录的列，顺序与 scanUsage 一致；查询里 usage_records 的别名必须是 u。
 const usageCols = `u.id,u.request_id,u.api_key_id,u.account_id,u.request_model,u.resolved_model,u.upstream_model,
 	u.reasoning,u.prompt_tokens,u.output_tokens,u.cached_tokens,u.cache_write_tokens,u.thoughts_tokens,u.total_tokens,u.status_code,
-	u.stream,u.first_token_ms,u.latency_ms,u.created_at,u.client_ip,u.user_agent,u.detail_json,u.cost_nanos,u.protocol,u.credits`
+	u.stream,u.first_token_ms,u.latency_ms,u.created_at,u.client_ip,u.user_agent,u.detail_json,u.cost_nanos,u.protocol,u.credits,u.end_user`
 
 // scanUsage 按 usageCols 的顺序读一行到 r，extra 是查询里跟在后面的附加列。
 func scanUsage(row interface{ Scan(...any) error }, r *UsageRecord, extra ...any) error {
@@ -118,7 +120,7 @@ func scanUsage(row interface{ Scan(...any) error }, r *UsageRecord, extra ...any
 	var detail string
 	dest := []any{&r.ID, &r.RequestID, &r.APIKeyID, &r.AccountID, &r.RequestModel, &r.ResolvedModel, &r.UpstreamModel,
 		&r.Reasoning, &r.PromptTokens, &r.OutputTokens, &cached, &cacheWrite, &thoughts, &r.TotalTokens, &r.StatusCode,
-		&stream, &firstToken, &r.LatencyMs, &r.CreatedAt, &r.ClientIP, &r.UserAgent, &detail, &cost, &r.Protocol, &credits}
+		&stream, &firstToken, &r.LatencyMs, &r.CreatedAt, &r.ClientIP, &r.UserAgent, &detail, &cost, &r.Protocol, &credits, &r.EndUser}
 	if err := row.Scan(append(dest, extra...)...); err != nil {
 		return err
 	}
@@ -259,6 +261,7 @@ type UsageFilter struct {
 	// Stream 为 "stream"、"sync"，或空。
 	Stream    string
 	RequestID string
+	EndUser   string // 下游用户，精确匹配
 	// Protocol 是入站接口（ProtocolAnthropic），空为不限。
 	Protocol string
 	// ErrorKinds 非空时只要失败分类（用量详情的 error.kind）在其中的记录；没有分类的老记录不算。
@@ -305,6 +308,10 @@ func (f UsageFilter) where() (string, []any) {
 	if f.RequestID != "" {
 		conds = append(conds, "u.request_id = ?")
 		args = append(args, f.RequestID)
+	}
+	if f.EndUser != "" {
+		conds = append(conds, "u.end_user = ?")
+		args = append(args, f.EndUser)
 	}
 	if len(f.ErrorKinds) > 0 {
 		// 老记录的 detail_json 是空字符串，json_extract 会因 JSON 不合法报错，先用 json_valid 挡住。

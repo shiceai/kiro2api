@@ -435,6 +435,8 @@ export interface UsageRecord {
   created_at: number
   client_ip: string
   user_agent: string
+  // end_user 是下游用户（前面那层网关在 X-End-User 请求头里带的用户标识），没带时为空。
+  end_user: string
   // 老记录没有详情。
   detail?: UsageDetail
   // cost_nanos 是费用（十亿分之一美元）；null 表示没有算：没有 token，或还没有这个模型的价格。

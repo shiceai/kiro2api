@@ -94,6 +94,7 @@ func inboundRequest(r *http.Request, requested string, stream bool) relay.Reques
 	req := relay.Request{RequestModel: requested, Stream: stream, ClientIP: clientIP(r), UserAgent: r.UserAgent(),
 		Protocol: inboundProtocol(r)}
 	req.Session, req.SessionSource = clientSession(r)
+	req.EndUser = endUser(r)
 	if key := apiKeyFromContext(r.Context()); key != nil {
 		req.APIKeyID = key.ID
 		req.Groups = key.GroupIDs

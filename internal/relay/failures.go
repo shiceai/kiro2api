@@ -197,6 +197,7 @@ func (r *Relay) rejectedRecord(ctx context.Context, req Request, start time.Time
 		CreatedAt:    now.UnixMilli(),
 		ClientIP:     req.ClientIP,
 		UserAgent:    clientUA(req.UserAgent),
+		EndUser:      req.EndUser,
 		Detail:       raw,
 	}
 }

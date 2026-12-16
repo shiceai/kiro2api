@@ -320,6 +320,9 @@ type Request struct {
 	// ClientIP、UserAgent 是调用方的 IP 和 User-Agent，记进用量。
 	ClientIP  string
 	UserAgent string
+	// EndUser 是下游用户：前面那层网关（如 new-api）在 X-End-User 请求头里带的用户标识，没带时为空。记进用量，
+	// 拒答保护按它区分调用方。
+	EndUser string
 	// Session 是客户端给的会话标识（会话头等），会话粘性按它认对话；为空时按发给上游的会话 ID 认。
 	// SessionSource 是它的来源（store.SessionClaudeCode 等），记进用量详情。
 	Session       string
@@ -918,6 +921,7 @@ func usageRecord(requestID string, req Request, tr *trace, c *call) *store.Usage
 		CreatedAt:     now.UnixMilli(),
 		ClientIP:      req.ClientIP,
 		UserAgent:     clientUA(req.UserAgent),
+		EndUser:       req.EndUser,
 	}
 }
 
