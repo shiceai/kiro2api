@@ -29,7 +29,7 @@ import UsageDetailDialog from '@/components/usage/UsageDetailDialog.vue'
 import UsageStatus from '@/components/usage/UsageStatus.vue'
 import UsageSearch from '@/components/usage/UsageSearch.vue'
 import UsageStatCards from '@/components/usage/UsageStatCards.vue'
-import { MEASURE_KEY_ID, MEASURE_KEY_LABEL, PROBE_KEY_ID, PROBE_KEY_LABEL, rateOf, reasoningClass, reasoningText, uaShort, waitOf } from '@/lib/usage'
+import { MEASURE_KEY_ID, MEASURE_KEY_LABEL, PROBE_KEY_ID, PROBE_KEY_LABEL, protocolLabel, rateOf, reasoningClass, reasoningText, uaShort, waitOf } from '@/lib/usage'
 
 type RangeKey = 'today' | 'yesterday' | '1h' | '24h' | '7d' | '30d'
 type Dimension = 'model' | 'account' | 'apiKey' | 'endUser'
@@ -311,8 +311,7 @@ const statusOptions = [
   { value: 'local', label: '本地错误' },
 ] as const
 const streamOptions = [{ value: 'all', label: '全部' }, { value: 'stream', label: '流式' }, { value: 'sync', label: '非流式' }] as const
-// 接口：Anthropic 排第一。
-const protocolLabels: Record<string, string> = { anthropic: 'Anthropic', openai: 'OpenAI', openai_responses: 'OpenAI Responses', gemini: 'Gemini' }
+// 接口：Anthropic 排第一（短名见 protocolLabel），完整的路径在详情里。
 const protocolOptions = [
   { value: 'all', label: '全部' },
   { value: 'anthropic', label: 'Anthropic' },
@@ -320,7 +319,6 @@ const protocolOptions = [
   { value: 'openai_responses', label: 'OpenAI Responses' },
   { value: 'gemini', label: 'Gemini' },
 ] as const
-const protocolLabel = (p: string) => protocolLabels[p] ?? 'Anthropic'
 </script>
 
 <template>

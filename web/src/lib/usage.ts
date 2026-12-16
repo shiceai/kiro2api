@@ -167,6 +167,21 @@ export function stopReasonInfo(reason?: string): { label: string; short?: string
   return stopReasons[reason] ?? { label: reason }
 }
 
+// protocolLabel、protocolPath 是用量记录的接口（入站协议）的短名和路径（Gemini 是方法名）；认不出的按 Anthropic（库里的默认值）。
+const protocols: Record<string, { label: string; path: string }> = {
+  anthropic: { label: 'Anthropic', path: '/v1/messages' },
+  openai: { label: 'OpenAI', path: '/v1/chat/completions' },
+  openai_responses: { label: 'OpenAI Responses', path: '/v1/responses' },
+  gemini: { label: 'Gemini', path: ':generateContent' },
+}
+export function protocolLabel(p: string): string {
+  return (protocols[p] ?? protocols.anthropic!).label
+}
+export function protocolPath(p: string, stream: boolean): string {
+  if (p === 'gemini') return stream ? ':streamGenerateContent' : ':generateContent'
+  return (protocols[p] ?? protocols.anthropic!).path
+}
+
 // 会话粘性按什么认的对话（老记录没有，当时都按首条消息）。
 const affinitySources: Record<string, string> = {
   claude_code: '按 Claude Code 会话',
