@@ -12,7 +12,9 @@ import { Badge } from '@/components/ui/badge'
 // 再用琥珀色标出差额和原因。费用悬浮和详情弹窗共用。
 // 没算费用时说明原因：没有 token（失败的请求），或记录时还没有这个模型的价格（有了价格后会补算）。输出前就拒答、
 // 按官方规则不计费的，不列各部分，只写明不计费。
-const props = defineProps<{ record: UsageRecord }>()
+// split 时（详情弹窗）分两栏：左边是按价格的明细和合计，右边是对照（下游计费、对齐倍率、credit 折算、差额），没有对照时右边空着；
+// 窄屏叠成一列。
+const props = defineProps<{ record: UsageRecord; split?: boolean }>()
 
 const cost = computed(() => props.record.detail?.cost)
 const rate = useDownstreamRate()
@@ -53,6 +55,18 @@ const credit = computed(() => {
     value: price > 0 ? fmtCost(Math.round(r.credits * price * 1e9), true) : '',
   }
 })
+// compare 是合计之后的对照行：下游计费、按对齐倍率、credit 折算，调到极限仍没对齐时用琥珀色标出差额。
+const compare = computed(() => {
+  const c = cost.value
+  if (!c) return []
+  const out: { label: string; value: string; warn?: boolean }[] = []
+  if (rate.value > 0) out.push({ label: `下游计费（${fmtMultiplier(rate.value)}）`, value: fmtCost(downstreamCost(c.nanos, rate.value), true) })
+  if (alignRate.value) out.push({ label: `按对齐倍率（${fmtMultiplier(alignRate.value)}）`, value: fmtCost(downstreamCost(c.nanos, alignRate.value), true) })
+  if (credit.value) out.push({ label: credit.value.label, value: credit.value.value })
+  const g = gap.value
+  if (g && g.nanos != null) out.push({ label: `比 credit 折算${g.nanos < 0 ? '少' : '多'}`, value: fmtCost(Math.abs(g.nanos), true), warn: true })
+  return out
+})
 const reason = computed(() =>
   props.record.total_tokens > 0
     ? `记录时还没有 ${props.record.resolved_model || props.record.request_model} 的价格，在设置 → 价格里设置后会补算。`
@@ -61,56 +75,59 @@ const reason = computed(() =>
 </script>
 
 <template>
-  <div v-if="cost" class="space-y-2 text-xs">
-    <div class="flex flex-wrap items-center gap-1.5">
-      <span class="text-muted-foreground">按</span>
-      <span>{{ cost.model }}</span>
-      <span class="text-muted-foreground">{{ cost.source === 'manual' ? '手动价' : '官方价' }}</span>
-      <Badge v-if="cost.promo" variant="outline" class="text-muted-foreground">限时价</Badge>
-      <Badge v-if="cost.tier" variant="outline" class="text-muted-foreground">长提示价</Badge>
+  <div v-if="cost" :class="['text-xs', split ? 'grid gap-x-8 gap-y-3 sm:grid-cols-2' : 'space-y-2']">
+    <div class="space-y-2">
+      <div class="flex flex-wrap items-center gap-1.5">
+        <span class="text-muted-foreground">按</span>
+        <span>{{ cost.model }}</span>
+        <span class="text-muted-foreground">{{ cost.source === 'manual' ? '手动价' : '官方价' }}</span>
+        <Badge v-if="cost.promo" variant="outline" class="text-muted-foreground">限时价</Badge>
+        <Badge v-if="cost.tier" variant="outline" class="text-muted-foreground">长提示价</Badge>
+      </div>
+      <dl class="space-y-1 tabular-nums">
+        <div v-for="row in rows" :key="row.label" class="flex justify-between gap-3">
+          <dt class="text-muted-foreground">{{ row.label }} {{ fmtNum(row.tokens) }} × {{ fmtRate(row.rate) }}</dt>
+          <dd>{{ fmtCost(row.nanos, true) }}</dd>
+        </div>
+        <div v-if="search" class="flex justify-between gap-3">
+          <dt class="text-muted-foreground">{{ search.label }}</dt>
+          <dd>{{ fmtCost(search.nanos, true) }}</dd>
+        </div>
+        <div v-if="cost.refusal" class="text-muted-foreground">输出前拒答，按官方规则不计费</div>
+        <div class="mt-1 flex justify-between gap-3 border-t pt-1.5 font-semibold">
+          <dt>合计</dt>
+          <dd>{{ fmtCost(cost.nanos, true) }}</dd>
+        </div>
+        <template v-if="!split">
+          <div v-for="c in compare" :key="c.label" :class="['flex justify-between gap-3', c.warn && 'text-amber-600 dark:text-amber-400']">
+            <dt :class="!c.warn && 'text-muted-foreground'">{{ c.label }}</dt>
+            <dd>{{ c.value }}</dd>
+          </div>
+        </template>
+      </dl>
+      <p v-if="gap && !split" class="text-amber-600 dark:text-amber-400">没有完全对齐<template v-if="gap.reason">：{{ gap.reason }}</template>。</p>
+      <p v-if="!cost.refusal" class="text-muted-foreground">
+        单价为美元每百万 token<template v-if="search">，联网搜索为美元每千次，是附加费用，不参与按 credit 对齐</template
+        ><template v-if="cost.backfilled">；记录时还没有价格，按当时有效的价格补算</template>。
+      </p>
     </div>
-    <dl class="space-y-1 tabular-nums">
-      <div v-for="row in rows" :key="row.label" class="flex justify-between gap-3">
-        <dt class="text-muted-foreground">{{ row.label }} {{ fmtNum(row.tokens) }} × {{ fmtRate(row.rate) }}</dt>
-        <dd>{{ fmtCost(row.nanos, true) }}</dd>
-      </div>
-      <div v-if="search" class="flex justify-between gap-3">
-        <dt class="text-muted-foreground">{{ search.label }}</dt>
-        <dd>{{ fmtCost(search.nanos, true) }}</dd>
-      </div>
-      <div v-if="cost.refusal" class="text-muted-foreground">输出前拒答，按官方规则不计费</div>
-      <div class="mt-1 flex justify-between gap-3 border-t pt-1.5 font-semibold">
-        <dt>合计</dt>
-        <dd>{{ fmtCost(cost.nanos, true) }}</dd>
-      </div>
-      <div v-if="rate > 0" class="flex justify-between gap-3">
-        <dt class="text-muted-foreground">下游计费（{{ fmtMultiplier(rate) }}）</dt>
-        <dd>{{ fmtCost(downstreamCost(cost.nanos, rate), true) }}</dd>
-      </div>
-      <div v-if="alignRate" class="flex justify-between gap-3">
-        <dt class="text-muted-foreground">按对齐倍率（{{ fmtMultiplier(alignRate) }}）</dt>
-        <dd>{{ fmtCost(downstreamCost(cost.nanos, alignRate), true) }}</dd>
-      </div>
-      <div v-if="credit" class="flex justify-between gap-3">
+    <div v-if="split && compare.length" class="space-y-2">
+      <dl class="space-y-1 tabular-nums">
+        <div v-for="c in compare" :key="c.label" :class="['flex justify-between gap-3', c.warn && 'text-amber-600 dark:text-amber-400']">
+          <dt :class="!c.warn && 'text-muted-foreground'">{{ c.label }}</dt>
+          <dd>{{ c.value }}</dd>
+        </div>
+      </dl>
+      <p v-if="gap" class="text-amber-600 dark:text-amber-400">没有完全对齐<template v-if="gap.reason">：{{ gap.reason }}</template>。</p>
+    </div>
+  </div>
+  <div v-else :class="['text-xs', split && 'grid gap-x-8 sm:grid-cols-2']">
+    <div class="space-y-2">
+      <p class="text-muted-foreground">{{ reason }}</p>
+      <dl v-if="credit" class="flex justify-between gap-3 tabular-nums">
         <dt class="text-muted-foreground">{{ credit.label }}</dt>
         <dd>{{ credit.value }}</dd>
-      </div>
-      <div v-if="gap && gap.nanos != null" class="flex justify-between gap-3 text-amber-600 dark:text-amber-400">
-        <dt>比 credit 折算{{ gap.nanos < 0 ? '少' : '多' }}</dt>
-        <dd>{{ fmtCost(Math.abs(gap.nanos), true) }}</dd>
-      </div>
-    </dl>
-    <p v-if="gap" class="text-amber-600 dark:text-amber-400">没有完全对齐<template v-if="gap.reason">：{{ gap.reason }}</template>。</p>
-    <p v-if="!cost.refusal" class="text-muted-foreground">
-      单价为美元每百万 token<template v-if="search">，联网搜索为美元每千次，是附加费用，不参与按 credit 对齐</template
-      ><template v-if="cost.backfilled">；记录时还没有价格，按当时有效的价格补算</template>。
-    </p>
-  </div>
-  <div v-else class="space-y-2 text-xs">
-    <p class="text-muted-foreground">{{ reason }}</p>
-    <dl v-if="credit" class="flex justify-between gap-3 tabular-nums">
-      <dt class="text-muted-foreground">{{ credit.label }}</dt>
-      <dd>{{ credit.value }}</dd>
-    </dl>
+      </dl>
+    </div>
   </div>
 </template>

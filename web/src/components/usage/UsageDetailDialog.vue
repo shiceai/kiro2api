@@ -33,7 +33,7 @@ import TokenBar from './TokenBar.vue'
 import CostBreakdown from './CostBreakdown.vue'
 import { fmtCost } from '@/lib/cost'
 import { fmtCreditUsage } from '@/lib/quota'
-import { alignGap, creditTip, useCreditPrice } from '@/lib/metering'
+import { creditTip, useCreditPrice } from '@/lib/metering'
 import BaseDialog from '@/components/BaseDialog.vue'
 
 // 用量记录详情弹窗：打开时按 ID 取完整记录。顶部是摘要（状态、模型、类型、推理强度）和六个关键数字，
@@ -79,8 +79,6 @@ const creditPer1k = computed(() => {
   if (!r?.credits || !tokens) return ''
   return String(Number(((r.credits / tokens) * 1000).toPrecision(3)))
 })
-// gap 是调到极限仍没对齐的差距和原因（见 alignGap）。
-const gap = computed(() => (record.value ? alignGap(record.value) : null))
 // deducted 是输入里扣掉的部分：Kiro 系统提示、结构化输出指令（都是客户端没发的），都没扣时为空。
 const deducted = computed(() => {
   const d = record.value?.detail
@@ -315,33 +313,33 @@ async function downloadBody() {
             <DetailFields :fields="sourceInfo" />
           </section>
 
-          <!-- 耗时在左，Token 和费用在右，两边高度相近 -->
           <section class="grid gap-x-8 gap-y-5 py-4 last:pb-0 sm:grid-cols-2">
             <div>
               <h3 class="mb-2.5 text-sm font-semibold">耗时</h3>
               <LatencyBreakdown :record="record" />
             </div>
-            <div class="space-y-5">
-              <div>
-                <h3 class="mb-2.5 text-sm font-semibold">Token</h3>
-                <TokenBar :record="record" />
-                <div class="mt-2 space-y-0.5 text-xs text-muted-foreground">
-                  <p v-if="deducted">{{ deducted }}</p>
-                  <p v-if="record.detail?.cache?.aligned">
-                    缓存读写按 credit 对齐<template v-if="record.detail.cache.align_rate">（对齐倍率 {{ record.detail.cache.align_rate }}、${{ record.detail.cache.credit_price }}/credit）</template>，模拟值：读取 {{ fmtNum(record.detail.cache.sim_read ?? 0) }}、写入
-                    {{ fmtNum(record.detail.cache.sim_write ?? 0) }}<template v-if="record.detail.cache.capped">；已调到极限，没有完全对齐<template v-if="gap?.reason">：{{ gap.reason }}</template></template>
-                  </p>
-                  <p v-else-if="record.detail?.cache?.simulated">缓存读写按官方规则模拟</p>
-                  <p v-if="creditPer1k" title="credit ÷ 上游的输入（含扣掉的系统提示和指令）× 1000；上游命中缓存时明显变低">
-                    每千 token 消耗 {{ creditPer1k }} credit
-                  </p>
-                </div>
-              </div>
-              <div>
-                <h3 class="mb-2.5 text-sm font-semibold">费用 <span class="font-normal text-muted-foreground">按官方价估算，不扣费</span></h3>
-                <CostBreakdown :record="record" />
+            <div>
+              <h3 class="mb-2.5 text-sm font-semibold">Token</h3>
+              <TokenBar :record="record" />
+              <!-- 调到极限仍没对齐的差额和原因在费用的对照栏里，这里不重复 -->
+              <div class="mt-2 space-y-0.5 text-xs text-muted-foreground">
+                <p v-if="deducted">{{ deducted }}</p>
+                <p v-if="record.detail?.cache?.aligned">
+                  缓存读写按 credit 对齐<template v-if="record.detail.cache.align_rate">（对齐倍率 {{ record.detail.cache.align_rate }}、${{ record.detail.cache.credit_price }}/credit）</template>，模拟值：读取 {{ fmtNum(record.detail.cache.sim_read ?? 0) }}、写入
+                  {{ fmtNum(record.detail.cache.sim_write ?? 0) }}
+                </p>
+                <p v-else-if="record.detail?.cache?.simulated">缓存读写按官方规则模拟</p>
+                <p v-if="creditPer1k" title="credit ÷ 上游的输入（含扣掉的系统提示和指令）× 1000；上游命中缓存时明显变低">
+                  每千 token 消耗 {{ creditPer1k }} credit
+                </p>
               </div>
             </div>
+          </section>
+
+          <!-- 费用单独一行：左边按价格的明细，右边是下游计费、credit 折算这些对照 -->
+          <section class="py-4 last:pb-0">
+            <h3 class="mb-2.5 text-sm font-semibold">费用 <span class="font-normal text-muted-foreground">按官方价估算，不扣费</span></h3>
+            <CostBreakdown :record="record" split />
           </section>
 
           <section v-if="attempts.length" class="py-4 last:pb-0">
