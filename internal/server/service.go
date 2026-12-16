@@ -175,11 +175,10 @@ func NewService(ctx context.Context, cfg config.Config, st *store.Store, enc *cr
 	if cfg.VersionCheck {
 		// 先取一次官方最新版本号再开始服务，取不到用内置的（后台会再取）。
 		vctx, cancel := context.WithTimeout(ctx, kiroVersionFetchTimeout)
-		if v, err := svc.relay.RefreshVersion(vctx); err != nil {
+		if _, err := svc.relay.RefreshVersion(vctx); err != nil {
 			slog.Warn("启动时取 Kiro 最新版本号失败，先用内置版本号", "version", client.Version(), "err", err)
 		} else {
 			svc.kiroVersion.checkedAt = time.Now()
-			slog.Info("Kiro 版本号", "version", v)
 		}
 		cancel()
 	}

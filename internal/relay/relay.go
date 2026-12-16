@@ -83,9 +83,10 @@ type Relay struct {
 	// catalogMu 串行化目录刷新，lastCatalogRefresh 用于限频。
 	catalogMu          sync.Mutex
 	lastCatalogRefresh time.Time
-	// versionMu 串行化版本号刷新，lastVersionRefresh 用于限频。
+	// versionMu 串行化版本号刷新，lastVersionRefresh 用于限频，versionFetched 表示取到过官方版本号。
 	versionMu          sync.Mutex
 	lastVersionRefresh time.Time
+	versionFetched     bool
 	// restrictedAt 是各账号上次处理模型访问受限的时间（见 restricted.go），restrictMu 保护它。
 	restrictMu   sync.Mutex
 	restrictedAt map[int64]time.Time
@@ -294,8 +295,16 @@ func (r *Relay) refreshVersionLocked(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if old := r.client.Version(); old != v {
+	old := r.client.Version()
+	if old != v {
 		r.client.SetVersion(v)
+	}
+	switch {
+	case !r.versionFetched:
+		// 第一次取到时原来用的是内置版本号，不算更新。
+		r.versionFetched = true
+		slog.InfoContext(ctx, "Kiro 版本号", "version", v)
+	case old != v:
 		slog.InfoContext(ctx, "Kiro 版本号已更新", "version", v, "previous", old)
 	}
 	return v, nil
