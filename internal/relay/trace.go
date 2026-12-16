@@ -17,7 +17,7 @@ type trace struct {
 	affinity *store.UsageAffinity
 	// cooldownWait 是这次请求等冷却的累计时长（见 waitCooldown）。
 	cooldownWait time.Duration
-	// request、requestBody 是失败请求的结构摘要和正文保存结果（见 recordFailure），成功时为空。
+	// request、requestBody 是失败、拒答请求的结构摘要和正文保存结果（见 recordFailure、recordUsage），其余为空。
 	request     *store.UsageRequestSummary
 	requestBody string
 	// systemTokens 是从输入里扣掉的 Kiro 系统提示（见 overhead.go）。

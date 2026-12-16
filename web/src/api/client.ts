@@ -912,14 +912,17 @@ export interface PurgeResult {
   manual: boolean
   error?: string
 }
-// RequestCaptureView 是"保存失败请求的正文"：开关、已存的条数和占用（压缩后），以及条数、占用、每分钟的上限。
+// RequestCaptureView 是"保存请求正文"：失败请求（enabled）和拒答请求（refusals）的开关、已存的条数和占用（两种合计，压缩后），
+// 以及条数、占用、每分钟的上限；拒答的另有每分钟和同一下游用户每小时的上限。
 export interface RequestCaptureView {
-  settings: { enabled: boolean }
+  settings: { enabled: boolean; refusals: boolean }
   count: number
   bytes: number
   max_count: number
   max_bytes: number
   per_minute: number
+  refusal_per_minute: number
+  refusal_per_user_hour: number
 }
 export interface RetentionView {
   settings: RetentionSettings

@@ -74,7 +74,7 @@ func TestFailureRecordsRequestSummary(t *testing.T) {
 // 开了保存正文：失败请求把发给上游的请求体（含信封）压缩存下，用量详情标 saved；成功的请求不存、不记摘要。
 func TestRequestCaptureSavesFailedBody(t *testing.T) {
 	e := newEnv(t, "a")
-	e.relay.SetRequestCapture(true)
+	e.relay.SetRequestCapture(true, false)
 	e.up.Script("a", mockupstream.BadRequest)
 	ctx := logx.WithRequestID(context.Background(), "req-capture")
 	if _, err := e.relay.Generate(ctx, Request{Messages: captureBody()}); err == nil {
@@ -138,5 +138,70 @@ func TestCaptureRateLimitAndQueue(t *testing.T) {
 	full.enabled.Store(true)
 	if full.offer("r1", []byte("x"), now) != store.RequestBodySaved || full.offer("r2", []byte("x"), now) != store.RequestBodySkipped {
 		t.Fatal("排队满时应跳过")
+	}
+}
+
+// 拒答请求的正文：没开时什么都不做；每分钟最多 RefusalCapturePerMinute 条，同一下游用户每小时最多
+// RefusalCapturePerUserHour 条，别的用户不受影响；和失败请求的名额分开。
+func TestCaptureRefusalLimits(t *testing.T) {
+	c := &capturer{queue: make(chan captureJob, 1000), done: make(chan struct{})}
+	now := time.Now()
+	if got := c.offerRefusal("r", "u", []byte("x"), now); got != "" {
+		t.Fatalf("没开时应返回空：%q", got)
+	}
+	c.refusals.Store(true)
+	for i := range RefusalCapturePerMinute {
+		if got := c.offerRefusal("r", "", []byte("x"), now); got != store.RequestBodySaved {
+			t.Fatalf("第 %d 条应保存：%q", i+1, got)
+		}
+	}
+	if got := c.offerRefusal("r", "", []byte("x"), now); got != store.RequestBodySkipped {
+		t.Fatalf("一分钟内超过 %d 条应跳过：%q", RefusalCapturePerMinute, got)
+	}
+	if got := c.offer("r", []byte("x"), now); got != "" {
+		t.Fatalf("失败请求的开关没开：%q", got)
+	}
+	c.enabled.Store(true)
+	if got := c.offer("r", []byte("x"), now); got != store.RequestBodySaved {
+		t.Fatalf("失败请求的名额另算：%q", got)
+	}
+
+	// 同一用户：每分钟换一个时间点，一小时内存满 RefusalCapturePerUserHour 条后跳过，别的用户照常，过了一小时恢复。
+	u := &capturer{queue: make(chan captureJob, 1000), done: make(chan struct{})}
+	u.refusals.Store(true)
+	at := func(i int) time.Time { return now.Add(time.Duration(i) * time.Minute) }
+	for i := range RefusalCapturePerUserHour {
+		if got := u.offerRefusal("r", "u1", []byte("x"), at(i)); got != store.RequestBodySaved {
+			t.Fatalf("u1 第 %d 条应保存：%q", i+1, got)
+		}
+	}
+	if got := u.offerRefusal("r", "u1", []byte("x"), at(RefusalCapturePerUserHour)); got != store.RequestBodySkipped {
+		t.Fatalf("u1 一小时内超过上限应跳过：%q", got)
+	}
+	if got := u.offerRefusal("r", "u2", []byte("x"), at(RefusalCapturePerUserHour)); got != store.RequestBodySaved {
+		t.Fatalf("u2 不受影响：%q", got)
+	}
+	if got := u.offerRefusal("r", "u1", []byte("x"), now.Add(captureUserWindow)); got != store.RequestBodySaved {
+		t.Fatalf("最早的过了一小时后应恢复：%q", got)
+	}
+}
+
+// 开了保存拒答请求的正文：拒答的请求记结构摘要并存下正文；没开时只记摘要。
+func TestRequestCaptureSavesRefusedBody(t *testing.T) {
+	e := newEnv(t, "a")
+	e.relay.SetRequestCapture(false, true)
+	e.up.Script("a", mockupstream.Refusal)
+	resp, err := e.relay.Generate(logx.WithRequestID(context.Background(), "req-refused"), Request{Messages: captureBody(), EndUser: "u1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.ReadAll(resp.Body)
+	resp.Close()
+	_, d := e.usageByRequest("req-refused")
+	if d.StopReason != "refusal" || d.Request == nil || d.Request.Turns != 3 || d.RequestBody != store.RequestBodySaved {
+		t.Fatalf("拒答应记摘要、存正文：stop %q %+v %q", d.StopReason, d.Request, d.RequestBody)
+	}
+	if _, _, err := e.store.RequestBody(context.Background(), "req-refused"); err != nil {
+		t.Fatalf("应存下正文：%v", err)
 	}
 }

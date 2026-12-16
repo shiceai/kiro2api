@@ -20,10 +20,10 @@ type UsageDetail struct {
 	Cost *UsageCost `json:"cost,omitempty"`
 	// Affinity 是会话粘性的结果，没开粘性或请求里没有用户消息时为空。
 	Affinity *UsageAffinity `json:"affinity,omitempty"`
-	// Request 是发给上游的请求的结构摘要（不含正文），只给上游返回了错误的请求记，排查请求为什么被拒。
+	// Request 是发给上游的请求的结构摘要（不含正文），只给上游返回了错误、被拒答的请求记，排查请求为什么被拒。
 	Request *UsageRequestSummary `json:"request,omitempty"`
-	// RequestBody 是这次失败请求的完整请求体有没有存下（开了"保存失败请求的正文"时）：saved 已交给后台保存，
-	// skipped 因限速或排队满没存；没开时为空。正文在 request_bodies 表里，按请求 ID 取。
+	// RequestBody 是这次失败（拒答）请求的完整请求体有没有存下（开了对应的保存开关时）：saved 已交给后台保存，
+	// skipped 因限速、同一下游用户的上限或排队满没存；没开时为空。正文在 request_bodies 表里，按请求 ID 取。
 	RequestBody string `json:"request_body,omitempty"`
 	// WebSearch 是联网搜索：搜索词、搜了几次、几条结果，不是搜索时为空。
 	WebSearch *UsageWebSearch `json:"web_search,omitempty"`

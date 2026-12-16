@@ -39,6 +39,7 @@ import type {
   ProbeResult,
   RefusalPause,
   RefusalPauses,
+  RequestCaptureView,
   Proxy,
   ProxyAddResult,
   ProxyScheme,
@@ -454,7 +455,12 @@ function fakeRecord(at: number): UsageRecord {
   ])
   // 拒答多在输出前：没有输出，按官方规则不计费（单价照常记），Kiro 也不扣 credit；类别多是 cyber
   const refused = stopReason === 'refusal'
-  if (refused) tokens.output = 0
+  if (refused) {
+    tokens.output = 0
+    // 拒答的请求和失败的一样记结构摘要；演示里正文"已保存"，详情里可以下载示例
+    request = demoRequestSummary(client, m)
+    requestBody = 'saved'
+  }
   const finalCost = refused && cost ? { ...cost, nanos: 0, refusal: true } : cost
   // 结构化输出：SDK 的部分请求要了 JSON Schema（网关加指令、从回复里取 JSON），多数直接合规，少数从回复里取出，偶尔没取到；
   // 调用工具的回合不检查
@@ -1355,15 +1361,17 @@ on('GET', '/usage/logs/(\\d+)', (m) => ({ record: logView(usage.find((r) => r.id
 // 被拒上下文拦截：开关和两条示例记录，只在内存里。
 
 // 失败请求的正文：开关只在内存里；"已保存"的是演示数据里标了 saved 的失败记录，下载给一份示例请求体。
-let captureEnabled = false
-function captureView() {
+const capture = { enabled: false, refusals: false }
+function captureView(): RequestCaptureView {
   const saved = usage.filter((r) => r.detail?.request_body === 'saved')
-  return { settings: { enabled: captureEnabled }, count: saved.length, bytes: saved.length * 37 * 1024,
-    max_count: 200, max_bytes: 500 << 20, per_minute: 10 }
+  return { settings: { ...capture }, count: saved.length, bytes: saved.length * 37 * 1024,
+    max_count: 200, max_bytes: 500 << 20, per_minute: 10, refusal_per_minute: 5, refusal_per_user_hour: 20 }
 }
 on('GET', '/usage/request-bodies', () => captureView())
+// 缺省的开关保持不变，和服务端一样
 on('PUT', '/usage/request-bodies', (_m, _q, b) => {
-  captureEnabled = !!b.enabled
+  if (b.enabled !== undefined) capture.enabled = !!b.enabled
+  if (b.refusals !== undefined) capture.refusals = !!b.refusals
   return captureView()
 })
 on('DELETE', '/usage/request-bodies', () => {

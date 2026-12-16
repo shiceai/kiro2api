@@ -32,7 +32,8 @@ func TestRequestCaptureAdmin(t *testing.T) {
 
 	var view requestCaptureView
 	decode(t, doReq(t, srv, http.MethodGet, "/api/admin/usage/request-bodies", nil, ""), &view)
-	if view.Settings.Enabled || view.Count != 0 || view.MaxCount <= 0 || view.PerMinute <= 0 {
+	if view.Settings.Enabled || view.Settings.Refusals || view.Count != 0 || view.MaxCount <= 0 || view.PerMinute <= 0 ||
+		view.RefusalPerMinute <= 0 || view.RefusalPerUserHour <= 0 {
 		t.Fatalf("默认应关闭、没有存的：%+v", view)
 	}
 	if resp := doReq(t, srv, http.MethodPost, "/api/admin/accounts/import", nil, `{"api_key":"`+testKiroKey+`"}`); resp.StatusCode != http.StatusOK {
@@ -95,6 +96,12 @@ func TestRequestCaptureAdmin(t *testing.T) {
 	decode(t, doReq(t, srv, http.MethodGet, "/api/admin/usage/request-bodies", nil, ""), &view)
 	if view.Count != 1 || view.Bytes <= 0 {
 		t.Fatalf("应存了 1 条：%+v", view)
+	}
+
+	// 只给一个开关时另一个保持不变。
+	decode(t, doReq(t, srv, http.MethodPut, "/api/admin/usage/request-bodies", nil, `{"refusals":true}`), &view)
+	if !view.Settings.Enabled || !view.Settings.Refusals {
+		t.Fatalf("两个开关都应开着：%+v", view.Settings)
 	}
 
 	// 清空：开关不变，下载 404。

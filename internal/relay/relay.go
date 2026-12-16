@@ -1021,6 +1021,12 @@ func (r *Relay) recordUsage(resp *Response) {
 		if usage.RefusalCategory != "" || usage.RefusalExplanation != "" {
 			resp.trace.refusal = &store.UsageRefusal{Category: usage.RefusalCategory, Explanation: usage.RefusalExplanation}
 		}
+		if usage.StopReason == "refusal" && !kiro.ModelRestricted(usage.RefusalExplanation) {
+			// 拒答的请求和失败的一样记结构摘要，开了"保存拒答请求的正文"时把发出的请求体交给后台保存。
+			user, _, _, _ := refusalKeys(resp.req)
+			resp.trace.request = summarizeRequest(resp.req.Messages, len(c.payload))
+			resp.trace.requestBody = r.capture.offerRefusal(resp.requestID, user, c.payload, time.Now())
+		}
 		if usage.Structured != "" {
 			resp.trace.structured = &store.UsageStructured{Result: usage.Structured, InstructionTokens: usage.StructuredTokens}
 			if usage.Structured == kiro.StructuredFailed {
