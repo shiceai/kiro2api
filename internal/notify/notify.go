@@ -20,16 +20,17 @@ import (
 
 // 事件类型，也是设置里各事件开关的键。
 const (
-	EventAccountBanned = "account_banned" // 账号被上游停用
-	EventTokenInvalid  = "token_invalid"  // API Key 失效
-	EventNoAccount     = "no_account"     // 某模型没有可用账号
-	EventPoolPause     = "pool_pause"     // 号池暂停开始、结束
-	EventProxyFailed   = "proxy_failed"   // 代理后台测试失败
-	EventNewVersion    = "new_version"    // 有新版本
-	EventDiskLow       = "disk_low"       // 数据目录所在磁盘的剩余空间不足
-	EventQuotaAccount  = "quota_account"  // 单个账号的 credit 用到额度告警线
-	EventQuotaPool     = "quota_pool"     // 启用账号合计的 credit 用到额度告警线
-	eventTest          = "test"           // 管理端的发送测试，不受开关限制
+	EventAccountBanned   = "account_banned"   // 账号被上游停用
+	EventTokenInvalid    = "token_invalid"    // API Key 失效
+	EventNoAccount       = "no_account"       // 某模型没有可用账号
+	EventPoolPause       = "pool_pause"       // 号池暂停开始、结束
+	EventProxyFailed     = "proxy_failed"     // 代理后台测试失败
+	EventNewVersion      = "new_version"      // 有新版本
+	EventDiskLow         = "disk_low"         // 数据目录所在磁盘的剩余空间不足
+	EventQuotaAccount    = "quota_account"    // 单个账号的 credit 用到额度告警线
+	EventQuotaPool       = "quota_pool"       // 启用账号合计的 credit 用到额度告警线
+	EventModelRestricted = "model_restricted" // 上游限制了账号的模型（模型访问受限）
+	eventTest            = "test"             // 管理端的发送测试，不受开关限制
 )
 
 // defaultEvents 是各事件默认是否通知。
@@ -42,8 +43,9 @@ var defaultEvents = map[string]bool{
 	EventNewVersion:    false,
 	EventDiskLow:       true,
 	// 账号多时逐个通知会很吵，默认只报号池合计。
-	EventQuotaAccount: false,
-	EventQuotaPool:    true,
+	EventQuotaAccount:    false,
+	EventQuotaPool:       true,
+	EventModelRestricted: true,
 }
 
 // 额度告警线的个数上限和默认值（用掉的百分比）。

@@ -914,6 +914,7 @@ export type NotifyEvent =
   | 'disk_low'
   | 'quota_account'
   | 'quota_pool'
+  | 'model_restricted'
 // NotifySettings 是通知设置：各事件开关、实例名称（写进每条通知，区分多套部署）、显示时间用的时区（保存时取浏览器时区）。
 export interface NotifySettings {
   events: Partial<Record<NotifyEvent, boolean>>

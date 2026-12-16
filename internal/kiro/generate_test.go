@@ -610,3 +610,41 @@ func TestGenerateStalled(t *testing.T) {
 		t.Fatal("取消、正常结束不算上游断开")
 	}
 }
+
+// 账号的模型访问受限：还没有输出时不当拒答，转成 403 KindModelRestricted 的错误（流式在第一个事件之前返回，调用方能换号）；
+// 已经有输出时照常按拒答结束。
+func TestGenerateModelRestricted(t *testing.T) {
+	const expl = "Your access to this model is restricted. You can continue using other available models."
+	restricted := ev("metadataEvent", `{"stopReason":"CONTENT_FILTERED","stopDetails":{"refusal":{"explanation":"`+expl+`"}}}`)
+	srv, _, _ := upstream(t, http.StatusOK, ev("contextUsageEvent", `{"contextUsagePercentage":1.5}`), restricted)
+	resp, err := NewClient(Options{RuntimeBase: srv.URL}).Generate(context.Background(), "", Credential{APIKey: "k"}, toolRequest(t, false), nil, false)
+	if err != nil || resp.Status != http.StatusForbidden {
+		t.Fatalf("非流式：%v %+v", err, resp)
+	}
+	raw, _ := io.ReadAll(resp.Body)
+	if ue := ClassifyError(resp.Status, resp.Header, raw, time.Now()); ue.Kind != KindModelRestricted || ue.Message != expl {
+		t.Fatalf("非流式分类：%+v", ue)
+	}
+
+	srv2, _, _ := upstream(t, http.StatusOK, ev("contextUsageEvent", `{"contextUsagePercentage":1.5}`), restricted)
+	resp, err = NewClient(Options{RuntimeBase: srv2.URL}).Generate(context.Background(), "", Credential{APIKey: "k"}, toolRequest(t, false), nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	_, err = io.Copy(&buf, resp.Body)
+	var se *StreamError
+	if !errors.As(err, &se) || se.Kind != KindModelRestricted || buf.Len() != 0 {
+		t.Fatalf("流式：应什么都没交出就返回受限错误：%v %q", err, buf.String())
+	}
+
+	srv3, _, _ := upstream(t, http.StatusOK, ev("assistantResponseEvent", `{"content":"partial"}`), restricted)
+	resp, _ = NewClient(Options{RuntimeBase: srv3.URL}).Generate(context.Background(), "", Credential{APIKey: "k"}, toolRequest(t, false), nil, false)
+	raw, _ = io.ReadAll(resp.Body)
+	if resp.Status != http.StatusOK || gjson.GetBytes(raw, "stop_reason").String() != "refusal" {
+		t.Fatalf("有输出之后照常按拒答：%d %s", resp.Status, raw)
+	}
+	if !ModelRestricted("Your ACCESS to this model is restricted.") || ModelRestricted("Declined.") {
+		t.Fatal("ModelRestricted 判断不对")
+	}
+}

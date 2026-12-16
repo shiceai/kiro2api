@@ -80,6 +80,14 @@ type block struct {
 	shown strings.Builder
 }
 
+// stopDetails 是 metadataEvent 里拒答的类别和说明。
+type stopDetails struct {
+	Refusal *struct {
+		Category    string `json:"category"`
+		Explanation string `json:"explanation"`
+	} `json:"refusal"`
+}
+
 // assembler 消化 Kiro 事件，产出 Messages 的流式事件（emit 非空时）并攒出完整消息。
 type assembler struct {
 	req   *Request
@@ -212,12 +220,7 @@ func (a *assembler) handle(f frame) bool {
 			TokenUsage *tokenUsage `json:"tokenUsage"`
 			StopReason string      `json:"stopReason"`
 			// StopDetails 是拒答的类别和说明（未实抓核对）。只取这两个标准字段，上游的其它字段不透传。
-			StopDetails *struct {
-				Refusal *struct {
-					Category    string `json:"category"`
-					Explanation string `json:"explanation"`
-				} `json:"refusal"`
-			} `json:"stopDetails"`
+			StopDetails *stopDetails `json:"stopDetails"`
 		}
 		if json.Unmarshal(f.payload, &e) != nil {
 			return true
@@ -226,6 +229,9 @@ func (a *assembler) handle(f frame) bool {
 			a.tokens = e.TokenUsage // 最终快照，取最后一份，不累加
 		}
 		if e.StopReason != "" {
+			if a.restricted(e.StopReason, e.StopDetails) {
+				return false
+			}
 			a.native = e.StopReason
 			if strings.EqualFold(e.StopReason, "CONTENT_FILTERED") {
 				a.setStop("refusal")
@@ -267,6 +273,18 @@ func (a *assembler) policyBlocked(raw []byte) bool {
 	}
 	a.native = reasonContentPolicyBlocked
 	a.setStop("refusal")
+	return true
+}
+
+// restricted 处理"账号的模型访问受限"（见 ModelRestricted）：还没有输出时不当拒答，转成上游错误（403、
+// KindModelRestricted），调用方换号；已经有输出的（没见过）照常按拒答结束。是时返回 true，a.err 已设。
+func (a *assembler) restricted(stopReason string, details *stopDetails) bool {
+	if a.started || !strings.EqualFold(stopReason, "CONTENT_FILTERED") || details == nil || details.Refusal == nil ||
+		!ModelRestricted(details.Refusal.Explanation) {
+		return false
+	}
+	raw, _ := json.Marshal(map[string]string{"reason": reasonModelRestricted, "message": strings.TrimSpace(details.Refusal.Explanation)})
+	a.err = &StreamError{UpstreamError: ClassifyError(http.StatusForbidden, nil, raw, time.Now())}
 	return true
 }
 

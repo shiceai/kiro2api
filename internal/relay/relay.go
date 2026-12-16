@@ -86,6 +86,11 @@ type Relay struct {
 	// versionMu 串行化版本号刷新，lastVersionRefresh 用于限频。
 	versionMu          sync.Mutex
 	lastVersionRefresh time.Time
+	// restrictedAt 是各账号上次处理模型访问受限的时间（见 restricted.go），restrictMu 保护它。
+	restrictMu   sync.Mutex
+	restrictedAt map[int64]time.Time
+	// bg 是请求触发的后台任务（如刷新受限账号的目录），Close 时等它们结束。
+	bg sync.WaitGroup
 }
 
 // SetUsageHook 设置每条用量记录排队落库前的回调，只能在开始服务前调用一次。回调在请求路径上同步执行，要快。
@@ -138,6 +143,7 @@ func (r *Relay) Cooldowns() map[int64][]pool.CooldownInfo {
 func (r *Relay) Close(ctx context.Context) error {
 	r.stopQuotaRefresh(ctx)
 	r.stopPauseTimer()
+	r.bg.Wait()
 	err := r.usage.Close(ctx)
 	if cerr := r.capture.close(ctx); err == nil {
 		err = cerr
@@ -771,6 +777,9 @@ func (r *Relay) applyDecision(ctx context.Context, account *pool.Account, model 
 	}
 	if ue.Kind == kiro.KindVersionUnsupported {
 		r.refreshVersionAfterReject(ctx)
+	}
+	if ue.Kind == kiro.KindModelRestricted {
+		r.modelRestricted(ctx, account, model)
 	}
 	cooldown := d.cooldown
 	if d.backoff {

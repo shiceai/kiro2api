@@ -95,7 +95,7 @@ func TestFailureSources(t *testing.T) {
 	kinds := []string{
 		string(kiro.KindUnauthorized), string(kiro.KindTOSViolation), string(kiro.KindVersionUnsupported),
 		string(kiro.KindForbidden), string(kiro.KindQuotaExhausted),
-		string(kiro.KindRateLimit), string(kiro.KindModelCapacity), string(kiro.KindServerError), string(kiro.KindClientError),
+		string(kiro.KindRateLimit), string(kiro.KindModelCapacity), string(kiro.KindServerError), string(kiro.KindClientError), string(kiro.KindModelRestricted),
 		KindNoAccount, KindModelNotFound, KindCanceled, KindTransport, KindProxy, KindKeyQuota, KindModelNotAllowed,
 		KindInvalidRequest, KindRequestTooLarge, KindRemoteImage, KindPoolPaused, KindStreamIdle, KindUpstreamStalled,
 	}

@@ -27,6 +27,8 @@ const (
 	KindModelCapacity      ErrorKind = "model_capacity"  // 其它 429（如 INSUFFICIENT_MODEL_CAPACITY），和账号无关
 	KindServerError        ErrorKind = "server_error"    // 5xx、408
 	KindClientError        ErrorKind = "client_error"    // 其它 4xx，以及请求本身有问题的 5xx（工具调用配对等）
+	// KindModelRestricted 是上游限制了这个账号用这个模型：和请求内容无关，换号。见 ModelRestricted。
+	KindModelRestricted ErrorKind = "model_restricted"
 )
 
 // UpstreamError 是对一个上游错误的分类结果：HTTP 非 2xx 响应，或流里的 error、exception 帧。
@@ -74,6 +76,17 @@ var (
 
 const reasonContentPolicyBlocked = "CONTENT_POLICY_BLOCKED"
 
+// reasonModelRestricted 是网关给"模型访问受限"起的原因码（上游没有原因码，见 ModelRestricted），流里的拒答转成错误时用。
+const reasonModelRestricted = "MODEL_ACCESS_RESTRICTED"
+
+// ModelRestricted 报告上游的说明是不是"账号的模型访问受限"。2026-12 线上（未实抓核对）：一个调用方在两个账号上反复触发
+// 内容过滤后，上游对这两个账号的请求一律拒答，结束原因仍是 CONTENT_FILTERED，说明是 "Your access to this model is restricted.
+// You can continue using other available models. Contact support…"，没有输出；其它客户端的普通请求也一样，几分钟内账号的
+// Claude 模型（含 auto）从模型目录里全部消失，其它厂商的模型还在。这是账号的状态，不是对这次请求的拒答。
+func ModelRestricted(explanation string) bool {
+	return strings.Contains(strings.ToLower(explanation), "access to this model is restricted")
+}
+
 // ClassifyError 把上游错误（状态码、响应头、正文）分类。now 用于换算 Retry-After。
 func ClassifyError(status int, header http.Header, raw []byte, now time.Time) UpstreamError {
 	e := UpstreamError{Status: status, Raw: truncateBytes(raw, rawLimit)}
@@ -118,6 +131,8 @@ func classify(status int, reason, typ, message, raw string) ErrorKind {
 	lowerMsg := strings.ToLower(message)
 	lowerRaw := strings.ToLower(raw)
 	switch {
+	case reason == reasonModelRestricted, ModelRestricted(message):
+		return KindModelRestricted
 	case contains(clientReasons, reason) || strings.Contains(raw, "Expected toolResult blocks"):
 		// 请求本身有问题：上游即使回 5xx，重试也不会成功。
 		return KindClientError

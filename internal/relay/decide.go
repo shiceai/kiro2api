@@ -52,7 +52,7 @@ type decision struct {
 // 账号被停用：停用账号、不换号（被封的原因可能和请求有关）。Key 无效：停用账号，换号重试。
 // 其它 403 一律不在本次请求里换号：如果是请求内容触发的，换号可能连累其他账号。版本太旧：执行层刷新版本号，
 // 换号重试。额度耗尽、限流按上游给的恢复时间冷却，没给时额度耗尽冷却到账号额度重置（见 applyDecision），
-// 限流按连续次数退避；容量不足短暂冷却后换号。
+// 限流按连续次数退避；容量不足短暂冷却后换号。账号的模型访问受限：和请求无关，冷却后换号（见 restricted.go）。
 func decide(e kiro.UpstreamError, p Policy, now time.Time) decision {
 	switch e.Kind {
 	case kiro.KindTOSViolation:
@@ -80,6 +80,8 @@ func decide(e kiro.UpstreamError, p Policy, now time.Time) decision {
 		return decision{action: actionRetry, cooldown: capacityCooldown}
 	case kiro.KindServerError:
 		return decision{action: actionRetry, cooldown: p.ServerErrorCooldown}
+	case kiro.KindModelRestricted:
+		return decision{action: actionRetry, cooldown: restrictedCooldown}
 	default: // 请求本身的问题，换号也一样
 		return decision{action: actionReturn}
 	}

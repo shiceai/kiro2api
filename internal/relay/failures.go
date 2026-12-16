@@ -51,6 +51,7 @@ var failureSources = map[string]string{
 	string(kiro.KindServerError):        SourceUpstream,
 	string(kiro.KindClientError):        SourceUpstream,
 	KindUpstreamStalled:                 SourceUpstream,
+	string(kiro.KindModelRestricted):    SourceUpstream,
 	KindKeyQuota:                        SourceGateway,
 	KindModelNotAllowed:                 SourceGateway,
 	KindInvalidRequest:                  SourceGateway,

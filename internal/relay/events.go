@@ -9,6 +9,8 @@ const (
 	EventNoAccount     = "no_account"     // 请求的模型没有可用账号（都在冷却、暂停或已停用，不含并发满）
 	EventPoolPaused    = "pool_paused"    // 封禁后全池暂停开始
 	EventPoolResumed   = "pool_resumed"   // 全池暂停结束（到时或管理端手动恢复）
+	// EventModelRestricted 是上游限制了账号的模型（拒答说明是模型访问受限），这个模型已换号。
+	EventModelRestricted = "model_restricted"
 	// EventQuotaRefreshed 是后台刷新了账号的额度或模型目录（号池已重新加载），服务层据此检查额度告警。
 	EventQuotaRefreshed = "quota_refreshed"
 )

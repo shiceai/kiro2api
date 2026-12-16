@@ -529,7 +529,7 @@ let retention: RetentionSettings = { enabled: true, days: 90 }
 const notifyDefaults: NotifySettings = {
   events: {
     account_banned: true, token_invalid: true, no_account: true, pool_pause: true, proxy_failed: false, new_version: false,
-    disk_low: true, quota_account: false, quota_pool: true,
+    disk_low: true, quota_account: false, quota_pool: true, model_restricted: true,
   },
   instance: '',
   timezone: '',

@@ -46,7 +46,12 @@ const (
 	SilentReset = 2010
 	// SilentResetBeforeFrame 回 200 响应头后不发数据，过 SilenceBeforeReset 断开连接。
 	SilentResetBeforeFrame = 2011
+	// ModelRestricted 是账号的模型访问受限：和 Refusal 一样不回正文、按 CONTENT_FILTERED 结束，说明是模型访问受限（没有类别）。
+	ModelRestricted = 2012
 )
+
+// RestrictedExplanation 是 ModelRestricted 的拒答说明（2026-12 线上见到的原文）。
+const RestrictedExplanation = "Your access to this model is restricted. You can continue using other available models. Contact support if you believe this is an error."
 
 // SilenceBeforeReset 是 SilentReset、SilentResetBeforeFrame 断开前不发数据的时长。
 const SilenceBeforeReset = 300 * time.Millisecond
@@ -255,6 +260,11 @@ func (u *Upstream) generate(w http.ResponseWriter, r *http.Request) {
 			writeEvents(w, event("metadataEvent", map[string]any{"tokenUsage": map[string]any{
 				"uncachedInputTokens": 30, "outputTokens": 7, "cacheReadInputTokens": 20, "cacheWriteInputTokens": 10}}))
 		}
+	case ModelRestricted:
+		w.Header().Set("Content-Type", "application/vnd.amazon.eventstream")
+		writeEvents(w, event("contextUsageEvent", map[string]any{"contextUsagePercentage": 1.5}),
+			event("metadataEvent", map[string]any{"stopReason": "CONTENT_FILTERED",
+				"stopDetails": map[string]any{"refusal": map[string]any{"explanation": RestrictedExplanation}}}))
 	case Refusal:
 		w.Header().Set("Content-Type", "application/vnd.amazon.eventstream")
 		writeEvents(w, event("contextUsageEvent", map[string]any{"contextUsagePercentage": 1.5}),

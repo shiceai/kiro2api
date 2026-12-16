@@ -344,6 +344,18 @@ func (s *Service) relayEventMessage(ctx context.Context, e relay.Event) (notify.
 				{Label: "影响", Value: "暂停期间所有请求返回 503，可在管理端提前恢复"},
 			},
 		}, true
+	case relay.EventModelRestricted:
+		account, egress := s.notifyAccount(ctx, e.AccountID)
+		return notify.Message{
+			Event: notify.EventModelRestricted, Title: "账号的模型被上游限制", At: e.At,
+			Fields: []notify.Field{
+				{Label: "账号", Value: account},
+				{Label: "代理出口", Value: egress},
+				{Label: "模型", Value: e.Model},
+				{Label: "处理", Value: "已换号，并刷新这个账号的模型目录；上游恢复后后台刷新会自动加回"},
+			},
+			Key: key(e.Type, e.AccountID), Throttle: accountThrottle,
+		}, true
 	case relay.EventPoolResumed:
 		how := "暂停到时自动恢复"
 		if e.Manual {

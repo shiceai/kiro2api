@@ -25,6 +25,7 @@ export const resultLabels: Record<string, string> = {
   model_not_allowed: '密钥不允许该模型',
   stream_idle: '流式空闲超时',
   upstream_stalled: '上游空闲断开',
+  model_restricted: '模型访问受限',
   pool_paused: '号池暂停',
 }
 
