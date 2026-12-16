@@ -15,6 +15,7 @@ import InfoPopover from '@/components/InfoPopover.vue'
 import LoadError from '@/components/LoadError.vue'
 import PageActions from '@/components/PageActions.vue'
 import PoolPauseAlert from '@/components/PoolPauseAlert.vue'
+import RefusalPauseAlert from '@/components/RefusalPauseAlert.vue'
 import SegmentedControl from '@/components/SegmentedControl.vue'
 import OpsHealthAlert from '@/components/ops/OpsHealthAlert.vue'
 import AccountsCard from '@/components/overview/AccountsCard.vue'
@@ -188,6 +189,7 @@ const availability = computed(() => {
 
     <LoadError v-if="error" :message="error" />
     <PoolPauseAlert v-if="live.poolPause.value" :pause="live.poolPause.value" @resumed="live.refresh()" />
+    <RefusalPauseAlert />
     <OpsHealthAlert />
 
     <!-- 四张指标卡：窄时两列两行，够宽时一行 -->

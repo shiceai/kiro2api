@@ -32,7 +32,7 @@ import UsageStatCards from '@/components/usage/UsageStatCards.vue'
 import { MEASURE_KEY_ID, MEASURE_KEY_LABEL, PROBE_KEY_ID, PROBE_KEY_LABEL, rateOf, reasoningClass, reasoningText, uaShort, waitOf } from '@/lib/usage'
 
 type RangeKey = 'today' | 'yesterday' | '1h' | '24h' | '7d' | '30d'
-type Dimension = 'model' | 'account' | 'apiKey'
+type Dimension = 'model' | 'account' | 'apiKey' | 'endUser'
 
 // 时间范围：今日（默认，放最前）、昨日和概览页一样按浏览器时区的自然日算（昨日是昨天零点到今天零点）；其余按时长
 // 往前推，从短到长。
@@ -66,7 +66,9 @@ const columnDefs: ColumnDef[] = [
   { key: 'apiKey', label: '密钥', defaultVisible: true },
   // 只显示前 8 位，悬停看完整，点击复制。实际发出、上游返回的模型在悬停模型名时看。
   { key: 'requestId', label: '请求 ID', defaultVisible: true },
-  // IP、客户端默认隐藏，详情弹窗里都有。User-Agent 只显示第一段，悬停看完整。
+  // 下游用户、IP、客户端默认隐藏，详情弹窗里都有。下游用户是前面网关在 X-End-User 里带的用户标识，可点击筛选。
+  // User-Agent 只显示第一段，悬停看完整。
+  { key: 'endUser', label: '下游用户', defaultVisible: false },
   { key: 'ip', label: 'IP', defaultVisible: false },
   { key: 'client', label: '客户端', defaultVisible: false },
 ]
@@ -89,11 +91,11 @@ const page = ref(1)
 const loading = ref(false)
 const error = ref('')
 
-// 日志筛选。点表格里的模型、账号、密钥加筛选条件：不同字段之间叠加（并且），同一字段换值替换，
+// 日志筛选。点表格里的模型、账号、密钥、下游用户加筛选条件：不同字段之间叠加（并且），同一字段换值替换，
 // 再点同一个值取消。label 用于筛选条显示可读名称。
 interface DimFilter {
-  id: number // 账号、密钥的 ID；模型为 0
-  value: string // 模型名；账号、密钥为空
+  id: number // 账号、密钥的 ID；模型、下游用户为 0
+  value: string // 模型名、下游用户；账号、密钥为空
   label: string
 }
 // 状态：错误按来源分两档，上游错误（上游返回的）和本地错误（网关拦截或中止、连不上上游、客户端断开）；拒答是成功里
@@ -102,7 +104,7 @@ const status = ref<'all' | 'success' | 'refusal' | 'upstream' | 'local'>('all')
 const stream = ref<'all' | 'stream' | 'sync'>('all')
 const protocol = ref<'all' | 'anthropic' | 'openai' | 'openai_responses' | 'gemini'>('all')
 const dimFilters = ref<Partial<Record<Dimension, DimFilter>>>({})
-const activeDims = computed(() => (['model', 'account', 'apiKey'] as const).filter((d) => dimFilters.value[d]))
+const activeDims = computed(() => (['model', 'account', 'apiKey', 'endUser'] as const).filter((d) => dimFilters.value[d]))
 const requestId = ref('')
 // 本次查询的起点和终点（0 是到现在）：换时间范围或刷新时更新，翻页、筛选沿用，保证分页结果稳定。
 const since = ref(0)
@@ -159,6 +161,7 @@ function filterQuery(): URLSearchParams {
   if (f.model) q.set('model', f.model.value)
   if (f.account) q.set('account_id', String(f.account.id))
   if (f.apiKey) q.set('api_key_id', String(f.apiKey.id))
+  if (f.endUser) q.set('end_user', f.endUser.value)
   return q
 }
 function logsQuery(): string {
@@ -299,7 +302,7 @@ function setPageSize(n: number) {
 }
 
 const clickable = 'cursor-pointer decoration-dotted underline-offset-2 hover:underline'
-const dimLabels: Record<Dimension, string> = { model: '模型', account: '账号', apiKey: '密钥' }
+const dimLabels: Record<Dimension, string> = { model: '模型', account: '账号', apiKey: '密钥', endUser: '下游用户' }
 const statusOptions = [
   { value: 'all', label: '全部' },
   { value: 'success', label: '成功' },
@@ -398,6 +401,7 @@ const protocolLabel = (p: string) => protocolLabels[p] ?? 'Anthropic'
             </span>
             <span v-else>无账号</span>
             <button type="button" :class="clickable" @click="filterBy('apiKey', r.api_key_id, '', keyLabel(r))">{{ keyLabel(r) }}</button>
+            <button v-if="r.end_user" type="button" :class="clickable" @click="filterBy('endUser', 0, r.end_user, r.end_user)">下游用户 {{ r.end_user }}</button>
           </div>
           <div class="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground tabular-nums">
             <span>↓ {{ fmtNum(plainInput(r)) }} ↑ {{ fmtNum(r.output_tokens) }}</span>
@@ -557,6 +561,15 @@ const protocolLabel = (p: string) => protocolLabels[p] ?? 'Anthropic'
                   </TooltipTrigger>
                   <TooltipContent>{{ creditTip(r.credits, creditPrice) }}</TooltipContent>
                 </Tooltip>
+
+                <FilterButton
+                  v-else-if="key === 'endUser' && r.end_user"
+                  :label="r.end_user"
+                  dimension="下游用户"
+                  class="max-w-40"
+                  @click="filterBy('endUser', 0, r.end_user, r.end_user)"
+                />
+                <span v-else-if="key === 'endUser'" class="text-muted-foreground">—</span>
 
                 <span v-else-if="key === 'ip'" class="text-muted-foreground tabular-nums">{{ r.client_ip || '—' }}</span>
 

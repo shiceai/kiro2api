@@ -18,7 +18,7 @@ import RequestCaptureCard from './RequestCaptureCard.vue'
 import UnsavedBar from './UnsavedBar.vue'
 
 // 设置页"数据"标签：用量记录的保留期和清理。超过保留期的记录（含详情）每天自动删一次，也可以立即清理；
-// 删之前把 Token 归档到 Key，总量上限不受影响。旁边是失败请求的正文（见 RequestCaptureCard）。
+// 删之前把 Token 归档到 Key，总量上限不受影响。旁边是失败、拒答请求的正文（见 RequestCaptureCard）。
 const router = useRouter()
 const confirm = useConfirm()
 const view = ref<RetentionView | null>(null)

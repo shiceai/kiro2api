@@ -480,8 +480,8 @@ export interface UsageDetail {
   response_id?: string
   cost?: UsageCost
   affinity?: UsageAffinity
-  // request 是上游返回了错误的请求的结构摘要（不含文字）；request_body 是开了"保存失败请求的正文"时有没有存下：
-  // saved 已保存（可在详情里下载，可能已被清理），skipped 因限速没存。
+  // request 是上游返回了错误、被拒答的请求的结构摘要（不含文字）；request_body 是开了对应的保存正文开关时有没有存下：
+  // saved 已保存（可在详情里下载，可能已被清理），skipped 因限速或同一下游用户的上限没存。
   request?: UsageRequestSummary
   request_body?: 'saved' | 'skipped'
   // web_search 是联网搜索：query 是搜索词（客户端最后一条用户消息，过长截断），requests 是成功的搜索次数（按官方价另算

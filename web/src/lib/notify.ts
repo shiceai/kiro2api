@@ -34,5 +34,5 @@ export const notifyEvents: { key: NotifyEvent; label: string; description: strin
   { key: 'quota_account', label: '账号额度快用完', description: '单个账号用到告警线，每档一次' },
   { key: 'quota_pool', label: '号池额度快用完', description: '启用账号合计用到告警线，每档一次' },
   { key: 'model_restricted', label: '账号的模型被限制', description: '已换号，同一账号 6 小时最多一次' },
-  { key: 'refusal_guard', label: '拒答过多', description: '调用方被暂停或账号冷却，同一对象每小时最多一次' },
+  { key: 'refusal_guard', label: '拒答过多', description: '暂停调用方或冷却账号，同一对象每小时最多一次' },
 ]

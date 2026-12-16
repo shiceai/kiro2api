@@ -1360,7 +1360,7 @@ on('GET', '/usage/summary', (_m, q) => {
 on('GET', '/usage/logs/(\\d+)', (m) => ({ record: logView(usage.find((r) => r.id === Number(m[1])) ?? fail(404, 'record not found')) }))
 // 被拒上下文拦截：开关和两条示例记录，只在内存里。
 
-// 失败请求的正文：开关只在内存里；"已保存"的是演示数据里标了 saved 的失败记录，下载给一份示例请求体。
+// 请求正文：开关只在内存里；"已保存"的是演示数据里标了 saved 的失败、拒答记录，下载给一份示例请求体。
 const capture = { enabled: false, refusals: false }
 function captureView(): RequestCaptureView {
   const saved = usage.filter((r) => r.detail?.request_body === 'saved')

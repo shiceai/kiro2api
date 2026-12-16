@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { api, errorMessage, type Scheduling, type SchedulingResponse, type StickyMode, type Strategy } from '@/api/client'
+import { api, errorMessage, type RefusalPauses, type Scheduling, type SchedulingResponse, type StickyMode, type Strategy } from '@/api/client'
 import { Switch } from '@/components/ui/switch'
 import SegmentedControl from '@/components/SegmentedControl.vue'
 import SettingGrid from './SettingGrid.vue'
@@ -11,6 +11,7 @@ import UnitInput from './UnitInput.vue'
 import UnsavedBar from './UnsavedBar.vue'
 import { toastError } from '@/lib/toast'
 import { Button } from '@/components/ui/button'
+import RefusalPausesDialog from '@/components/RefusalPausesDialog.vue'
 
 // 表单按界面上的单位存：额度刷新间隔、会话粘性的闲置失效以分钟显示，其余以秒；接口统一用秒。
 // 额度刷新间隔 0 表示关闭，表单拆成开关和分钟数，关闭时分钟数保留默认的 15。
@@ -157,6 +158,10 @@ const problem = computed(() => {
     [inRange(f.rlMax, f.rlBase, 86400), '瞬时限流的冷却上限不能小于起始值，最多 86400 秒'],
     [inRange(f.serverError, 0, 3600), '5xx 休息时间应在 0～3600 秒'],
     [inRange(f.tosHours, 1, 72), '封禁后暂停时长应在 1～72 小时'],
+    [inRange(f.refusalUser, 5, 1000), '下游用户的拒答上限应在 5～1000 次'],
+    [inRange(f.refusalSession, 3, 500), '对话的拒答上限应在 3～500 次'],
+    [inRange(f.refusalPauseMin, 5, 1440), '拒答后暂停时长应在 5～1440 分钟'],
+    [f.refusalAccount === 0 || inRange(f.refusalAccount, 10, 5000), '账号的拒答上限应为 0 或 10～5000 次'],
   ]
   return checks.find(([ok]) => !ok)?.[1] ?? ''
 })
@@ -171,7 +176,19 @@ function handle(e: unknown) {
   error.value = errorMessage(e)
 }
 
+// pausedCount 是拒答保护暂停中的调用方数，有时卡片头出"暂停中"按钮，点开列表。取不到时不显示。
+const pausedCount = ref(0)
+const pausesOpen = ref(false)
+async function loadPaused() {
+  try {
+    pausedCount.value = (await api.get<RefusalPauses>('/api/admin/refusal-guard')).paused.length
+  } catch {
+    pausedCount.value = 0
+  }
+}
+
 onMounted(async () => {
+  loadPaused()
   try {
     apply(await api.get<SchedulingResponse>('/api/admin/settings/scheduling'))
   } catch (e) {
@@ -184,6 +201,7 @@ async function save() {
   saving.value = true
   try {
     apply(await api.put<SchedulingResponse>('/api/admin/settings/scheduling', toApi(form.value)))
+    loadPaused() // 关闭拒答保护时暂停全部清掉
   } catch (e) {
     toastError('保存账号调度失败', e)
   } finally {
@@ -200,7 +218,7 @@ function restoreDefaults() {
 }
 </script>
 
-<!-- 设置页"账号调度"标签：选号（选号方式、会话粘性）、并发、代理、流式、额度、重试与冷却、封禁保护。 -->
+<!-- 设置页"账号调度"标签：选号（选号方式、会话粘性）、并发、代理、流式、额度、重试与冷却、封禁保护、拒答保护。 -->
 <template>
   <div v-if="form" class="space-y-6">
     <p v-if="error" class="text-sm text-destructive">{{ error }}</p>
@@ -322,6 +340,35 @@ function restoreDefaults() {
           <UnitInput id="sched-tos-hours" v-model="form.tosHours" unit="小时" :min="1" :max="72" :disabled="!form.tosPause" />
         </SettingRow>
       </SettingCard>
+
+      <SettingCard title="拒答保护" description="调用方被拒答太多时暂停它，避免连累账号">
+        <template #info>
+          <p>上游在一个账号上的拒答多了，会限制这个账号的模型（Claude 模型从目录里消失）。拒答保护分三层数拒答，模型访问受限不算。</p>
+          <p>下游用户：同一个密钥下按 X-End-User 请求头认，没带时按客户端 IP。10 分钟内拒答达到上限、且占它请求的一半以上时暂停它。</p>
+          <p>对话：同一用户的同一个对话 10 分钟内拒答达到上限时，只暂停这个对话。</p>
+          <p>账号：30 分钟内拒答达到上限时，这个账号的全部模型冷却 1 小时，兜住分散在很多调用方的拒答。</p>
+          <p>暂停结束后 24 小时内再次触发，时长翻倍，最多 24 小时。计数和暂停只在内存里，重启后清空。</p>
+          <p>部署在网关（如 new-api）后面时，让网关带上 X-End-User；否则网关后的用户按网关的 IP 算成一个调用方，会一起被暂停。</p>
+        </template>
+        <template v-if="pausedCount" #actions>
+          <Button variant="outline" size="sm" @click="pausesOpen = true">暂停中 {{ pausedCount }} 个</Button>
+        </template>
+        <SettingRow label="开启拒答保护" description="被暂停的调用方的请求返回 429" input-id="sched-refusal">
+          <Switch id="sched-refusal" v-model="form.refusalOn" />
+        </SettingRow>
+        <SettingRow label="下游用户上限" description="10 分钟内拒答这么多且过半时暂停" input-id="sched-refusal-user">
+          <UnitInput id="sched-refusal-user" v-model="form.refusalUser" unit="次" :min="5" :max="1000" :disabled="!form.refusalOn" />
+        </SettingRow>
+        <SettingRow label="对话上限" description="10 分钟内拒答这么多时暂停这个对话" input-id="sched-refusal-session">
+          <UnitInput id="sched-refusal-session" v-model="form.refusalSession" unit="次" :min="3" :max="500" :disabled="!form.refusalOn" />
+        </SettingRow>
+        <SettingRow label="暂停时长" description="再次触发翻倍，最多 24 小时" input-id="sched-refusal-pause">
+          <UnitInput id="sched-refusal-pause" v-model="form.refusalPauseMin" unit="分钟" :min="5" :max="1440" :disabled="!form.refusalOn" />
+        </SettingRow>
+        <SettingRow label="账号上限" description="30 分钟内拒答这么多时冷却 1 小时，0 表示不按账号" input-id="sched-refusal-account">
+          <UnitInput id="sched-refusal-account" v-model="form.refusalAccount" unit="次" :min="0" :max="5000" :disabled="!form.refusalOn" />
+        </SettingRow>
+      </SettingCard>
     </SettingGrid>
 
     <!-- 恢复默认值只改表单，和其他修改一样要保存才生效 -->
@@ -330,5 +377,6 @@ function restoreDefaults() {
     </div>
 
     <UnsavedBar :dirty="dirty" :saving="saving" :problem="problem" @save="save" @discard="discard" />
+    <RefusalPausesDialog v-model:open="pausesOpen" @changed="loadPaused" />
   </div>
 </template>

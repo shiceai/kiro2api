@@ -84,7 +84,7 @@ func refusalCallerLabel(p *relay.RefusalPause, keyName string) string {
 	return who + "（Key " + keyName + "）"
 }
 
-// refusalGuardMessage 是拒答保护的告警：调用方被暂停（同一调用方的会话和用户合在一起限频），或账号冷却。
+// refusalGuardMessage 是拒答保护的告警：调用方被暂停（同一调用方的会话和用户合在一起限频），或账号冷却；同一对象每小时最多一次。
 func (s *Service) refusalGuardMessage(ctx context.Context, e relay.Event) notify.Message {
 	if p := e.Refusal; p != nil {
 		impact := "暂停期间它的请求返回 429，可在管理端提前解除"
@@ -119,6 +119,6 @@ func (s *Service) refusalGuardMessage(ctx context.Context, e relay.Event) notify
 			{Label: "处理", Value: "账号的全部模型冷却，避免上游限制这个账号的模型"},
 		},
 		Key:      fmt.Sprintf("%s:account:%d", e.Type, e.AccountID),
-		Throttle: accountThrottle,
+		Throttle: time.Hour,
 	}
 }

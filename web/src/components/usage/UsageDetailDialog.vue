@@ -20,7 +20,7 @@ import BaseDialog from '@/components/BaseDialog.vue'
 
 // 用量记录详情弹窗：打开时按 ID 取完整记录。顶部是摘要（状态、模型、类型、推理强度）和四个关键数字，
 // 失败时紧接着给出失败原因；下面按模型、来源、耗时与 Token、尝试记录、请求摘要和上游原始错误（上游返回了错误时）、
-// 上游标识分块，统一"左标签右值"。可下载这条记录的 JSON，存了失败请求的正文时也可下载正文。
+// 上游标识分块，统一"左标签右值"。可下载这条记录的 JSON，存了失败、拒答请求的正文时也可下载正文。
 const id = defineModel<number | null>({ required: true })
 const record = ref<UsageLog | null>(null)
 const error = ref('')
@@ -149,6 +149,8 @@ const sections = computed(() => {
         account,
         ...(r.detail?.affinity ? [{ label: '会话', ...affinityText(r.detail.affinity) }] : []),
         key,
+        // 前面一层网关（如 new-api）在 X-End-User 里带的用户标识，没带时不显示
+        ...(r.end_user ? [{ label: '下游用户', value: r.end_user }] : []),
         { label: '客户端 IP', value: r.client_ip || '—' },
         { label: 'User-Agent', value: r.user_agent || '—', wide: true },
       ] as Field[],
@@ -156,7 +158,7 @@ const sections = computed(() => {
   ]
 })
 
-// requestFields 是失败请求的结构摘要（不含文字内容）。
+// requestFields 是失败、拒答请求的结构摘要（不含文字内容）。
 const requestFields = computed<Field[]>(() => {
   const q: UsageRequestSummary | undefined = record.value?.detail?.request
   if (!q) return []
@@ -383,7 +385,7 @@ async function downloadBody() {
                   <Button v-if="record.detail?.request_body === 'saved'" variant="outline" size="xs" :disabled="downloading" @click="downloadBody">
                     <Download />下载
                   </Button>
-                  <span v-else-if="record.detail?.request_body === 'skipped'" class="text-muted-foreground">没保存：超过每分钟上限</span>
+                  <span v-else-if="record.detail?.request_body === 'skipped'" class="text-muted-foreground">没保存：超过保存上限</span>
                   <span v-else class="text-muted-foreground">没开保存（设置 → 数据）</span>
                 </dd>
               </div>
