@@ -36,7 +36,7 @@ func TestRefusalGuardAdmin(t *testing.T) {
 	resp := doReq(t, srv, http.MethodPost, "/v1/messages", h, messagesBody("hi d"))
 	if body := readBody(resp); resp.StatusCode != http.StatusForbidden || resp.Header.Get("Retry-After") == "" ||
 		resp.Header.Get("x-should-retry") != "false" || !strings.Contains(body, `"permission_error"`) ||
-		!strings.Contains(body, "This conversation is paused") || strings.Contains(strings.ToLower(body), "permission denied") {
+		!strings.Contains(body, "Start a new conversation to continue") || strings.Contains(strings.ToLower(body), "permission denied") {
 		t.Fatalf("应被暂停：%d %q %q %s", resp.StatusCode, resp.Header.Get("Retry-After"), resp.Header.Get("x-should-retry"), body)
 	}
 

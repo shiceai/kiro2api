@@ -434,11 +434,12 @@ func (r *Relay) rejectIfRefusing(ctx context.Context, cfg *runtimeConfig, req Re
 	if p == nil {
 		return nil
 	}
-	msg := "Requests from this user are paused because too many recent requests were refused by the model. " +
-		"Change the refused content before retrying."
+	// 说明写给下游用户自己看：暂停期间改内容也没用，只说是暂时的；对话暂停时开新对话可以继续。
+	msg := "Your requests are temporarily paused because too many of your recent requests were refused by the model. " +
+		"Please try again later."
 	if p.Scope == RefusalScopeSession {
-		msg = "This conversation is paused because too many of its recent requests were refused by the model. " +
-			"Change the refused content or start a new conversation."
+		msg = "This conversation is temporarily paused because too many of its requests were refused by the model. " +
+			"Start a new conversation to continue."
 	}
 	reason := fmt.Sprintf("paused by the refusal guard until %s: %d refusals in 10 minutes (%s %s)",
 		p.Until.Format(time.RFC3339), p.Refusals, p.Scope, p.ID)
