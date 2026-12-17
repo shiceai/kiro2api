@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/shiceai/kiro2api/internal/mockupstream"
 	"github.com/shiceai/kiro2api/internal/relay"
@@ -205,5 +206,34 @@ func TestSyncAccount(t *testing.T) {
 	}
 	if a.Status != store.StatusDisabled || a.DisabledReason != relay.ReasonInvalidKey {
 		t.Fatalf("after invalid key sync: %s %q", a.Status, a.DisabledReason)
+	}
+}
+
+// 手动同步：额度耗尽冷却后（如随后升级了套餐），同步查到额度还有剩余时立即解除冷却，不用等后台刷新额度。
+func TestSyncClearsQuotaCooldown(t *testing.T) {
+	up := mockupstream.New()
+	svc, _ := newTestServiceWith(t, up)
+	srv := httptest.NewServer(svc.Router())
+	defer srv.Close()
+	id := importTestAccount(t, srv, "ksk_quota")
+	auth := map[string]string{"x-api-key": createTestKey(t, srv, `{"name":"k"}`), "anthropic-version": "2023-06-01"}
+
+	up.Script("ksk_quota", mockupstream.QuotaExhausted)
+	if resp := doReq(t, srv, http.MethodPost, "/v1/messages", auth, messagesBody("hi")); resp.StatusCode == http.StatusOK {
+		t.Fatalf("额度耗尽应失败：%s", readBody(resp))
+	}
+	if len(svc.relay.Cooldowns()[id]) == 0 {
+		t.Fatal("额度耗尽后应冷却")
+	}
+	time.Sleep(5 * time.Millisecond) // 同步查额度的时间要晚于冷却写入
+	up.SetUsage("ksk_quota", mockupstream.Usage{Title: "KIRO POWER", Used: 5000, Limit: 10000})
+	if resp := doReq(t, srv, http.MethodPost, "/api/admin/accounts/"+strconv.FormatInt(id, 10)+"/sync", nil, ""); resp.StatusCode != http.StatusOK {
+		t.Fatalf("同步：%d %s", resp.StatusCode, readBody(resp))
+	}
+	if cds := svc.relay.Cooldowns()[id]; len(cds) != 0 {
+		t.Fatalf("同步查到额度有剩余，冷却应解除：%+v", cds)
+	}
+	if resp := doReq(t, srv, http.MethodPost, "/v1/messages", auth, messagesBody("hi")); resp.StatusCode != http.StatusOK {
+		t.Fatalf("解除后应照常：%d %s", resp.StatusCode, readBody(resp))
 	}
 }

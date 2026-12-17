@@ -132,6 +132,12 @@ func (r *Relay) Reload(ctx context.Context) error {
 	return r.pool.Reload(ctx)
 }
 
+// ReconcileCooldowns 按号池里的额度提前解除已经恢复的额度耗尽冷却（见 pool.ReconcileCooldowns），返回解除的条数。
+// 手动同步账号、重新加载号池后调用；后台刷新额度后自己会调。
+func (r *Relay) ReconcileCooldowns(ctx context.Context) int {
+	return r.pool.ReconcileCooldowns(ctx)
+}
+
 // LoadCooldowns 从库读回未过期的冷却。启动时调用一次。
 func (r *Relay) LoadCooldowns(ctx context.Context) error {
 	return r.pool.LoadCooldowns(ctx)

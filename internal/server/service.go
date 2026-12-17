@@ -268,7 +268,7 @@ func (s *Service) fetchAccountInfo(ctx context.Context, a *store.Account) error 
 	return nil
 }
 
-// syncAccount 同步一个账号（见 fetchAccountInfo），回写后刷新号池。
+// syncAccount 同步一个账号（见 fetchAccountInfo），回写后刷新号池，并解除已经恢复的额度耗尽冷却。
 func (s *Service) syncAccount(ctx context.Context, a *store.Account) error {
 	if err := s.fetchAccountInfo(ctx, a); err != nil {
 		return err
@@ -277,5 +277,7 @@ func (s *Service) syncAccount(ctx context.Context, a *store.Account) error {
 		return err
 	}
 	s.reloadAccounts(ctx)
+	// 刚查过额度：额度耗尽冷却后升级了套餐或额度已重置时立即解除，不用等后台刷新额度。
+	s.relay.ReconcileCooldowns(ctx)
 	return nil
 }
