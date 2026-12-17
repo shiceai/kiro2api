@@ -89,7 +89,7 @@ func TestPolicyBlocked(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || gjson.Get(body, "stop_reason").String() != "refusal" || gjson.Get(body, "content.0.text").String() == "" {
 		t.Fatalf("Messages：%d %s", resp.StatusCode, body)
 	}
-	resp = doReq(t, srv, http.MethodPost, "/v1/chat/completions", auth, `{"model":"claude-sonnet-4.5","messages":[{"role":"user","content":"block me"}]}`)
+	resp = doReq(t, srv, http.MethodPost, "/v1/chat/completions", auth, `{"model":"claude-sonnet-4.5","messages":[{"role":"user","content":"block me again"}]}`) // 内容不同，不算原样重发
 	body = readBody(resp)
 	if resp.StatusCode != http.StatusOK || gjson.Get(body, "choices.0.finish_reason").String() != "content_filter" {
 		t.Fatalf("Chat Completions：%d %s", resp.StatusCode, body)

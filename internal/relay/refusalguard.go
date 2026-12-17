@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -28,6 +29,10 @@ import (
 //   - 账号：30 分钟内一个账号的拒答达到 Policy.RefusalAccountLimit 时，这个账号的全部模型冷却 refusalAccountCooldown。
 //     拒答分散在很多调用方时前两层拦不住，靠这层兜底。
 //
+// 另外，被拒答的请求 refusalResendWindow 内原样重发（同一 API Key、同一模型，系统提示和全部消息都相同，见 refusalContentKey）
+// 直接拒绝，不发往上游：2026-12 线上 85% 的拒答是客户端把被拒的内容在 1 分钟内原样重发，重发九成以上再被拒答。
+// 只拦原样重发，换了说法、换了模型照常；不算进调用方的拒答，不暂停、不告警。
+//
 // 暂停结束后 refusalStrikeReset 内同一调用方再被暂停，时长翻倍，最多 refusalMaxPause。被暂停的调用方的请求在网关直接拒绝：
 // 403（到期前重试也不会成功，按无权限处理，客户端不会自动重试），Retry-After 到暂停结束，用量记一条（分类 KindRefusalGuard）。
 // 计数和暂停只在内存里，重启后清空；管理端可以提前解除。
@@ -41,7 +46,10 @@ const (
 	refusalAccountCooldown = time.Hour
 	refusalMaxPause        = 24 * time.Hour
 	refusalStrikeReset     = 24 * time.Hour // 上次暂停结束后多久内再触发算"再次"，时长翻倍
-	// refusalGuardLimit 是下游用户、会话各自最多跟踪的个数：满了以后新出现的不再计数（已经在跟踪的照常）。
+	// refusalResendWindow 是被拒答的内容多久内原样重发直接拒绝。线上原样重发 99% 在 10 分钟内、几乎都再被拒答；
+	// 10 分钟以后的重发约一半能通过，不再拦。
+	refusalResendWindow = 10 * time.Minute
+	// refusalGuardLimit 是下游用户、会话、被拒答的内容各自最多跟踪的个数：满了以后新出现的不再计数（已经在跟踪的照常）。
 	refusalGuardLimit = 100_000
 	// refusalSweepInterval 是清理不再活跃的计数的间隔。
 	refusalSweepInterval = time.Minute
@@ -137,11 +145,14 @@ type refusalGuard struct {
 	users    map[string]*refusalCaller
 	sessions map[string]*refusalCaller
 	accounts map[int64]*refusalCounter
-	swept    time.Time
+	// refused 是被拒答的内容（refusalContentKey）→ 原样重发拒绝到什么时候。
+	refused map[[sha256.Size]byte]time.Time
+	swept   time.Time
 }
 
 func newRefusalGuard() *refusalGuard {
-	return &refusalGuard{users: map[string]*refusalCaller{}, sessions: map[string]*refusalCaller{}, accounts: map[int64]*refusalCounter{}}
+	return &refusalGuard{users: map[string]*refusalCaller{}, sessions: map[string]*refusalCaller{}, accounts: map[int64]*refusalCounter{},
+		refused: map[[sha256.Size]byte]time.Time{}}
 }
 
 // refusalKeys 返回请求所属的下游用户和会话的键；认不出时为空（如没有 IP 的内部请求、没有会话标识）。
@@ -163,6 +174,22 @@ func refusalKeys(req Request) (user, session, sessionID, sessionSource string) {
 		session = user + "\x00" + sessionSource + "\x00" + sessionID
 	}
 	return user, session, sessionID, sessionSource
+}
+
+// refusalContentKey 是请求内容的指纹：同一 API Key、同一模型，系统提示和全部消息都相同时相同。用转换后的请求算
+// （build 之后，思考块已还原），查重发和记拒答时一致。没有请求内容时 ok 为 false。
+func refusalContentKey(req Request) (key [sha256.Size]byte, ok bool) {
+	if req.Messages == nil {
+		return key, false
+	}
+	h := sha256.New()
+	fmt.Fprintf(h, "%d\x00%s\x00", req.APIKeyID, req.model())
+	enc := json.NewEncoder(h)
+	if enc.Encode(req.Messages.System) != nil || enc.Encode(req.Messages.Messages) != nil {
+		return key, false
+	}
+	h.Sum(key[:0])
+	return key, true
 }
 
 // refusalID 是调用方在管理端的标识：键的摘要，不暴露键里的内容。
@@ -193,6 +220,26 @@ func (g *refusalGuard) active(req Request, now time.Time) *RefusalPause {
 	return nil
 }
 
+// resentUntil 返回请求内容被拒答后原样重发拒绝到什么时候，不拒绝时为零值。没有被拒答的内容时不算指纹。
+func (g *refusalGuard) resentUntil(req Request, now time.Time) time.Time {
+	g.mu.Lock()
+	empty := len(g.refused) == 0
+	g.mu.Unlock()
+	if empty {
+		return time.Time{}
+	}
+	key, ok := refusalContentKey(req)
+	if !ok {
+		return time.Time{}
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if until := g.refused[key]; now.Before(until) {
+		return until
+	}
+	return time.Time{}
+}
+
 // refusalOutcome 是记一次请求后要做的事：新开始的暂停，和要冷却的账号（accountRefusals > 0 时）。
 type refusalOutcome struct {
 	paused          []RefusalPause
@@ -203,9 +250,17 @@ type refusalOutcome struct {
 func (g *refusalGuard) note(req Request, accountID int64, model string, refusal bool, p Policy, now time.Time) refusalOutcome {
 	var out refusalOutcome
 	user, session, sessionID, sessionSource := refusalKeys(req)
+	var content [sha256.Size]byte
+	contentOK := false
+	if refusal {
+		content, contentOK = refusalContentKey(req)
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.sweepLocked(now)
+	if contentOK && (len(g.refused) < refusalGuardLimit || !g.refused[content].IsZero()) {
+		g.refused[content] = now.Add(refusalResendWindow)
+	}
 	base := RefusalPause{APIKeyID: req.APIKeyID, EndUser: req.EndUser, Model: model}
 	if req.EndUser == "" {
 		base.ClientIP = req.ClientIP
@@ -299,6 +354,11 @@ func (g *refusalGuard) sweepLocked(now time.Time) {
 			delete(g.accounts, id)
 		}
 	}
+	for k, until := range g.refused {
+		if !now.Before(until) {
+			delete(g.refused, k)
+		}
+	}
 }
 
 // list 返回暂停中的调用方，最近开始的在前。
@@ -339,6 +399,7 @@ func (g *refusalGuard) clearAll() {
 	clear(g.users)
 	clear(g.sessions)
 	clear(g.accounts)
+	clear(g.refused)
 }
 
 func truncate(s string, n int) string {
@@ -387,6 +448,28 @@ func (r *Relay) rejectIfRefusing(ctx context.Context, cfg *runtimeConfig, req Re
 		Code:       "PERMISSION_DENIED",
 		Message:    msg,
 		RetryAfter: retryAfter(time.Until(p.Until)),
+		NoRetry:    true,
+		Err:        errors.New(reason),
+	}
+}
+
+// rejectIfResent 在请求和 refusalResendWindow 内被拒答过的请求内容完全相同时记一条用量并返回 403，否则返回 nil。
+// 要在 build 之后调用（指纹用转换后的请求）。联网搜索不经过模型，不查。
+func (r *Relay) rejectIfResent(ctx context.Context, cfg *runtimeConfig, req Request, start time.Time) *Error {
+	if !cfg.policy.RefusalGuard || req.APIKeyID <= 0 || req.built == nil || req.built.WebSearch != nil {
+		return nil
+	}
+	until := r.guard.resentUntil(req, start)
+	if until.IsZero() {
+		return nil
+	}
+	reason := "resend of a request refused by the model, blocked until " + until.Format(time.RFC3339)
+	r.RecordRejected(ctx, req, start, http.StatusForbidden, KindRefusalGuard, reason)
+	return &Error{
+		Status:     http.StatusForbidden,
+		Code:       "PERMISSION_DENIED",
+		Message:    "This request was already refused by the model. Change the content before retrying.",
+		RetryAfter: retryAfter(time.Until(until)),
 		NoRetry:    true,
 		Err:        errors.New(reason),
 	}

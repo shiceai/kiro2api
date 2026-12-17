@@ -488,6 +488,10 @@ func (r *Relay) Generate(ctx context.Context, req Request) (*Response, error) {
 			return nil, err
 		}
 	}
+	// 刚被拒答过的内容原样重发：不选号，直接拒绝。
+	if err := r.rejectIfResent(ctx, cfg, req, start); err != nil {
+		return nil, err
+	}
 	scope := pool.Scope(req.Groups)
 	model := req.built.Model
 	search := req.built.WebSearch != nil

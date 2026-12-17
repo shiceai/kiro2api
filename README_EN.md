@@ -54,8 +54,8 @@ to downstream clients the way the official API would report it, and it ships wit
   tests accounts individually, and checks suspended accounts in one click to re-enable those that were reinstated
 - **Lower risk**: a fixed machine ID per key, and the declared client version follows Kiro's official releases automatically;
   optional warm-up for new accounts (gradual ramp-up) and request pacing; optional ban protection that pauses the whole pool for a
-  while after an account is suspended; refusal protection that pauses a downstream user or conversation that gets too many refusals
-  in a short time, so upstream does not restrict the accounts' models
+  while after an account is suspended; refusal protection that blocks unchanged resends of refused requests and pauses a downstream
+  user or conversation that gets too many refusals in a short time, so upstream does not restrict the accounts' models
 - **Egress proxies**: a fixed egress proxy per account (http, https, socks5), with egress and latency-to-Kiro tests
 - **API keys**: expiry, token cap, allowed models, allowed account groups
 - **Overview**: today's requests, tokens, official-price cost and credits with day-over-day change; hourly request, token and latency

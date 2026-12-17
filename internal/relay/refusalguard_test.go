@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -180,8 +181,11 @@ func TestRefusalGuardGenerate(t *testing.T) {
 		events = append(events, ev)
 	})
 	e.up.Script("a", mockupstream.Refusal, mockupstream.Refusal, mockupstream.Refusal)
-	req := func(session string) Request {
-		return Request{Messages: messages("m1"), APIKeyID: 1, EndUser: "u1", ClientIP: "10.0.0.1", Session: session, SessionSource: store.SessionHeader}
+	n := 0
+	req := func(session string) Request { // 每次内容不同，不算原样重发
+		n++
+		return Request{Messages: textMessages("m1", "hi "+strconv.Itoa(n)), APIKeyID: 1, EndUser: "u1", ClientIP: "10.0.0.1",
+			Session: session, SessionSource: store.SessionHeader}
 	}
 	ctx := context.Background()
 	for i := range 2 {
@@ -223,6 +227,83 @@ func TestRefusalGuardGenerate(t *testing.T) {
 	mu.Unlock()
 	rec, d := e.usageByRequest("r-guard")
 	if rec.StatusCode != http.StatusForbidden || rec.EndUser != "u1" || d.Error == nil || d.Error.Kind != KindRefusalGuard {
+		t.Fatalf("用量：status %d %+v", rec.StatusCode, d.Error)
+	}
+}
+
+func textMessages(model, text string) *kiro.MessagesRequest {
+	m := messages(model)
+	m.Messages[0].Content[0].Text = text
+	return m
+}
+
+// 原样重发：被拒答的内容 10 分钟内同一 Key、同一模型原样再发时拒绝；内容、模型、Key 不同的照常；没被拒答的不记。
+func TestRefusalGuardResend(t *testing.T) {
+	g := newRefusalGuard()
+	p := guardPolicy(100, 100, 0)
+	now := time.Unix(1_800_000_000, 0)
+	req := func(key int64, model, text string) Request {
+		return Request{Messages: textMessages(model, text), APIKeyID: key, EndUser: "u"}
+	}
+	g.note(req(1, "m1", "ok"), 1, "m1", false, p, now)
+	if len(g.refused) != 0 {
+		t.Fatal("没被拒答的不应记")
+	}
+	g.note(req(1, "m1", "bad"), 1, "m1", true, p, now)
+	if until := g.resentUntil(req(1, "m1", "bad"), now.Add(time.Minute)); !until.Equal(now.Add(refusalResendWindow)) {
+		t.Fatalf("原样重发应拒绝到 10 分钟后：%v", until)
+	}
+	other := req(1, "m1", "bad")
+	other.EndUser = "v"
+	if g.resentUntil(other, now).IsZero() {
+		t.Fatal("同一 Key 下别的用户原样发也拒绝")
+	}
+	for _, r := range []Request{req(1, "m1", "bad!"), req(1, "m2", "bad"), req(2, "m1", "bad")} {
+		if !g.resentUntil(r, now).IsZero() {
+			t.Fatalf("内容、模型或 Key 不同时照常：%+v", r)
+		}
+	}
+	if !g.resentUntil(req(1, "m1", "bad"), now.Add(refusalResendWindow)).IsZero() {
+		t.Fatal("10 分钟后不再拒绝")
+	}
+	g.note(Request{}, 0, "m", false, p, now.Add(refusalResendWindow+refusalSweepInterval)) // 触发清理
+	if len(g.refused) != 0 {
+		t.Fatalf("过期的应清掉：%d", len(g.refused))
+	}
+}
+
+// 端到端：被拒答的请求原样重发时在网关直接返回 403，不发往上游，记一条 refusal_guard 用量，不暂停调用方；换了内容照常。
+func TestRefusalGuardResendGenerate(t *testing.T) {
+	e := newEnv(t, "a")
+	e.setCatalog("a", "m1")
+	e.up.Script("a", mockupstream.Refusal)
+	req := func(text string) Request {
+		return Request{Messages: textMessages("m1", text), APIKeyID: 1, EndUser: "u1", ClientIP: "10.0.0.1"}
+	}
+	ctx := context.Background()
+	resp, err := e.relay.Generate(ctx, req("bad"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.ReadAll(resp.Body)
+	resp.Close()
+	_, err = e.relay.Generate(logx.WithRequestID(ctx, "r-resend"), req("bad"))
+	var re *Error
+	if !errors.As(err, &re) || re.Status != http.StatusForbidden || !re.NoRetry || re.RetryAfter <= 0 || re.RetryAfter > refusalResendWindow ||
+		re.Message != "This request was already refused by the model. Change the content before retrying." {
+		t.Fatalf("原样重发应拒绝：%v", err)
+	}
+	if e.gen("a") != 1 {
+		t.Fatalf("原样重发不应发往上游：%d", e.gen("a"))
+	}
+	if code, _, _, err := e.generateReq(ctx, req("good")); err != nil || code != http.StatusOK || e.gen("a") != 2 {
+		t.Fatalf("换了内容应照常：%d %v", code, err)
+	}
+	if len(e.relay.RefusalPauses()) != 0 {
+		t.Fatal("原样重发不暂停调用方")
+	}
+	rec, d := e.usageByRequest("r-resend")
+	if rec.StatusCode != http.StatusForbidden || d.Error == nil || d.Error.Kind != KindRefusalGuard {
 		t.Fatalf("用量：status %d %+v", rec.StatusCode, d.Error)
 	}
 }

@@ -28,12 +28,12 @@ func TestRefusalGuardAdmin(t *testing.T) {
 	up.Script("ksk_refusal", mockupstream.Refusal, mockupstream.Refusal, mockupstream.Refusal)
 	h := map[string]string{"x-api-key": key, "anthropic-version": "2023-06-01", "X-End-User": "42", "X-Session-Id": "s1"}
 	for i := range 3 {
-		resp := doReq(t, srv, http.MethodPost, "/v1/messages", h, messagesBody("hi"))
+		resp := doReq(t, srv, http.MethodPost, "/v1/messages", h, messagesBody("hi "+string(rune('a'+i)))) // 内容不同，不算原样重发
 		if body := readBody(resp); resp.StatusCode != http.StatusOK || !strings.Contains(body, `"refusal"`) {
 			t.Fatalf("第 %d 次应是拒答：%d %s", i+1, resp.StatusCode, body)
 		}
 	}
-	resp := doReq(t, srv, http.MethodPost, "/v1/messages", h, messagesBody("hi"))
+	resp := doReq(t, srv, http.MethodPost, "/v1/messages", h, messagesBody("hi d"))
 	if body := readBody(resp); resp.StatusCode != http.StatusForbidden || resp.Header.Get("Retry-After") == "" ||
 		resp.Header.Get("x-should-retry") != "false" || !strings.Contains(body, `"permission_error"`) ||
 		!strings.Contains(body, "This conversation is paused") || strings.Contains(strings.ToLower(body), "permission denied") {
