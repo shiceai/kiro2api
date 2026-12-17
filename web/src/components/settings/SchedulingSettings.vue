@@ -353,7 +353,7 @@ function restoreDefaults() {
         <template v-if="pausedCount" #actions>
           <Button variant="outline" size="sm" @click="pausesOpen = true">暂停中 {{ pausedCount }} 个</Button>
         </template>
-        <SettingRow label="开启拒答保护" description="被暂停的调用方的请求返回 429" input-id="sched-refusal">
+        <SettingRow label="开启拒答保护" description="被暂停的调用方的请求返回 403" input-id="sched-refusal">
           <Switch id="sched-refusal" v-model="form.refusalOn" />
         </SettingRow>
         <SettingRow label="下游用户上限" description="10 分钟内拒答这么多且过半时暂停" input-id="sched-refusal-user">

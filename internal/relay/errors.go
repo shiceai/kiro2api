@@ -21,7 +21,7 @@ type Error struct {
 	Code       string // 错误状态名（gRPC 风格），如 INVALID_ARGUMENT、RESOURCE_EXHAUSTED、UNAVAILABLE
 	Message    string
 	RetryAfter time.Duration
-	// NoRetry 表示调用方被暂停（如拒答保护），到期前重试也不会成功：官方 SDK 看到 x-should-retry: false 就不自动重试。
+	// NoRetry 表示调用方被暂停（如拒答保护），到期前重试也不会成功：带上 x-should-retry: false，不按 403 判断的客户端也不自动重试。
 	// 暂停开始时已记 WARN 并告警，之后每次拒绝只记 INFO。
 	NoRetry bool
 	Err     error

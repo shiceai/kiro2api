@@ -164,7 +164,7 @@ func TestRefusalGuardAccountAndSweep(t *testing.T) {
 	}
 }
 
-// 端到端：同一对话拒答两次后被暂停，第三个请求在网关直接返回 429（带 Retry-After），记一条 refusal_guard 用量，
+// 端到端：同一对话拒答两次后被暂停，第三个请求在网关直接返回 403（带 Retry-After），记一条 refusal_guard 用量，
 // 发一次告警；同一用户的另一个对话照常；管理端解除后恢复。账号层：拒答达到上限时冷却账号的全部模型。
 func TestRefusalGuardGenerate(t *testing.T) {
 	e := newEnv(t, "a")
@@ -194,7 +194,7 @@ func TestRefusalGuardGenerate(t *testing.T) {
 	}
 	_, err := e.relay.Generate(logx.WithRequestID(ctx, "r-guard"), req("s1"))
 	var re *Error
-	if !errors.As(err, &re) || re.Status != http.StatusTooManyRequests || re.RetryAfter <= 0 {
+	if !errors.As(err, &re) || re.Status != http.StatusForbidden || re.RetryAfter <= 0 {
 		t.Fatalf("第三次应被暂停：%v", err)
 	}
 	pauses := e.relay.RefusalPauses()
@@ -222,7 +222,7 @@ func TestRefusalGuardGenerate(t *testing.T) {
 	}
 	mu.Unlock()
 	rec, d := e.usageByRequest("r-guard")
-	if rec.StatusCode != http.StatusTooManyRequests || rec.EndUser != "u1" || d.Error == nil || d.Error.Kind != KindRefusalGuard {
+	if rec.StatusCode != http.StatusForbidden || rec.EndUser != "u1" || d.Error == nil || d.Error.Kind != KindRefusalGuard {
 		t.Fatalf("用量：status %d %+v", rec.StatusCode, d.Error)
 	}
 }

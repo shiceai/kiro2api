@@ -340,9 +340,10 @@ Claude Code 的 WebSearch 工具单独发搜索请求（工具只有 `web_search
 - **账号**：一个账号 30 分钟内拒答达到上限（默认 60 次，0 表示不按账号算）时，这个账号的全部模型冷却 1 小时。
   拒答分散在很多调用方时前两层拦不住，靠这层兜底。
 
-暂停结束后 24 小时内同一调用方再被暂停，时长翻倍，最多 24 小时。被暂停的调用方的请求不发往上游，按入站接口的格式返回 429
-（Anthropic 和 OpenAI 是 `rate_limit_error`，Gemini 是 `RESOURCE_EXHAUSTED`），带 `Retry-After` 和 `x-should-retry: false`
-（Anthropic、OpenAI 的官方 SDK 看到后不自动重试）；用量里记失败分类"拒答过多暂停"，
+暂停结束后 24 小时内同一调用方再被暂停，时长翻倍，最多 24 小时。被暂停的调用方的请求不发往上游，按入站接口的格式返回 403
+（Anthropic 和 OpenAI 是 `permission_error`，Gemini 是 `PERMISSION_DENIED`），官方 SDK 不会自动重试；恢复时间见
+`Retry-After`，另带 `x-should-retry: false`。说明文字避开了 new-api 自动禁用渠道的关键词，但 new-api v0.12.11 及更早的版本
+看到 `permission_error` 就会禁用渠道，要升级到 v0.12.12 及以上或关掉它的自动禁用。用量里记失败分类"拒答过多暂停"，
 算调用方自己的失败，不计入可用率。暂停或冷却时发告警（同一对象每小时最多一次）。暂停中的调用方在概览页和"设置 → 账号调度"里
 可以查看、提前解除；计数和暂停只在内存里，重启后清空。
 

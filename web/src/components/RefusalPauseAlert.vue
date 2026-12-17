@@ -33,7 +33,7 @@ const open = ref(false)
     <ShieldAlert class="text-amber-600 dark:text-amber-400" />
     <AlertTitle>{{ paused.length }} 个调用方因拒答过多暂停中</AlertTitle>
     <AlertDescription class="text-amber-900/80 dark:text-amber-50/80">
-      {{ refusalCaller(first) }}（Key {{ refusalKey(first) }}）<template v-if="paused.length > 1">等</template>，暂停期间请求返回 429。
+      {{ refusalCaller(first) }}（Key {{ refusalKey(first) }}）<template v-if="paused.length > 1">等</template>，暂停期间请求返回 403。
     </AlertDescription>
     <AlertAction class="static col-start-2 mt-2 justify-self-start @xl/main:absolute @xl/main:mt-0">
       <Button variant="outline" size="sm" @click="open = true">查看</Button>

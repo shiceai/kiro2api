@@ -10,7 +10,7 @@ import (
 	"github.com/shiceai/kiro2api/internal/relay"
 )
 
-// 拒答保护：同一对话拒答达到上限后，下一个请求返回 Anthropic 的 429 rate_limit_error（带 Retry-After）；管理端能看到暂停的
+// 拒答保护：同一对话拒答达到上限后，下一个请求返回 Anthropic 的 403 permission_error（带 Retry-After，说明里没有网关自动禁用渠道的关键词）；管理端能看到暂停的
 // 调用方（带 Key 名称）并提前解除，解除后恢复。上限超出范围时保存失败。
 func TestRefusalGuardAdmin(t *testing.T) {
 	up := mockupstream.New()
@@ -34,8 +34,9 @@ func TestRefusalGuardAdmin(t *testing.T) {
 		}
 	}
 	resp := doReq(t, srv, http.MethodPost, "/v1/messages", h, messagesBody("hi"))
-	if body := readBody(resp); resp.StatusCode != http.StatusTooManyRequests || resp.Header.Get("Retry-After") == "" ||
-		resp.Header.Get("x-should-retry") != "false" || !strings.Contains(body, `"rate_limit_error"`) {
+	if body := readBody(resp); resp.StatusCode != http.StatusForbidden || resp.Header.Get("Retry-After") == "" ||
+		resp.Header.Get("x-should-retry") != "false" || !strings.Contains(body, `"permission_error"`) ||
+		!strings.Contains(body, "This conversation is paused") || strings.Contains(strings.ToLower(body), "permission denied") {
 		t.Fatalf("应被暂停：%d %q %q %s", resp.StatusCode, resp.Header.Get("Retry-After"), resp.Header.Get("x-should-retry"), body)
 	}
 

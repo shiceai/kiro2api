@@ -29,7 +29,8 @@ import (
 //     拒答分散在很多调用方时前两层拦不住，靠这层兜底。
 //
 // 暂停结束后 refusalStrikeReset 内同一调用方再被暂停，时长翻倍，最多 refusalMaxPause。被暂停的调用方的请求在网关直接拒绝：
-// 429，Retry-After 到暂停结束，用量记一条（分类 KindRefusalGuard）。计数和暂停只在内存里，重启后清空；管理端可以提前解除。
+// 403（到期前重试也不会成功，按无权限处理，客户端不会自动重试），Retry-After 到暂停结束，用量记一条（分类 KindRefusalGuard）。
+// 计数和暂停只在内存里，重启后清空；管理端可以提前解除。
 
 // KindRefusalGuard 是被拒答保护拦下的请求在用量里的失败分类，也是账号因拒答过多冷却时的冷却原因。
 const KindRefusalGuard = "refusal_guard"
@@ -361,8 +362,9 @@ func (r *Relay) ResumeRefusal(ctx context.Context, id string) bool {
 	return true
 }
 
-// rejectIfRefusing 在请求的调用方被拒答保护暂停中时记一条用量并返回 429，否则返回 nil。
-// 给客户端的说明只说被拒答太多、稍后再试；用量里记暂停的对象和原因（管理端看）。
+// rejectIfRefusing 在请求的调用方被拒答保护暂停中时记一条用量并返回 403，否则返回 nil。
+// 给客户端的说明只说被拒答太多和怎么办，避开网关（如 new-api）自动禁用渠道的关键词（Permission denied、not authorized 等）；
+// 用量里记暂停的对象和原因（管理端看）。
 func (r *Relay) rejectIfRefusing(ctx context.Context, cfg *runtimeConfig, req Request, start time.Time) *Error {
 	if !cfg.policy.RefusalGuard || req.APIKeyID <= 0 {
 		return nil
@@ -371,17 +373,19 @@ func (r *Relay) rejectIfRefusing(ctx context.Context, cfg *runtimeConfig, req Re
 	if p == nil {
 		return nil
 	}
-	who := "this user"
+	msg := "Requests from this user are paused because too many recent requests were refused by the model. " +
+		"Change the refused content before retrying."
 	if p.Scope == RefusalScopeSession {
-		who = "this conversation"
+		msg = "This conversation is paused because too many of its recent requests were refused by the model. " +
+			"Change the refused content or start a new conversation."
 	}
 	reason := fmt.Sprintf("paused by the refusal guard until %s: %d refusals in 10 minutes (%s %s)",
 		p.Until.Format(time.RFC3339), p.Refusals, p.Scope, p.ID)
-	r.RecordRejected(ctx, req, start, http.StatusTooManyRequests, KindRefusalGuard, reason)
+	r.RecordRejected(ctx, req, start, http.StatusForbidden, KindRefusalGuard, reason)
 	return &Error{
-		Status:     http.StatusTooManyRequests,
-		Code:       "RESOURCE_EXHAUSTED",
-		Message:    "too many recent requests from " + who + " were refused by the model, retry later",
+		Status:     http.StatusForbidden,
+		Code:       "PERMISSION_DENIED",
+		Message:    msg,
 		RetryAfter: retryAfter(time.Until(p.Until)),
 		NoRetry:    true,
 		Err:        errors.New(reason),

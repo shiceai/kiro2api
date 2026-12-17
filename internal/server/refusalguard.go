@@ -87,9 +87,9 @@ func refusalCallerLabel(p *relay.RefusalPause, keyName string) string {
 // refusalGuardMessage 是拒答保护的告警：调用方被暂停（同一调用方的会话和用户合在一起限频），或账号冷却；同一对象每小时最多一次。
 func (s *Service) refusalGuardMessage(ctx context.Context, e relay.Event) notify.Message {
 	if p := e.Refusal; p != nil {
-		impact := "暂停期间它的请求返回 429，可在管理端提前解除"
+		impact := "暂停期间它的请求返回 403，可在管理端提前解除"
 		if p.Scope == relay.RefusalScopeSession {
-			impact = "暂停期间这个对话的请求返回 429，同一用户的其它对话不受影响"
+			impact = "暂停期间这个对话的请求返回 403，同一用户的其它对话不受影响"
 		}
 		count := fmt.Sprintf("10 分钟内 %d 次，共 %d 个请求", p.Refusals, p.Requests)
 		if p.Strikes > 1 {

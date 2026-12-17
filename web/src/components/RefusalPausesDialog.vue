@@ -47,7 +47,7 @@ async function resume(p: RefusalPause) {
 </script>
 
 <template>
-  <BaseDialog v-model:open="open" title="拒答过多暂停中" description="暂停期间它们的请求返回 429，到时自动恢复" size="xl">
+  <BaseDialog v-model:open="open" title="拒答过多暂停中" description="暂停期间它们的请求返回 403，到时自动恢复" size="xl">
     <p v-if="error" class="text-sm text-destructive">{{ error }}</p>
     <p v-else-if="!list.length" class="py-6 text-center text-sm text-muted-foreground">{{ loading ? '加载中…' : '没有暂停中的调用方' }}</p>
     <div v-else class="space-y-3">
