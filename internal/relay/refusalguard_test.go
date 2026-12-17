@@ -42,13 +42,13 @@ func TestRefusalGuardUser(t *testing.T) {
 		out = g.note(bad, 1, "m", true, p, now)
 	}
 	if len(out.paused) != 1 || out.paused[0].Scope != RefusalScopeUser || out.paused[0].EndUser != "bad" || out.paused[0].ClientIP != "" ||
-		out.paused[0].Refusals != 5 || !out.paused[0].Until.Equal(now.Add(p.RefusalPause)) {
+		out.paused[0].Refusals != 5 || !out.paused[0].Until.Equal(now.Add(refusalPauseSteps[0])) {
 		t.Fatalf("bad 应暂停：%+v", out.paused)
 	}
 	if g.active(bad, now) == nil || g.active(heavy, now) != nil {
 		t.Fatal("只暂停 bad，同一 IP 的 heavy 不受影响")
 	}
-	if g.active(bad, now.Add(p.RefusalPause)) != nil {
+	if g.active(bad, now.Add(refusalPauseSteps[0])) != nil {
 		t.Fatal("暂停到时应结束")
 	}
 	// 没带下游用户时按 IP 认。
@@ -101,11 +101,11 @@ func TestRefusalGuardSession(t *testing.T) {
 	}
 }
 
-// 暂停结束后 24 小时内再触发，时长翻倍，最多 24 小时；手动解除后再触发也算再次。
+// 暂停时长自动递增：暂停结束后 24 小时内再触发升一级（30 分钟、2 小时、8 小时、24 小时，之后一直 24 小时）；
+// 手动解除后再触发也算再次；结束超过 24 小时没再触发，从第一级算。
 func TestRefusalGuardStrikes(t *testing.T) {
 	g := newRefusalGuard()
 	p := guardPolicy(2, 100, 0)
-	p.RefusalPause = 10 * time.Hour
 	now := time.Unix(1_800_000_000, 0)
 	req := Request{APIKeyID: 1, EndUser: "u"}
 	trigger := func() RefusalPause {
@@ -118,7 +118,7 @@ func TestRefusalGuardStrikes(t *testing.T) {
 		return out.paused[0]
 	}
 	first := trigger()
-	if first.Strikes != 1 || first.Until.Sub(now) != 10*time.Hour {
+	if first.Strikes != 1 || first.Until.Sub(now) != 30*time.Minute {
 		t.Fatalf("第一次：%+v", first)
 	}
 	if !g.resume(first.ID, now) || g.active(req, now) != nil {
@@ -128,16 +128,21 @@ func TestRefusalGuardStrikes(t *testing.T) {
 		t.Fatal("已经解除的不应再解除一次")
 	}
 	second := trigger()
-	if second.Strikes != 2 || second.Until.Sub(now) != 20*time.Hour || second.ID != first.ID {
-		t.Fatalf("第二次应翻倍：%+v", second)
+	if second.Strikes != 2 || second.Until.Sub(now) != 2*time.Hour || second.ID != first.ID {
+		t.Fatalf("第二次应升一级：%+v", second)
 	}
-	now = second.Until
-	if third := trigger(); third.Strikes != 3 || third.Until.Sub(now) != refusalMaxPause {
-		t.Fatalf("第三次最多 24 小时：%+v", third)
+	prev := second
+	for i, want := range []time.Duration{8 * time.Hour, 24 * time.Hour, 24 * time.Hour} {
+		now = prev.Until
+		next := trigger()
+		if next.Strikes != i+3 || next.Until.Sub(now) != want {
+			t.Fatalf("第 %d 次应暂停 %v：%+v", i+3, want, next)
+		}
+		prev = next
 	}
-	now = now.Add(refusalMaxPause + refusalStrikeReset)
-	if fourth := trigger(); fourth.Strikes != 1 {
-		t.Fatalf("上次暂停结束超过 24 小时，重新算：%+v", fourth)
+	now = prev.Until.Add(refusalStrikeReset)
+	if again := trigger(); again.Strikes != 1 || again.Until.Sub(now) != 30*time.Minute {
+		t.Fatalf("上次暂停结束超过 24 小时，从第一级算：%+v", again)
 	}
 }
 

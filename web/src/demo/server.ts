@@ -526,7 +526,7 @@ const schedulingDefaults: Scheduling = {
   quota_refresh: 900, low_quota: 10, stream_idle: 300,
   require_proxy: false, strategy: 'round_robin', sticky: true, sticky_mode: 'strict', sticky_ttl: 3600,
   tos_pause: false, tos_pause_hours: 6,
-  refusal_guard: true, refusal_user_limit: 10, refusal_session_limit: 5, refusal_account_limit: 20, refusal_pause_minutes: 30,
+  refusal_guard: true, refusal_user_limit: 10, refusal_session_limit: 5, refusal_account_limit: 20,
 }
 let scheduling: Scheduling = { ...schedulingDefaults }
 // 按套餐档次的默认并发上限，和服务端一样认不出档次的按 Pro。

@@ -46,12 +46,11 @@ type Policy struct {
 	TOSPause       bool
 	TOSPauseWindow time.Duration
 	// RefusalGuard 是拒答保护的开关（见 refusalguard.go）。RefusalUserLimit、RefusalSessionLimit 是下游用户、会话 10 分钟内
-	// 的拒答上限，RefusalAccountLimit 是账号 30 分钟内的拒答上限（0 表示不按账号冷却），RefusalPause 是调用方第一次被暂停的时长。
+	// 的拒答上限，RefusalAccountLimit 是账号 30 分钟内的拒答上限（0 表示不按账号冷却）。暂停时长自动递增，不可设置（见 refusalPauseSteps）。
 	RefusalGuard        bool
 	RefusalUserLimit    int
 	RefusalSessionLimit int
 	RefusalAccountLimit int
-	RefusalPause        time.Duration
 }
 
 // DefaultPolicy 是未配置时的设置。5xx 休息时间按小号池取得较短：一两个号的池子不能因为一次 500
@@ -81,7 +80,6 @@ func DefaultPolicy() Policy {
 		RefusalUserLimit:    10,
 		RefusalSessionLimit: 5,
 		RefusalAccountLimit: 20,
-		RefusalPause:        30 * time.Minute,
 	}
 }
 

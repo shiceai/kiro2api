@@ -40,7 +40,6 @@ interface Form {
   refusalUser: number
   refusalSession: number
   refusalAccount: number
-  refusalPauseMin: number
 }
 const MIN = 60
 const QUOTA_DEFAULT_MIN = 15
@@ -94,7 +93,6 @@ function toForm(s: Scheduling): Form {
     refusalUser: s.refusal_user_limit,
     refusalSession: s.refusal_session_limit,
     refusalAccount: s.refusal_account_limit,
-    refusalPauseMin: s.refusal_pause_minutes,
   }
 }
 function toApi(f: Form): Scheduling {
@@ -124,7 +122,6 @@ function toApi(f: Form): Scheduling {
     refusal_user_limit: r(f.refusalUser),
     refusal_session_limit: r(f.refusalSession),
     refusal_account_limit: r(f.refusalAccount),
-    refusal_pause_minutes: r(f.refusalPauseMin),
   }
 }
 
@@ -160,7 +157,6 @@ const problem = computed(() => {
     [inRange(f.tosHours, 1, 72), '封禁后暂停时长应在 1～72 小时'],
     [inRange(f.refusalUser, 5, 1000), '下游用户的拒答上限应在 5～1000 次'],
     [inRange(f.refusalSession, 3, 500), '对话的拒答上限应在 3～500 次'],
-    [inRange(f.refusalPauseMin, 5, 1440), '拒答后暂停时长应在 5～1440 分钟'],
     [f.refusalAccount === 0 || inRange(f.refusalAccount, 10, 5000), '账号的拒答上限应为 0 或 10～5000 次'],
   ]
   return checks.find(([ok]) => !ok)?.[1] ?? ''
@@ -348,7 +344,7 @@ function restoreDefaults() {
           <p>对话：同一用户的同一个对话 10 分钟内拒答达到上限时，只暂停这个对话。</p>
           <p>账号：30 分钟内拒答达到上限时，这个账号的全部模型冷却 1 小时，兜住分散在很多调用方的拒答。</p>
           <p>另外，被拒答的请求 10 分钟内原样重发（同一密钥、同一模型、内容完全相同）直接拒绝，不发往上游。</p>
-          <p>暂停结束后 24 小时内再次触发，时长翻倍，最多 24 小时。计数和暂停只在内存里，重启后清空。</p>
+          <p>暂停时长自动递增：第一次 30 分钟，暂停结束后 24 小时内再次触发依次升到 2 小时、8 小时、24 小时；24 小时内没再触发，下次从 30 分钟算。计数和暂停只在内存里，重启后清空。</p>
           <p>部署在网关（如 new-api）后面时，让网关带上 X-End-User；否则网关后的用户按网关的 IP 算成一个调用方，会一起被暂停。</p>
         </template>
         <template v-if="pausedCount" #actions>
@@ -362,9 +358,6 @@ function restoreDefaults() {
         </SettingRow>
         <SettingRow label="对话上限" description="10 分钟内拒答这么多时暂停这个对话" input-id="sched-refusal-session">
           <UnitInput id="sched-refusal-session" v-model="form.refusalSession" unit="次" :min="3" :max="500" :disabled="!form.refusalOn" />
-        </SettingRow>
-        <SettingRow label="暂停时长" description="再次触发翻倍，最多 24 小时" input-id="sched-refusal-pause">
-          <UnitInput id="sched-refusal-pause" v-model="form.refusalPauseMin" unit="分钟" :min="5" :max="1440" :disabled="!form.refusalOn" />
         </SettingRow>
         <SettingRow label="账号上限" description="30 分钟内拒答这么多时冷却 1 小时，0 表示不按账号" input-id="sched-refusal-account">
           <UnitInput id="sched-refusal-account" v-model="form.refusalAccount" unit="次" :min="0" :max="5000" :disabled="!form.refusalOn" />

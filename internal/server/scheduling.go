@@ -42,13 +42,12 @@ type schedulingView struct {
 	// TOSPause、TOSPauseHours 是封禁后全池暂停的开关和时长（小时），见 relay.Policy.TOSPause。
 	TOSPause      bool `json:"tos_pause"`
 	TOSPauseHours int  `json:"tos_pause_hours"`
-	// RefusalGuard 到 RefusalAccountLimit 是拒答保护的开关和上限（见 relay.Policy.RefusalGuard），RefusalPauseMinutes 是
-	// 调用方第一次被暂停的时长（分钟）。
+	// RefusalGuard 到 RefusalAccountLimit 是拒答保护的开关和上限（见 relay.Policy.RefusalGuard）。暂停时长自动递增，没有设置项；
+	// 旧版本存的 refusal_pause_minutes 读入时忽略。
 	RefusalGuard        bool `json:"refusal_guard"`
 	RefusalUserLimit    int  `json:"refusal_user_limit"`
 	RefusalSessionLimit int  `json:"refusal_session_limit"`
 	RefusalAccountLimit int  `json:"refusal_account_limit"`
-	RefusalPauseMinutes int  `json:"refusal_pause_minutes"`
 }
 
 // schedulingSetting 存在 settings 的 scheduling 键，默认值是 relay.DefaultPolicy。
@@ -90,7 +89,6 @@ func schedulingFromPolicy(p relay.Policy) schedulingView {
 		RefusalUserLimit:    p.RefusalUserLimit,
 		RefusalSessionLimit: p.RefusalSessionLimit,
 		RefusalAccountLimit: p.RefusalAccountLimit,
-		RefusalPauseMinutes: int(p.RefusalPause / time.Minute),
 	}
 }
 
@@ -118,7 +116,6 @@ func (v schedulingView) policy() relay.Policy {
 		RefusalUserLimit:    v.RefusalUserLimit,
 		RefusalSessionLimit: v.RefusalSessionLimit,
 		RefusalAccountLimit: v.RefusalAccountLimit,
-		RefusalPause:        time.Duration(v.RefusalPauseMinutes) * time.Minute,
 	}
 }
 
@@ -180,7 +177,6 @@ func (v schedulingView) validate() error {
 		{"tos_pause_hours", v.TOSPauseHours, 1, 72},
 		{"refusal_user_limit", v.RefusalUserLimit, 5, 1000},
 		{"refusal_session_limit", v.RefusalSessionLimit, 3, 500},
-		{"refusal_pause_minutes", v.RefusalPauseMinutes, 5, 1440},
 	}
 	for _, c := range checks {
 		if c.val < c.min || c.val > c.max {

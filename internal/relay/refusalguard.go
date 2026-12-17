@@ -23,9 +23,9 @@ import (
 // 模型访问受限不算，那是限制的结果）：
 //
 //   - 下游用户：同一 API Key 下按 Request.EndUser 认，没带时按客户端 IP。10 分钟内拒答达到 Policy.RefusalUserLimit、
-//     且占它同期请求的三分之一以上时，暂停它 Policy.RefusalPause。
+//     且占它同期请求的三分之一以上时，暂停它（时长见 refusalPauseSteps）。
 //   - 会话：同一下游用户的同一对话（Request.Session，没有时按发给上游的会话 ID）。10 分钟内拒答达到
-//     Policy.RefusalSessionLimit 时暂停这个对话 Policy.RefusalPause，同一用户的其他对话不受影响。
+//     Policy.RefusalSessionLimit 时暂停这个对话，同一用户的其他对话不受影响。
 //   - 账号：30 分钟内一个账号的拒答达到 Policy.RefusalAccountLimit 时，这个账号的全部模型冷却 refusalAccountCooldown。
 //     拒答分散在很多调用方时前两层拦不住，靠这层兜底。
 //
@@ -33,7 +33,8 @@ import (
 // 直接拒绝，不发往上游：2026-12 线上 85% 的拒答是客户端把被拒的内容在 1 分钟内原样重发，重发九成以上再被拒答。
 // 只拦原样重发，换了说法、换了模型照常；不算进调用方的拒答，不暂停、不告警。
 //
-// 暂停结束后 refusalStrikeReset 内同一调用方再被暂停，时长翻倍，最多 refusalMaxPause。被暂停的调用方的请求在网关直接拒绝：
+// 暂停时长自动递增（refusalPauseSteps）：暂停结束后 refusalStrikeReset 内同一调用方再被暂停升一级，没再触发就从第一级算。
+// 被暂停的调用方的请求在网关直接拒绝：
 // 403（到期前重试也不会成功，按无权限处理，客户端不会自动重试），Retry-After 到暂停结束，用量记一条（分类 KindRefusalGuard）。
 // 计数和暂停只在内存里，重启后清空；管理端可以提前解除。
 
@@ -44,8 +45,7 @@ const (
 	refusalCallerWindow    = 10 * time.Minute // 下游用户、会话数拒答的时间窗
 	refusalAccountWindow   = 30 * time.Minute // 账号数拒答的时间窗
 	refusalAccountCooldown = time.Hour
-	refusalMaxPause        = 24 * time.Hour
-	refusalStrikeReset     = 24 * time.Hour // 上次暂停结束后多久内再触发算"再次"，时长翻倍
+	refusalStrikeReset     = 24 * time.Hour // 上次暂停结束后多久内再触发算"再次"，升一级
 	// refusalResendWindow 是被拒答的内容多久内原样重发直接拒绝。线上原样重发 99% 在 10 分钟内、几乎都再被拒答；
 	// 10 分钟以后的重发约一半能通过，不再拦。
 	refusalResendWindow = 10 * time.Minute
@@ -54,6 +54,10 @@ const (
 	// refusalSweepInterval 是清理不再活跃的计数的间隔。
 	refusalSweepInterval = time.Minute
 )
+
+// refusalPauseSteps 是同一调用方第 1、2、3、4 次（及以后）被暂停的时长。第一次短：偶尔被拒答一阵的调用方（2026-12 线上
+// 见过全天正常、只在 10 分钟里被拒 10 次的）很快恢复；屡次触发的每次乘 4，第 4 次到 24 小时，比从 30 分钟翻倍少挨三轮拒答。
+var refusalPauseSteps = [...]time.Duration{30 * time.Minute, 2 * time.Hour, 8 * time.Hour, 24 * time.Hour}
 
 // 拒答保护暂停的对象（RefusalPause.Scope）。
 const (
@@ -273,7 +277,7 @@ func (g *refusalGuard) note(req Request, accountID int64, model string, refusal 
 			if refusal && p.RefusalUserLimit > 0 && n >= p.RefusalUserLimit && n*3 >= total {
 				pause := base
 				pause.Scope, pause.ID = RefusalScopeUser, refusalID(RefusalScopeUser, user)
-				out.paused = append(out.paused, c.start(pause, n, total, p.RefusalPause, now))
+				out.paused = append(out.paused, c.start(pause, n, total, now))
 			}
 		}
 	}
@@ -286,7 +290,7 @@ func (g *refusalGuard) note(req Request, accountID int64, model string, refusal 
 				pause := base
 				pause.Scope, pause.ID = RefusalScopeSession, refusalID(RefusalScopeSession, session)
 				pause.Session, pause.SessionSource = truncate(sessionID, sessionLabelLimit), sessionSource
-				out.paused = append(out.paused, c.start(pause, n, total, p.RefusalPause, now))
+				out.paused = append(out.paused, c.start(pause, n, total, now))
 			}
 		}
 	}
@@ -316,18 +320,14 @@ func (g *refusalGuard) callerLocked(m map[string]*refusalCaller, key string) *re
 	return c
 }
 
-// start 开始一次暂停：上次暂停结束后 refusalStrikeReset 内再触发时，时长按次数翻倍（最多 refusalMaxPause）。
+// start 开始一次暂停：上次暂停结束后 refusalStrikeReset 内再触发时升一级，时长按 refusalPauseSteps。
 // 计数清零，暂停结束后重新数。
-func (c *refusalCaller) start(pause RefusalPause, refusals, total int, base time.Duration, now time.Time) RefusalPause {
+func (c *refusalCaller) start(pause RefusalPause, refusals, total int, now time.Time) RefusalPause {
 	strikes := 1
 	if prev := c.pause; !prev.Until.IsZero() && now.Sub(prev.Until) < refusalStrikeReset {
 		strikes = prev.Strikes + 1
 	}
-	d := base
-	for i := 1; i < strikes && d < refusalMaxPause; i++ {
-		d *= 2
-	}
-	d = min(d, refusalMaxPause)
+	d := refusalPauseSteps[min(strikes, len(refusalPauseSteps))-1]
 	pause.Refusals, pause.Requests, pause.Strikes = refusals, total, strikes
 	pause.Since, pause.Until = now, now.Add(d)
 	c.pause = pause

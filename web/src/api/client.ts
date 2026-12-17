@@ -725,12 +725,11 @@ export interface Scheduling {
   tos_pause: boolean
   tos_pause_hours: number
   // refusal_guard 是拒答保护：下游用户（10 分钟内拒答 refusal_user_limit 次且占三分之一）、会话（10 分钟内 refusal_session_limit 次）
-  // 暂停 refusal_pause_minutes 分钟，再次触发翻倍；账号 30 分钟内拒答 refusal_account_limit 次时冷却全部模型（0 表示不按账号冷却）。
+  // 被暂停，时长自动递增（30 分钟、2 小时、8 小时、24 小时）；账号 30 分钟内拒答 refusal_account_limit 次时冷却全部模型（0 表示不按账号冷却）。
   refusal_guard: boolean
   refusal_user_limit: number
   refusal_session_limit: number
   refusal_account_limit: number
-  refusal_pause_minutes: number
 }
 // RefusalPause 是被拒答保护暂停中的一个调用方（/api/admin/refusal-guard），时间是 Unix 毫秒。scope 是 user（下游用户，
 // 没带下游用户时按 client_ip 认）或 session（这个用户的一个对话，session 是会话标识）；refusals、requests 是触发时
