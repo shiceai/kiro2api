@@ -344,7 +344,7 @@ function restoreDefaults() {
       <SettingCard title="拒答保护" description="调用方被拒答太多时暂停它，避免连累账号">
         <template #info>
           <p>上游在一个账号上的拒答多了，会限制这个账号的模型（Claude 模型从目录里消失）。拒答保护分三层数拒答，模型访问受限不算。</p>
-          <p>下游用户：同一个密钥下按 X-End-User 请求头认，没带时按客户端 IP。10 分钟内拒答达到上限、且占它请求的一半以上时暂停它。</p>
+          <p>下游用户：同一个密钥下按 X-End-User 请求头认，没带时按客户端 IP。10 分钟内拒答达到上限、且占它请求的三分之一以上时暂停它。</p>
           <p>对话：同一用户的同一个对话 10 分钟内拒答达到上限时，只暂停这个对话。</p>
           <p>账号：30 分钟内拒答达到上限时，这个账号的全部模型冷却 1 小时，兜住分散在很多调用方的拒答。</p>
           <p>另外，被拒答的请求 10 分钟内原样重发（同一密钥、同一模型、内容完全相同）直接拒绝，不发往上游。</p>
@@ -357,7 +357,7 @@ function restoreDefaults() {
         <SettingRow label="开启拒答保护" description="被暂停的调用方的请求返回 403" input-id="sched-refusal">
           <Switch id="sched-refusal" v-model="form.refusalOn" />
         </SettingRow>
-        <SettingRow label="下游用户上限" description="10 分钟内拒答这么多且过半时暂停" input-id="sched-refusal-user">
+        <SettingRow label="下游用户上限" description="10 分钟内拒答这么多且占三分之一时暂停" input-id="sched-refusal-user">
           <UnitInput id="sched-refusal-user" v-model="form.refusalUser" unit="次" :min="5" :max="1000" :disabled="!form.refusalOn" />
         </SettingRow>
         <SettingRow label="对话上限" description="10 分钟内拒答这么多时暂停这个对话" input-id="sched-refusal-session">

@@ -724,7 +724,7 @@ export interface Scheduling {
   // tos_pause 是封禁保护：账号被上游停用后整个号池暂停 tos_pause_hours 小时（1～72）。
   tos_pause: boolean
   tos_pause_hours: number
-  // refusal_guard 是拒答保护：下游用户（10 分钟内拒答 refusal_user_limit 次且过半）、会话（10 分钟内 refusal_session_limit 次）
+  // refusal_guard 是拒答保护：下游用户（10 分钟内拒答 refusal_user_limit 次且占三分之一）、会话（10 分钟内 refusal_session_limit 次）
   // 暂停 refusal_pause_minutes 分钟，再次触发翻倍；账号 30 分钟内拒答 refusal_account_limit 次时冷却全部模型（0 表示不按账号冷却）。
   refusal_guard: boolean
   refusal_user_limit: number

@@ -58,8 +58,8 @@ type Policy struct {
 // 整体停很久。等冷却默认 30 秒：容量不足（10 秒）、5xx 休息（30 秒）这类短冷却等得到，瞬时限流（60 秒起）和额度耗尽不等。
 // 流式空闲 300 秒：Kiro 把工具调用里很长的参数值生成完才一起发，模型写大文件时上游几分钟没有数据（Opus 5.5 约 33 token/秒，
 // 写 4,000 token 以上就超过 2 分钟）。上游自己连续约 240 秒没有数据就断开这个回复（见 kiro.StalledError），300 秒的空闲超时
-// 在那之前不会触发，留作上游行为变化时的兜底。拒答保护的上限留了余量：正常使用时一个调用方 10 分钟里的拒答很少超过二三十次，
-// 也很少占到一半。
+// 在那之前不会触发，留作上游行为变化时的兜底。拒答保护的上限按 2026-12 线上两周的数据定：正常调用方任意 10 分钟里的拒答
+// 最多两三次（请求最多的调用方 4 万多次请求也是），反复发被拒内容的调用方十几到几百次；有账号在 30 分钟里拒答 32 次后被上游限制。
 func DefaultPolicy() Policy {
 	return Policy{
 		Concurrency:         pool.DefaultConcurrency,
@@ -78,9 +78,9 @@ func DefaultPolicy() Policy {
 		StickyTTL:           time.Hour,
 		TOSPauseWindow:      6 * time.Hour,
 		RefusalGuard:        true,
-		RefusalUserLimit:    30,
-		RefusalSessionLimit: 10,
-		RefusalAccountLimit: 60,
+		RefusalUserLimit:    10,
+		RefusalSessionLimit: 5,
+		RefusalAccountLimit: 20,
 		RefusalPause:        30 * time.Minute,
 	}
 }

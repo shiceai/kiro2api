@@ -23,7 +23,7 @@ import (
 // 模型访问受限不算，那是限制的结果）：
 //
 //   - 下游用户：同一 API Key 下按 Request.EndUser 认，没带时按客户端 IP。10 分钟内拒答达到 Policy.RefusalUserLimit、
-//     且占它同期请求的一半以上时，暂停它 Policy.RefusalPause。
+//     且占它同期请求的三分之一以上时，暂停它 Policy.RefusalPause。
 //   - 会话：同一下游用户的同一对话（Request.Session，没有时按发给上游的会话 ID）。10 分钟内拒答达到
 //     Policy.RefusalSessionLimit 时暂停这个对话 Policy.RefusalPause，同一用户的其他对话不受影响。
 //   - 账号：30 分钟内一个账号的拒答达到 Policy.RefusalAccountLimit 时，这个账号的全部模型冷却 refusalAccountCooldown。
@@ -270,7 +270,7 @@ func (g *refusalGuard) note(req Request, accountID int64, model string, refusal 
 		if c != nil {
 			c.counter.add(now, refusal)
 			n, total := c.counter.sum(now)
-			if refusal && p.RefusalUserLimit > 0 && n >= p.RefusalUserLimit && n*2 >= total {
+			if refusal && p.RefusalUserLimit > 0 && n >= p.RefusalUserLimit && n*3 >= total {
 				pause := base
 				pause.Scope, pause.ID = RefusalScopeUser, refusalID(RefusalScopeUser, user)
 				out.paused = append(out.paused, c.start(pause, n, total, p.RefusalPause, now))

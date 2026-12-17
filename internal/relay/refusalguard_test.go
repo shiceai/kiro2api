@@ -22,18 +22,18 @@ func guardPolicy(user, session, account int) Policy {
 	return p
 }
 
-// 下游用户：拒答达到上限、且占一半以上才暂停；拒答多但占比低（正常的大用户）不暂停。按下游用户认，没带时按 IP。
+// 下游用户：拒答达到上限、且占三分之一以上才暂停；拒答多但占比低（正常的大用户）不暂停。按下游用户认，没带时按 IP。
 func TestRefusalGuardUser(t *testing.T) {
 	g := newRefusalGuard()
 	p := guardPolicy(5, 100, 0)
 	now := time.Unix(1_800_000_000, 0)
 	heavy := Request{APIKeyID: 1, EndUser: "heavy", ClientIP: "10.0.0.1"}
-	for range 6 {
+	for range 11 {
 		g.note(heavy, 1, "m", false, p, now)
 	}
 	for range 5 {
 		if out := g.note(heavy, 1, "m", true, p, now); len(out.paused) != 0 {
-			t.Fatalf("拒答 5 次、请求 11 次，占比不到一半，不应暂停：%+v", out.paused)
+			t.Fatalf("拒答 5 次、请求 16 次，占比不到三分之一，不应暂停：%+v", out.paused)
 		}
 	}
 	bad := Request{APIKeyID: 1, EndUser: "bad", ClientIP: "10.0.0.1"} // 同一 IP 的另一个下游用户
