@@ -36,7 +36,7 @@ import (
 // 暂停时长自动递增（refusalPauseSteps）：暂停结束后 refusalStrikeReset 内同一调用方再被暂停升一级，没再触发就从第一级算。
 // 被暂停的调用方的请求在网关直接拒绝：
 // 403（到期前重试也不会成功，按无权限处理，客户端不会自动重试），Retry-After 到暂停结束，用量记一条（分类 KindRefusalGuard）。
-// 计数和暂停只在内存里，重启后清空；管理端可以提前解除。
+// 暂停（含第几次）和在拦的被拒内容关停时存盘、启动时读回（见 refusalguard_state.go），计数只在内存里；管理端可以提前解除。
 
 // KindRefusalGuard 是被拒答保护拦下的请求在用量里的失败分类，也是账号因拒答过多冷却时的冷却原因。
 const KindRefusalGuard = "refusal_guard"

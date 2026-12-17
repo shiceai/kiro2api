@@ -1,11 +1,15 @@
 package server
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/shiceai/kiro2api/internal/config"
 	"github.com/shiceai/kiro2api/internal/mockupstream"
 	"github.com/shiceai/kiro2api/internal/relay"
 )
@@ -76,5 +80,39 @@ func TestRefusalCallerLabel(t *testing.T) {
 		if got := refusalCallerLabel(&c.p, c.key); got != c.want {
 			t.Errorf("%+v：%q，应为 %q", c.p, got, c.want)
 		}
+	}
+}
+
+// 拒答保护的状态关停时存进数据目录、启动时读回：暂停中的对话重启后还在暂停。
+func TestRefusalGuardPersist(t *testing.T) {
+	up := mockupstream.New()
+	svc, _ := newTestServiceWith(t, up)
+	srv := httptest.NewServer(svc.Router())
+	defer srv.Close()
+	importTestAccount(t, srv, "ksk_persist")
+	key := createTestKey(t, srv, `{"name":"k"}`)
+	if resp := doReq(t, srv, http.MethodPut, "/api/admin/settings/scheduling", nil, `{"refusal_session_limit":3}`); resp.StatusCode != http.StatusOK {
+		t.Fatalf("保存设置失败：%d %s", resp.StatusCode, readBody(resp))
+	}
+	up.Script("ksk_persist", mockupstream.Refusal, mockupstream.Refusal, mockupstream.Refusal)
+	h := map[string]string{"x-api-key": key, "anthropic-version": "2023-06-01", "X-End-User": "42", "X-Session-Id": "s1"}
+	for i := range 3 {
+		readBody(doReq(t, srv, http.MethodPost, "/v1/messages", h, messagesBody("hi "+string(rune('a'+i)))))
+	}
+	if len(svc.relay.RefusalPauses()) != 1 {
+		t.Fatal("应暂停这个对话")
+	}
+	svc.saveRefusalGuard(context.Background())
+	raw, err := os.ReadFile(filepath.Join(svc.cfg.DataDir, refusalGuardFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, refusalGuardFile), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	svc2, _ := newTestServiceWith(t, mockupstream.New(), func(c *config.Config) { c.DataDir = dir })
+	if ps := svc2.relay.RefusalPauses(); len(ps) != 1 || ps[0].Scope != relay.RefusalScopeSession || ps[0].EndUser != "42" {
+		t.Fatalf("重启后应读回暂停：%+v", ps)
 	}
 }

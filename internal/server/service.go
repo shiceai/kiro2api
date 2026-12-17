@@ -147,6 +147,7 @@ func NewService(ctx context.Context, cfg config.Config, st *store.Store, enc *cr
 	if err := svc.loadScheduling(ctx); err != nil {
 		return nil, err
 	}
+	svc.loadRefusalGuard(ctx) // 要在调度设置之后：拒答保护关着时不读回
 	if err := svc.loadWarmup(ctx); err != nil {
 		return nil, err
 	}
@@ -214,6 +215,7 @@ func (s *Service) Close(ctx context.Context) error {
 	}
 	err := s.relay.Close(ctx)
 	s.savePromptCache(ctx)
+	s.saveRefusalGuard(ctx)
 	if nerr := s.notifier.Close(ctx); nerr != nil {
 		slog.ErrorContext(ctx, "等通知发完超时", "err", nerr)
 	}

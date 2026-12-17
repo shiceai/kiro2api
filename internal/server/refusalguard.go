@@ -3,7 +3,9 @@ package server
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -58,6 +60,37 @@ func (s *Service) adminListRefusalPauses(w http.ResponseWriter, r *http.Request)
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"enabled": s.relay.Policy().RefusalGuard, "paused": out})
+}
+
+// refusalGuardFile 是拒答保护的状态（暂停、第几次、在拦的被拒内容）在数据目录里的文件名，关停时存、启动时读回。
+const refusalGuardFile = "refusal-guard.json"
+
+// loadRefusalGuard 启动时读回上次关停时存下的拒答保护状态，读不了只记警告。
+func (s *Service) loadRefusalGuard(ctx context.Context) {
+	if s.cfg.DataDir == "" {
+		return
+	}
+	n, err := s.relay.LoadRefusalGuard(filepath.Join(s.cfg.DataDir, refusalGuardFile))
+	if err != nil {
+		slog.WarnContext(ctx, "读回拒答保护的状态失败，从头开始", "err", err)
+		return
+	}
+	if n > 0 {
+		slog.InfoContext(ctx, "读回拒答保护的状态", "callers", n)
+	}
+}
+
+// saveRefusalGuard 关停时把拒答保护的状态存进数据目录，重启、在线升级后暂停和第几次接着算。
+func (s *Service) saveRefusalGuard(ctx context.Context) {
+	if s.cfg.DataDir == "" {
+		return
+	}
+	n, err := s.relay.SaveRefusalGuard(filepath.Join(s.cfg.DataDir, refusalGuardFile))
+	if err != nil {
+		slog.ErrorContext(ctx, "保存拒答保护的状态失败", "err", err)
+		return
+	}
+	slog.InfoContext(ctx, "已保存拒答保护的状态", "callers", n)
 }
 
 // adminResumeRefusal 提前解除一个调用方的暂停；已经结束或不存在时 resumed 为 false。

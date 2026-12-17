@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"sync"
 	"testing"
@@ -337,5 +339,71 @@ func TestRefusalGuardOff(t *testing.T) {
 	e.relay.SetPolicy(p)
 	if len(e.relay.RefusalPauses()) != 0 || e.relay.rejectIfRefusing(context.Background(), e.relay.config(), r, time.Now()) != nil {
 		t.Fatal("关闭后不应再拦")
+	}
+}
+
+// 存盘读回：暂停中、暂停结束不到 24 小时的调用方连同第几次读回，接着升级；没过期的被拒内容读回后照样拦；
+// 结束超过 24 小时的不存；读回后删掉文件；拒答保护关着时不读；文件不存在不算错。
+func TestRefusalGuardSaveLoad(t *testing.T) {
+	now := time.Now()
+	e := newEnv(t, "a")
+	g := e.relay.guard
+	user := Request{APIKeyID: 1, EndUser: "u", Messages: textMessages("m1", "bad")}
+	g.note(user, 1, "m1", true, guardPolicy(2, 100, 0), now)
+	g.note(user, 1, "m1", true, guardPolicy(2, 100, 0), now)
+	sess := Request{APIKeyID: 1, EndUser: "v", Session: "s1", SessionSource: store.SessionHeader}
+	g.note(sess, 1, "m1", true, guardPolicy(100, 2, 0), now)
+	g.note(sess, 1, "m1", true, guardPolicy(100, 2, 0), now)
+	old := Request{APIKeyID: 1, EndUser: "old"}
+	g.note(old, 1, "m1", true, guardPolicy(2, 100, 0), now.Add(-50*time.Hour))
+	g.note(old, 1, "m1", true, guardPolicy(2, 100, 0), now.Add(-50*time.Hour))
+
+	path := filepath.Join(t.TempDir(), "guard.json")
+	if n, err := e.relay.SaveRefusalGuard(path); err != nil || n != 2 {
+		t.Fatalf("存盘：%d %v", n, err)
+	}
+	e2 := newEnv(t, "a")
+	if n, err := e2.relay.LoadRefusalGuard(path); err != nil || n != 2 {
+		t.Fatalf("读回：%d %v", n, err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("读回后应删掉文件：%v", err)
+	}
+	g2 := e2.relay.guard
+	if p := g2.active(user, now); p == nil || p.Scope != RefusalScopeUser || p.Strikes != 1 {
+		t.Fatalf("用户暂停应读回：%+v", p)
+	}
+	if p := g2.active(sess, now); p == nil || p.Scope != RefusalScopeSession || p.Session != "s1" {
+		t.Fatalf("对话暂停应读回：%+v", p)
+	}
+	if len(g2.users) != 1 {
+		t.Fatalf("结束超过 24 小时的不应存：%d", len(g2.users))
+	}
+	if g2.resentUntil(user, now).IsZero() {
+		t.Fatal("在拦的被拒内容应读回")
+	}
+	// 读回后接着升级：解除后再触发是第 2 次。
+	if !g2.resume(g2.active(user, now).ID, now) {
+		t.Fatal("应能解除")
+	}
+	g2.note(user, 1, "m1", true, guardPolicy(2, 100, 0), now)
+	if out := g2.note(user, 1, "m1", true, guardPolicy(2, 100, 0), now); len(out.paused) != 1 || out.paused[0].Strikes != 2 ||
+		out.paused[0].Until.Sub(now) != refusalPauseSteps[1] {
+		t.Fatalf("读回后应接着升级：%+v", out.paused)
+	}
+
+	// 拒答保护关着时不读（文件照样删掉）；文件不存在不算错。
+	if _, err := e2.relay.SaveRefusalGuard(path); err != nil {
+		t.Fatal(err)
+	}
+	e3 := newEnv(t, "a")
+	p := e3.relay.Policy()
+	p.RefusalGuard = false
+	e3.relay.SetPolicy(p)
+	if n, err := e3.relay.LoadRefusalGuard(path); err != nil || n != 0 || len(e3.relay.RefusalPauses()) != 0 {
+		t.Fatalf("关着时不应读回：%d %v", n, err)
+	}
+	if n, err := e3.relay.LoadRefusalGuard(path); err != nil || n != 0 {
+		t.Fatalf("文件不存在：%d %v", n, err)
 	}
 }
